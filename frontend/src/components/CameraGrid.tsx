@@ -1,13 +1,22 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { getVideoStreamUrl } from "@/lib/api";
 import type { EpisodeVideoSegment } from "@/types/ticklab";
 
 interface CameraGridProps {
-  episodeId: string;
   cameras: EpisodeVideoSegment[];
   cacheVersion: number;
-  registerVideoRef: (cameraKey: string, element: HTMLVideoElement | null) => void;
+  registerVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
+  unregisterVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
+  onVideoLoaded: (cameraKey: string) => void;
+}
+
+interface CameraVideoTileProps {
+  camera: EpisodeVideoSegment;
+  streamUrl: string;
+  registerVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
+  unregisterVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
   onVideoLoaded: (cameraKey: string) => void;
 }
 
@@ -40,11 +49,75 @@ function formatResolution(width: number | null, height: number | null): string {
   return `${width}×${height}`;
 }
 
+function CameraVideoTile({
+  camera,
+  streamUrl,
+  registerVideoRef,
+  unregisterVideoRef,
+  onVideoLoaded,
+}: CameraVideoTileProps) {
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const video = localVideoRef.current;
+    if (!video) {
+      return;
+    }
+    registerVideoRef(camera.camera_key, video);
+    return () => {
+      unregisterVideoRef(camera.camera_key, video);
+    };
+  }, [camera.camera_key, registerVideoRef, unregisterVideoRef]);
+
+  useEffect(() => {
+    const video = localVideoRef.current;
+    if (!video) {
+      return;
+    }
+    if (video.getAttribute("src") !== streamUrl) {
+      video.setAttribute("src", streamUrl);
+      video.load();
+    }
+    return () => {
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    };
+  }, [streamUrl]);
+
+  return (
+    <div className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <div className="flex h-8 items-center justify-between border-b border-slate-100 bg-white px-3">
+        <span
+          title={camera.camera_key}
+          className="truncate text-xs font-medium text-slate-700"
+        >
+          {camera.label || camera.camera_key}
+        </span>
+        <span className="shrink-0 font-mono text-xs tabular-nums text-slate-400">
+          {formatResolution(camera.width, camera.height)}
+        </span>
+      </div>
+
+      <div className="relative flex aspect-video items-center justify-center bg-slate-900">
+        <video
+          ref={localVideoRef}
+          preload="metadata"
+          playsInline
+          muted
+          onLoadedMetadata={() => onVideoLoaded(camera.camera_key)}
+          className="h-full w-full object-contain"
+        />
+      </div>
+    </div>
+  );
+}
+
 export function CameraGrid({
-  episodeId,
   cameras,
   cacheVersion,
   registerVideoRef,
+  unregisterVideoRef,
   onVideoLoaded,
 }: CameraGridProps) {
   if (cameras.length === 0) {
@@ -60,36 +133,19 @@ export function CameraGrid({
   return (
     <div className="flex flex-1 min-h-0 items-center justify-center overflow-y-auto bg-slate-50 p-6">
       <div className={getGridContainerClass(cameras.length)}>
-        {cameras.map((cam) => (
-          <div
-            key={`${episodeId}:${cam.camera_key}:${cacheVersion}`}
-            className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white"
-          >
-            <div className="flex h-8 items-center justify-between border-b border-slate-100 bg-white px-3">
-              <span
-                title={cam.camera_key}
-                className="truncate text-xs font-medium text-slate-700"
-              >
-                {cam.label || cam.camera_key}
-              </span>
-              <span className="shrink-0 font-mono text-xs tabular-nums text-slate-400">
-                {formatResolution(cam.width, cam.height)}
-              </span>
-            </div>
-
-            <div className="relative flex aspect-video items-center justify-center bg-slate-900">
-              <video
-                ref={(el) => registerVideoRef(cam.camera_key, el)}
-                src={buildStreamUrl(cam.stream_url, cacheVersion)}
-                preload="auto"
-                playsInline
-                muted
-                onLoadedMetadata={() => onVideoLoaded(cam.camera_key)}
-                className="h-full w-full object-contain"
-              />
-            </div>
-          </div>
-        ))}
+        {cameras.map((cam) => {
+          const streamUrl = buildStreamUrl(cam.stream_url, cacheVersion);
+          return (
+            <CameraVideoTile
+              key={`${cam.camera_key}:${streamUrl}`}
+              camera={cam}
+              streamUrl={streamUrl}
+              registerVideoRef={registerVideoRef}
+              unregisterVideoRef={unregisterVideoRef}
+              onVideoLoaded={onVideoLoaded}
+            />
+          );
+        })}
       </div>
     </div>
   );
