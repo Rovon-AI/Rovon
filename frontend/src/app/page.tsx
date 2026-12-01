@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity } from "lucide-react";
+import { PanelLeft, PanelRight, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CameraGrid } from "@/components/CameraGrid";
 import { EpisodeSidebar } from "@/components/EpisodeSidebar";
@@ -201,40 +201,115 @@ function useSyncedPlaybackLoop(
   }, [isPlaying, episodeDetail, playbackRate, videoRefs, currentFrameRef, setCurrentFrame, setIsPlaying]);
 }
 
-function WorkspaceHeader({
-  selectedDataset,
-  errorMessage,
-}: {
-  selectedDataset: DatasetSummary | null;
+interface WorkspaceHeaderProps {
+  datasets: DatasetSummary[];
+  selectedDatasetId: string;
+  selectedEpisodeIndex: number | null;
   errorMessage: string;
-}) {
+  isScanning: boolean;
+  showLeftPane: boolean;
+  showRightPane: boolean;
+  onSelectDataset: (datasetId: string) => void;
+  onRescan: () => void;
+  onToggleLeftPane: () => void;
+  onToggleRightPane: () => void;
+}
+
+function WorkspaceHeader({
+  datasets,
+  selectedDatasetId,
+  selectedEpisodeIndex,
+  errorMessage,
+  isScanning,
+  showLeftPane,
+  showRightPane,
+  onSelectDataset,
+  onRescan,
+  onToggleLeftPane,
+  onToggleRightPane,
+}: WorkspaceHeaderProps) {
   return (
-    <header className="flex h-11 shrink-0 items-center justify-between border-b border-[#232d3b] bg-[#0d1218] px-4">
-      <div className="flex items-center gap-3">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-400/40">
-            <Activity className="h-3.5 w-3.5" />
-          </span>
-          <span className="text-sm font-bold tracking-tight text-slate-50">TickLab</span>
-          <span className="text-[11px] font-medium text-slate-400">by PaisyaluAI</span>
-        </div>
-        {selectedDataset && (
-          <div className="hidden items-center gap-2 border-l border-[#232d3b] pl-3 font-mono-tech text-[11px] text-slate-400 md:flex">
-            <span className="rounded bg-[#161d27] px-1.5 py-0.5 text-cyan-300">
-              {selectedDataset.codebase_version}
+    <header className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4">
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="text-sm font-semibold tracking-tight text-slate-900">
+          TickLab
+        </span>
+        <span className="text-slate-300">/</span>
+
+        <select
+          aria-label="Dataset selector"
+          value={selectedDatasetId}
+          onChange={(event) => onSelectDataset(event.target.value)}
+          className="cursor-pointer rounded-md bg-transparent px-2 py-1 text-sm font-medium text-slate-900 outline-none transition-colors hover:bg-slate-100 focus:bg-slate-100"
+        >
+          {datasets.length === 0 ? (
+            <option value="">No datasets</option>
+          ) : (
+            datasets.map((dataset) => (
+              <option key={dataset.id} value={dataset.id}>
+                {dataset.id}
+              </option>
+            ))
+          )}
+        </select>
+
+        {selectedEpisodeIndex !== null && (
+          <>
+            <span className="text-slate-300">/</span>
+            <span className="font-mono text-sm tabular-nums text-slate-500">
+              Episode #{selectedEpisodeIndex}
             </span>
-            <span>{selectedDataset.robot_type ?? "robot"}</span>
-            <span>· {selectedDataset.fps} Hz</span>
-            <span>· {selectedDataset.total_frames} frames</span>
-          </div>
+          </>
         )}
       </div>
 
-      {errorMessage && (
-        <div className="rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-0.5 text-xs text-rose-300">
-          {errorMessage}
-        </div>
-      )}
+      <div className="flex items-center gap-2">
+        {errorMessage && (
+          <span className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs text-rose-700">
+            {errorMessage}
+          </span>
+        )}
+
+        <button
+          type="button"
+          onClick={onRescan}
+          disabled={isScanning}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? "animate-spin" : ""}`} />
+          <span>{isScanning ? "Rescanning..." : "Rescan"}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleLeftPane}
+          title={showLeftPane ? "Hide episode sidebar" : "Show episode sidebar"}
+          aria-label="Toggle left panel"
+          aria-pressed={showLeftPane}
+          className={`inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 transition-colors ${
+            showLeftPane
+              ? "bg-blue-50 text-blue-700"
+              : "bg-white text-slate-500 hover:bg-slate-100"
+          }`}
+        >
+          <PanelLeft className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleRightPane}
+          title={showRightPane ? "Hide inspector pane" : "Show inspector pane"}
+          aria-label="Toggle right panel"
+          aria-pressed={showRightPane}
+          className={`inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 transition-colors ${
+            showRightPane
+              ? "bg-blue-50 text-blue-700"
+              : "bg-white text-slate-500 hover:bg-slate-100"
+          }`}
+        >
+          <PanelRight className="h-4 w-4" />
+        </button>
+      </div>
     </header>
   );
 }
@@ -248,20 +323,26 @@ export default function TickLabWorkspacePage() {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [isScanning, setIsScanning] = useState<boolean>(false);
+  const [scanRevision, setScanRevision] = useState<number>(0);
   const [isLoadingEpisodes, setIsLoadingEpisodes] = useState<boolean>(false);
   const [isLoadingDetail, setIsLoadingDetail] = useState<boolean>(false);
   const [currentFrame, setCurrentFrame] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(1);
+  const [showLeftPane, setShowLeftPane] = useState<boolean>(true);
+  const [showRightPane, setShowRightPane] = useState<boolean>(true);
 
   const videoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
   const currentFrameRef = useRef<number>(0);
   currentFrameRef.current = currentFrame;
 
-  const selectedDataset = useMemo(
-    () => datasets.find((ds) => ds.id === selectedDatasetId) ?? null,
-    [datasets, selectedDatasetId],
-  );
+  const selectedEpisodeIndex = useMemo(() => {
+    if (episodeDetail) {
+      return episodeDetail.episode_index;
+    }
+    const found = episodes.find((ep) => ep.id === selectedEpisodeId);
+    return found ? found.episode_index : null;
+  }, [episodeDetail, episodes, selectedEpisodeId]);
 
   const registerVideoRef = useCallback(
     (cameraKey: string, element: HTMLVideoElement | null) => {
@@ -283,7 +364,7 @@ export default function TickLabWorkspacePage() {
         prev && list.some((item) => item.id === prev) ? prev : (list[0]?.id ?? ""),
       );
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "データセットの取得に失敗しました");
+      setErrorMessage(err instanceof Error ? err.message : "Failed to load datasets");
     }
   }, []);
 
@@ -311,7 +392,7 @@ export default function TickLabWorkspacePage() {
       })
       .catch((err) => {
         if (!cancelled) {
-          setErrorMessage(err instanceof Error ? err.message : "エピソード一覧の取得に失敗しました");
+          setErrorMessage(err instanceof Error ? err.message : "Failed to load episodes");
         }
       })
       .finally(() => {
@@ -322,7 +403,7 @@ export default function TickLabWorkspacePage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedDatasetId, searchQuery]);
+  }, [selectedDatasetId, searchQuery, scanRevision]);
 
   useEffect(() => {
     setIsPlaying(false);
@@ -343,7 +424,7 @@ export default function TickLabWorkspacePage() {
       })
       .catch((err) => {
         if (!cancelled) {
-          setErrorMessage(err instanceof Error ? err.message : "エピソード詳細の取得に失敗しました");
+          setErrorMessage(err instanceof Error ? err.message : "Failed to load episode detail");
         }
       })
       .finally(() => {
@@ -354,7 +435,7 @@ export default function TickLabWorkspacePage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedEpisodeId]);
+  }, [selectedEpisodeId, scanRevision]);
 
   const handleVideoLoaded = useCallback(
     (cameraKey: string) => {
@@ -419,8 +500,9 @@ export default function TickLabWorkspacePage() {
     try {
       await triggerScan();
       await loadInitialDatasets();
+      setScanRevision((prev) => prev + 1);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "再スキャンに失敗しました");
+      setErrorMessage(err instanceof Error ? err.message : "Rescan failed");
     } finally {
       setIsScanning(false);
     }
@@ -435,35 +517,45 @@ export default function TickLabWorkspacePage() {
   );
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#090c10] text-slate-100">
-      <WorkspaceHeader selectedDataset={selectedDataset} errorMessage={errorMessage} />
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
+      <WorkspaceHeader
+        datasets={datasets}
+        selectedDatasetId={selectedDatasetId}
+        selectedEpisodeIndex={selectedEpisodeIndex}
+        errorMessage={errorMessage}
+        isScanning={isScanning}
+        showLeftPane={showLeftPane}
+        showRightPane={showRightPane}
+        onSelectDataset={(datasetId) => {
+          setSelectedDatasetId(datasetId);
+          setSelectedEpisodeId("");
+        }}
+        onRescan={handleRescan}
+        onToggleLeftPane={() => setShowLeftPane((prev) => !prev)}
+        onToggleRightPane={() => setShowRightPane((prev) => !prev)}
+      />
+
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <EpisodeSidebar
-          datasets={datasets}
-          selectedDatasetId={selectedDatasetId}
-          episodes={episodes}
-          selectedEpisodeId={selectedEpisodeId}
-          searchQuery={searchQuery}
-          isScanning={isScanning}
-          isLoadingEpisodes={isLoadingEpisodes}
-          onSelectDataset={(datasetId) => {
-            setSelectedDatasetId(datasetId);
-            setSelectedEpisodeId("");
-          }}
-          onRescan={handleRescan}
-          onSearchChange={setSearchQuery}
-          onSelectEpisode={setSelectedEpisodeId}
-        />
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#090c10]">
-          <div className="min-h-0 flex-1 overflow-hidden p-3">
-            <CameraGrid
-              episodeId={episodeDetail?.id ?? "none"}
-              cameras={episodeDetail?.cameras ?? []}
-              currentFrame={currentFrame}
-              registerVideoRef={registerVideoRef}
-              onVideoLoaded={handleVideoLoaded}
-            />
-          </div>
+        {showLeftPane && (
+          <EpisodeSidebar
+            episodes={episodes}
+            selectedEpisodeId={selectedEpisodeId}
+            searchQuery={searchQuery}
+            isLoadingEpisodes={isLoadingEpisodes}
+            onSearchChange={setSearchQuery}
+            onSelectEpisode={setSelectedEpisodeId}
+          />
+        )}
+
+        <main className="flex min-w-0 flex-1 flex-col bg-slate-50">
+          <CameraGrid
+            episodeId={episodeDetail?.id ?? "none"}
+            cameras={episodeDetail?.cameras ?? []}
+            cacheVersion={scanRevision}
+            registerVideoRef={registerVideoRef}
+            onVideoLoaded={handleVideoLoaded}
+          />
+
           <TimelineControls
             currentFrame={currentFrame}
             totalFrames={episodeDetail?.length ?? 0}
@@ -477,7 +569,10 @@ export default function TickLabWorkspacePage() {
             onChangePlaybackRate={setPlaybackRate}
           />
         </main>
-        <InspectorPane episode={episodeDetail} isLoading={isLoadingDetail} />
+
+        {showRightPane && (
+          <InspectorPane episode={episodeDetail} isLoading={isLoadingDetail} />
+        )}
       </div>
     </div>
   );
