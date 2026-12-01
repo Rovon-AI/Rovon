@@ -1,92 +1,96 @@
 "use client";
 
-import { Video } from "lucide-react";
 import { getVideoStreamUrl } from "@/lib/api";
 import type { EpisodeVideoSegment } from "@/types/ticklab";
 
 interface CameraGridProps {
   episodeId: string;
   cameras: EpisodeVideoSegment[];
-  currentFrame: number;
+  cacheVersion: number;
   registerVideoRef: (cameraKey: string, element: HTMLVideoElement | null) => void;
   onVideoLoaded: (cameraKey: string) => void;
 }
 
-function getGridColumnsClass(cameraCount: number): string {
-  if (cameraCount <= 1) {
-    return "grid-cols-1";
+function buildStreamUrl(streamPath: string, cacheVersion: number): string {
+  const baseUrl = getVideoStreamUrl(streamPath);
+  if (cacheVersion <= 0) {
+    return baseUrl;
   }
-  if (cameraCount <= 4) {
-    return "grid-cols-1 md:grid-cols-2";
-  }
-  return "grid-cols-1 md:grid-cols-2 xl:grid-cols-3";
+  const separator = baseUrl.includes("?") ? "&" : "?";
+  return `${baseUrl}${separator}v=${cacheVersion}`;
 }
 
-function formatSegmentRange(fromTs: number, toTs: number): string {
-  return `${fromTs.toFixed(2)}s – ${toTs.toFixed(2)}s`;
+function getGridContainerClass(cameraCount: number): string {
+  if (cameraCount <= 1) {
+    return "grid w-full max-w-4xl grid-cols-1";
+  }
+  if (cameraCount === 2) {
+    return "grid w-full max-w-6xl grid-cols-2 gap-6";
+  }
+  if (cameraCount <= 4) {
+    return "grid w-full max-w-5xl grid-cols-2 gap-4";
+  }
+  return "grid w-full max-w-6xl grid-cols-3 gap-4";
+}
+
+function formatResolution(width: number | null, height: number | null): string {
+  if (!width || !height) {
+    return "—";
+  }
+  return `${width}×${height}`;
 }
 
 export function CameraGrid({
   episodeId,
   cameras,
-  currentFrame,
+  cacheVersion,
   registerVideoRef,
   onVideoLoaded,
 }: CameraGridProps) {
   if (cameras.length === 0) {
     return (
-      <div className="flex h-full items-center justify-center rounded border border-dashed border-[#232d3b] bg-[#0c1016] p-6 text-xs text-slate-500">
-        カメラ映像が登録されていません
+      <div className="flex flex-1 items-center justify-center bg-slate-50 p-6">
+        <div className="rounded-lg border border-slate-200 bg-white px-6 py-4 text-xs text-slate-500">
+          No camera streams available for this episode
+        </div>
       </div>
     );
   }
 
-  const gridColsClass = getGridColumnsClass(cameras.length);
-
   return (
-    <div className={`grid h-full auto-rows-fr gap-2.5 ${gridColsClass}`}>
-      {cameras.map((cam) => {
-        const resolution =
-          cam.width && cam.height ? `${cam.width}×${cam.height}` : "video";
-        return (
+    <div className="flex flex-1 min-h-0 items-center justify-center overflow-y-auto bg-slate-50 p-6">
+      <div className={getGridContainerClass(cameras.length)}>
+        {cameras.map((cam) => (
           <div
-            key={`${episodeId}:${cam.camera_key}`}
-            className="flex min-h-0 flex-col overflow-hidden rounded border border-[#232d3b] bg-[#0c1016]"
+            key={`${episodeId}:${cam.camera_key}:${cacheVersion}`}
+            className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white"
           >
-            {/* Camera header bar */}
-            <div className="flex items-center justify-between border-b border-[#1e2734] bg-[#111720] px-2.5 py-1.5">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <Video className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                <span className="truncate font-mono-tech text-xs font-semibold text-slate-100">
-                  {cam.camera_key}
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-2 font-mono-tech text-[10px] text-slate-400">
-                <span>{resolution}</span>
-                <span className="rounded bg-[#1a2330] px-1.5 py-0.5 text-cyan-300">
-                  {formatSegmentRange(cam.from_timestamp, cam.to_timestamp)}
-                </span>
-              </div>
+            <div className="flex h-8 items-center justify-between border-b border-slate-100 bg-white px-3">
+              <span
+                title={cam.camera_key}
+                className="truncate text-xs font-medium text-slate-700"
+              >
+                {cam.label || cam.camera_key}
+              </span>
+              <span className="shrink-0 font-mono text-xs tabular-nums text-slate-400">
+                {formatResolution(cam.width, cam.height)}
+              </span>
             </div>
 
-            {/* Synchronized HTML5 video */}
-            <div className="relative flex min-h-0 flex-1 items-center justify-center bg-black">
+            <div className="relative flex aspect-video items-center justify-center bg-slate-900">
               <video
                 ref={(el) => registerVideoRef(cam.camera_key, el)}
-                src={getVideoStreamUrl(cam.stream_url)}
+                src={buildStreamUrl(cam.stream_url, cacheVersion)}
                 preload="auto"
                 playsInline
                 muted
                 onLoadedMetadata={() => onVideoLoaded(cam.camera_key)}
                 className="h-full w-full object-contain"
               />
-              <span className="pointer-events-none absolute bottom-1.5 right-2 rounded bg-black/75 px-1.5 py-0.5 font-mono-tech text-[10px] text-slate-200">
-                f#{String(currentFrame).padStart(4, "0")}
-              </span>
             </div>
           </div>
-        );
-      })}
+        ))}
+      </div>
     </div>
   );
 }

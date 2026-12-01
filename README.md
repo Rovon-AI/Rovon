@@ -1,5 +1,7 @@
 # TickLab
 
+English | [日本語](./README.ja.md)
+
 **TickLab** is an open robotics & physical AI dataset inspection platform developed by **PaisyaluAI** (`PaisyaluAI/ticklab`).
 This MVP provides local **LeRobot v3.0+** dataset indexing, HTTP Range-enabled multi-camera MP4 streaming, and a high-density 3-pane browser viewer.
 
@@ -22,6 +24,7 @@ This MVP provides local **LeRobot v3.0+** dataset indexing, HTTP Range-enabled m
 ```text
 TickLab/
 ├── README.md
+├── README.ja.md
 ├── backend/
 │   ├── pyproject.toml
 │   └── src/ticklab_server/
@@ -76,22 +79,51 @@ This creates two LeRobot v3.0-compliant datasets under `./data/datasets/`:
 ### 2. Start the Backend Server
 
 ```bash
-uv run --project backend uvicorn ticklab_server.main:app --reload --host 0.0.0.0 --port 8000
-```
+# Recommended: local-only bind (Next.js proxies /api/* to 127.0.0.1:8000)
+uv run --project backend uvicorn ticklab_server.main:app --host 127.0.0.1 --port 8000
 
-- API docs: `http://localhost:8000/docs`
-- Health check: `GET http://localhost:8000/health`
+# Optional: also expose Backend API docs (/docs) directly on the LAN
+uv run --project backend uvicorn ticklab_server.main:app --host 0.0.0.0 --port 8000
+```
 
 ### 3. Start the Frontend Server
 
 ```bash
 cd frontend
 npm install
+
+# Development mode (hot reload)
 npm run dev
+
+# Production / LAN server mode (recommended for shared servers)
+npm run build && npm run start
 ```
 
-Open `http://localhost:3000` in your browser.
-To point the frontend to a non-default backend URL, set `NEXT_PUBLIC_API_URL` (defaults to `http://localhost:8000`).
+Frontend binds to `0.0.0.0:3000` by default and proxies `/api/*` to the local Backend (`TICKLAB_BACKEND_URL`, default `http://127.0.0.1:8000`).
+Anyone on your local network can open `http://<server-ip>:3000` directly without extra IP or CORS configuration — only port `3000` needs to be exposed.
+
+### 4. Access URLs & Links
+
+| Service | Local PC | LAN / Shared Server (example: `10.40.255.13`) | Notes |
+| :--- | :--- | :--- | :--- |
+| **TickLab Web UI** | `http://localhost:3000` | `http://<server-ip>:3000` (e.g. `http://10.40.255.13:3000`) | Main 3-pane viewer (port `3000` only) |
+| **Backend API Docs (Swagger UI)** | `http://localhost:8000/docs` | `http://<server-ip>:8000/docs` | LAN access requires Backend `--host 0.0.0.0` |
+| **Backend Health Check** | `http://localhost:8000/health` | `http://<server-ip>:8000/health` | Returns `{"status": "ok"}` |
+
+- **Firewall**: If another PC cannot reach port `3000`, allow it on the host firewall (e.g. `sudo ufw allow 3000/tcp`).
+- **Live Dataset Updates**: When you add, remove, or modify datasets under `./data/datasets/`, **no server restart is needed**. Click the **再スキャン (Rescan)** button in the top-left sidebar (or call `POST /api/scan`) to re-index SQLite and immediately refresh the dataset list, selected dataset episodes, metadata/Parquet preview, and video streams.
+
+---
+
+## Environment Variables (Optional)
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `TICKLAB_DATASETS_DIR` | `<repo>/data/datasets` | Root directory containing LeRobot datasets (relative paths resolve from repo root) |
+| `TICKLAB_DB_PATH` | `<repo>/data/ticklab.db` | SQLite database file path |
+| `TICKLAB_BACKEND_URL` | `http://127.0.0.1:8000` | Local Backend URL targeted by the Next.js `/api/*` reverse proxy |
+| `TICKLAB_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated allowed CORS origins (only needed if calling Backend directly) |
+| `NEXT_PUBLIC_API_URL` | `""` (same-origin `/api/*` proxy) | Optional direct Backend URL override for split deployments |
 
 ---
 

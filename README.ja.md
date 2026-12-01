@@ -1,0 +1,144 @@
+# TickLab
+
+[English](./README.md) | 日本語
+
+**TickLab** は、**PaisyaluAI**（`PaisyaluAI/ticklab`）が開発する異種ロボット・フィジカル AI 向けデータセット統合閲覧プラットフォームです。
+この MVP では、ローカルの **LeRobot v3.0+** データセットのインデックス化、HTTP Range 対応のマルチカメラ MP4 ストリーミング、高密度 3 ペインブラウザビューアを提供します。
+
+---
+
+## 主な機能（MVP）
+
+- **LeRobot v3.0+ 参照分離ローダー**: `lerobot` 本体や `torch` に依存せず、`pyarrow`・`pandas`・`av`（PyAV）のみで `meta/info.json`、`meta/tasks.parquet`、`meta/episodes/*/*.parquet`、`data/*/*.parquet`、および複数エピソードが結合された `videos/<camera_key>/*/*.mp4` を直接読み取ります。
+- **SQLite インデクサ（`data/ticklab.db`）**: サーバー起動時にスクリプト配置を基準として `./data/datasets/` を自動初期化・スキャンします。`POST /api/scan` による手動再スキャンにも対応しています。
+- **HTTP Range 動画ストリーミング**: `206 Partial Content`、`Accept-Ranges: bytes`、`Content-Range` ヘッダーに対応し、ブラウザ上での高速シークや 1 フレーム単位のコマ送りを実現します。
+- **3 ペイン ロボティクス解析 UI**:
+  - **左ペイン（`EpisodeSidebar`）**: データセット切替、再スキャンボタン、エピソード番号・タスク名検索フィルタ、エピソード一覧。
+  - **中央ペイン（`CameraGrid` + `TimelineControls`）**: カメラ数に応じた動的グリッド表示、`[from_timestamp, to_timestamp]` 区間クランプによるマルチカメラ完全同期再生、`0.5x / 1.0x / 2.0x` 倍速切替、±1 フレーム移動、シークバー、キーボードショートカット（`Space`、`←`/`→`、`↑`/`↓`）。
+  - **右ペイン（`InspectorPane`）**: ロボット種別・FPS・タスク指示文・カメラ解像度一覧・`observation.state` / `action` の軸名一覧・Parquet Arrow スキーマ・先頭 10 行プレビューテーブル。
+
+---
+
+## ディレクトリ構成
+
+```text
+TickLab/
+├── README.md
+├── README.ja.md
+├── backend/
+│   ├── pyproject.toml
+│   └── src/ticklab_server/
+│       ├── __init__.py
+│       ├── main.py         # FastAPI エントリポイント・CORS・起動時スキャン
+│       ├── database.py     # SQLite 接続・動的パス解決・スキーマ作成
+│       ├── models.py       # Pydantic API スキーマ定義
+│       ├── scanner.py      # LeRobot v3.0+ メタデータスキャナ & DB 登録
+│       ├── services.py     # クエリ・Parquet プレビュー・HTTP Range 配信
+│       └── routers.py      # REST API & 動画ストリーミングルート
+├── frontend/
+│   ├── package.json
+│   └── src/
+│       ├── app/page.tsx
+│       ├── components/
+│       │   ├── EpisodeSidebar.tsx
+│       │   ├── CameraGrid.tsx
+│       │   ├── TimelineControls.tsx
+│       │   └── InspectorPane.tsx
+│       ├── lib/api.ts
+│       └── types/ticklab.ts
+├── scripts/
+│   └── generate_dummy_dataset.py
+└── data/
+    └── datasets/           # Git 管理対象外
+```
+
+---
+
+## 動作要件
+
+- **uv**（Python パッケージ & 環境マネージャ、Python 3.11–3.13 / Backend は `.python-version` で `3.12` を指定）
+- **Node.js** 20 以上 & **npm**
+
+---
+
+## クイックスタート
+
+特記がない限り、コマンドは `TickLab/` ディレクトリ直下で実行してください（パスはスクリプト自身の位置を基準に実行時解決されるため、別ディレクトリから実行しても動作します）。
+
+### 1. Backend 依存パッケージのインストール & ダミーデータ生成
+
+```bash
+uv sync --project backend
+uv run --project backend python scripts/generate_dummy_dataset.py
+```
+
+実行すると `./data/datasets/` 配下に 2 種類の LeRobot v3.0 準拠データセットが生成されます：
+- `so101_sample`: `robot_type="so101"`, `fps=30`, 2 カメラ, 状態/アクション 6 次元, 3 エピソード
+- `lekiwi_sample`: `robot_type="lekiwi"`, `fps=30`, 3 カメラ, 状態/アクション 9 次元, 3 エピソード
+
+### 2. Backend サーバー起動
+
+```bash
+# 推奨: ローカル待ち受け（Next.js が /api/* を 127.0.0.1:8000 へ自動転送）
+uv run --project backend uvicorn ticklab_server.main:app --host 127.0.0.1 --port 8000
+
+# 任意: Backend の API ドキュメント（/docs）も LAN 内から直接開きたい場合
+uv run --project backend uvicorn ticklab_server.main:app --host 0.0.0.0 --port 8000
+```
+
+### 3. Frontend サーバー起動
+
+```bash
+cd frontend
+npm install
+
+# 開発モード（ホットリロード）
+npm run dev
+
+# 本番ビルド起動（共有サーバー運用向け・推奨）
+npm run build && npm run start
+```
+
+Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリクエストを Next.js のリバースプロキシ経由でローカルの Backend（`TICKLAB_BACKEND_URL`、デフォルト `http://127.0.0.1:8000`）へ転送します。
+そのため、IP 指定や CORS 設定なしで同一ネットワーク内の PC から `http://<サーバIP>:3000` をそのまま開けます（外部公開が必要なポートは `3000` 番のみです）。
+
+### 4. アクセス URL（リンク一覧）
+
+| 画面 / API | ローカル PC | 社内 LAN / 共有サーバー（例: `10.40.255.13`） | 備考 |
+| :--- | :--- | :--- | :--- |
+| **TickLab Web 画面** | `http://localhost:3000` | `http://<サーバIP>:3000`（例: `http://10.40.255.13:3000`） | メインの 3 ペイン画面（ポート `3000` のみ開放） |
+| **Backend API ドキュメント (Swagger UI)** | `http://localhost:8000/docs` | `http://<サーバIP>:8000/docs` | LAN 直接アクセス時は Backend を `--host 0.0.0.0` で起動 |
+| **Backend ヘルスチェック** | `http://localhost:8000/health` | `http://<サーバIP>:8000/health` | `{"status": "ok"}` を返却 |
+
+- **ファイアウォール設定**: 別 PC から繋がらない場合は `3000` 番ポートを許可してください（例: `sudo ufw allow 3000/tcp`）。
+- **運用中のデータセット更新**: `./data/datasets/` 配下のデータセットを追加・削除・更新しても **サーバー再起動は不要** です。左ペイン上部の **「再スキャン」ボタン**（または `POST /api/scan`）を押すと、SQLite の再インデックスに加えて、データセット一覧・選択中データセットのエピソード一覧・詳細メタデータ / Parquet プレビュー・動画ストリームまで即時リフレッシュされます。
+
+---
+
+## 環境変数（任意）
+
+| 変数名 | デフォルト値 | 説明 |
+| :--- | :--- | :--- |
+| `TICKLAB_DATASETS_DIR` | `<repo>/data/datasets` | データセット格納ディレクトリ（相対パスはリポジトリルート基準） |
+| `TICKLAB_DB_PATH` | `<repo>/data/ticklab.db` | SQLite データベースファイルのパス |
+| `TICKLAB_BACKEND_URL` | `http://127.0.0.1:8000` | Next.js の `/api/*` プロキシが転送する Backend の URL |
+| `TICKLAB_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | 許可する CORS オリジン（Backend へ直接接続する場合のみ使用） |
+| `NEXT_PUBLIC_API_URL` | `""`（同一オリジン `/api/*` プロキシ） | Frontend と Backend を別オリジンで直接接続する場合のみ指定 |
+
+---
+
+## REST API エンドポイント
+
+| メソッド | パス | 概要 |
+| :--- | :--- | :--- |
+| `POST` | `/api/scan` | `./data/datasets` をスキャンして SQLite を更新 |
+| `GET` | `/api/datasets` | 登録済みデータセット一覧を取得 |
+| `GET` | `/api/datasets/{dataset_id}/episodes?q=` | エピソード一覧を取得（タスク名・エピソード番号の検索フィルタ対応） |
+| `GET` | `/api/episodes/{episode_id}` | エピソード詳細・動画区間・Parquet スキーマ・先頭 10 行を取得 |
+| `GET` | `/api/episodes/{episode_id}/videos/{camera_key}` | カメラ MP4 を配信（HTTP `Range` リクエスト対応） |
+
+## キーボードショートカット
+
+- `Space`: 再生 / 一時停止
+- `←` / `→`: 1 フレーム戻る / 進む
+- `↑` / `↓`: 前後のエピソードに切り替え
