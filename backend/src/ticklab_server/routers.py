@@ -26,12 +26,14 @@ from .models import (
 )
 from .scanner import scan_datasets
 from .services import (
+    MAX_RANGE_CHUNK_BYTES,
     InvalidRangeError,
     get_episode_detail,
     iter_file_range,
     list_datasets,
     list_episodes,
     parse_byte_range,
+    resolve_dataset_video_path,
     resolve_episode_video_path,
     set_episode_deleted,
 )
@@ -135,23 +137,31 @@ def restore_episode(episode_id: str) -> EpisodeStatusResult:
     return result
 
 
-@router.api_route("/episodes/{episode_id}/videos/{camera_key}", methods=["GET", "HEAD"])
-def stream_episode_video(episode_id: str, camera_key: str, request: Request) -> Response:
-    """Stream an episode's MP4 file with full HTTP Range (206 Partial Content) support."""
-    video_path = resolve_episode_video_path(episode_id, camera_key)
-    if video_path is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Video stream not found for episode '{episode_id}' camera '{camera_key}'",
-        )
+def _build_video_stream_response(video_path: Path, request: Request) -> Response:
+    """Serve an MP4 file with HTTP caching headers and bounded HTTP Range (206) support."""
+    file_stat = video_path.stat()
+    file_size = file_stat.st_size
+    etag = f'"{file_stat.st_mtime_ns:x}-{file_size:x}"'
+    base_headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, max-age=3600",
+        "ETag": etag,
+    }
 
-    file_size = video_path.stat().st_size
     range_header = request.headers.get("range")
+    if_range = request.headers.get("if-range")
+    if range_header and if_range:
+        stripped_if_range = if_range.strip()
+        if (stripped_if_range.startswith('"') or stripped_if_range.startswith('W/"')) and stripped_if_range != etag:
+            range_header = None
+
     is_head = request.method == "HEAD"
 
     if not range_header:
+        if request.headers.get("if-none-match", "").strip() == etag:
+            return Response(status_code=304, headers=base_headers)
         headers = {
-            "Accept-Ranges": "bytes",
+            **base_headers,
             "Content-Length": str(file_size),
         }
         if is_head:
@@ -164,7 +174,11 @@ def stream_episode_video(episode_id: str, camera_key: str, request: Request) -> 
         )
 
     try:
-        start, end = parse_byte_range(range_header, file_size)
+        start, end = parse_byte_range(
+            range_header,
+            file_size,
+            max_range_bytes=MAX_RANGE_CHUNK_BYTES,
+        )
     except InvalidRangeError as exc:
         return Response(
             status_code=416,
@@ -177,7 +191,7 @@ def stream_episode_video(episode_id: str, camera_key: str, request: Request) -> 
 
     content_length = end - start + 1
     headers = {
-        "Accept-Ranges": "bytes",
+        **base_headers,
         "Content-Range": f"bytes {start}-{end}/{file_size}",
         "Content-Length": str(content_length),
     }
@@ -190,3 +204,39 @@ def stream_episode_video(episode_id: str, camera_key: str, request: Request) -> 
         media_type="video/mp4",
         headers=headers,
     )
+
+
+@router.api_route(
+    "/datasets/{dataset_id}/videos/{camera_key}/{chunk_index}/{file_index}",
+    methods=["GET", "HEAD"],
+)
+def stream_dataset_video(
+    dataset_id: str,
+    camera_key: str,
+    chunk_index: int,
+    file_index: int,
+    request: Request,
+) -> Response:
+    """Stream a physical dataset camera MP4 shard with bounded HTTP Range support."""
+    video_path = resolve_dataset_video_path(dataset_id, camera_key, chunk_index, file_index)
+    if video_path is None:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                f"Video stream not found for dataset '{dataset_id}' camera '{camera_key}' "
+                f"(chunk {chunk_index}, file {file_index})"
+            ),
+        )
+    return _build_video_stream_response(video_path, request)
+
+
+@router.api_route("/episodes/{episode_id}/videos/{camera_key}", methods=["GET", "HEAD"])
+def stream_episode_video(episode_id: str, camera_key: str, request: Request) -> Response:
+    """Stream an episode's MP4 file with bounded HTTP Range (206 Partial Content) support."""
+    video_path = resolve_episode_video_path(episode_id, camera_key)
+    if video_path is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Video stream not found for episode '{episode_id}' camera '{camera_key}'",
+        )
+    return _build_video_stream_response(video_path, request)

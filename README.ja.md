@@ -148,7 +148,8 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 | `GET` | `/api/episodes/{episode_id}` | エピソード詳細・動画区間・Parquet スキーマ・先頭 10 行を取得 |
 | `DELETE` | `/api/episodes/{episode_id}` | エピソードを論理削除（非破壊） |
 | `POST` | `/api/episodes/{episode_id}/restore` | 論理削除されたエピソードを復元（Undo） |
-| `GET` | `/api/episodes/{episode_id}/videos/{camera_key}` | カメラ MP4 を配信（HTTP `Range` リクエスト対応） |
+| `GET` | `/api/datasets/{dataset_id}/videos/{camera_key}/{chunk_index}/{file_index}` | 物理カメラ MP4 シャードを配信（最大 4 MiB 上限の HTTP `Range`・`<video>` 再利用対応） |
+| `GET` | `/api/episodes/{episode_id}/videos/{camera_key}` | 互換用：エピソード指定のカメラ MP4 配信（最大 4 MiB 上限の HTTP `Range` 対応） |
 
 ## キーボードショートカット
 

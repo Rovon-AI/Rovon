@@ -135,7 +135,7 @@ def _resolve_data_rel_path(template: str, chunk_index: int, file_index: int) -> 
     return template.format(chunk_index=chunk_index, file_index=file_index)
 
 
-def _resolve_video_rel_path(template: str | None, video_key: str, chunk_index: int, file_index: int) -> str:
+def resolve_video_rel_path(template: str | None, video_key: str, chunk_index: int, file_index: int) -> str:
     """Resolve LeRobot v3 concatenated video file path from ``info.json['video_path']``.
 
     Each camera stream writes sequential episodes into shared MP4 files addressed by
@@ -176,7 +176,7 @@ def _build_video_segments(
                 "label": cam.label,
                 "chunk_index": chunk_idx,
                 "file_index": file_idx,
-                "relative_path": _resolve_video_rel_path(video_path_template, cam.key, chunk_idx, file_idx),
+                "relative_path": resolve_video_rel_path(video_path_template, cam.key, chunk_idx, file_idx),
                 "from_timestamp": from_ts,
                 "to_timestamp": to_ts,
                 "width": cam.width,

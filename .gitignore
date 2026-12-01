@@ -18,3 +18,7 @@ frontend/out/
 *.tsbuildinfo
 .env*.local
 npm-debug.log*
+
+# Environment variables
+.env
+personal-memo.txt
