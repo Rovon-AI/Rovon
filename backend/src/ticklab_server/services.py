@@ -24,9 +24,11 @@ from .models import (
     EpisodeVideoSegment,
     ParquetColumnInfo,
 )
+from .scanner import resolve_video_rel_path
 
 PREVIEW_ROW_LIMIT = 10
 STREAM_CHUNK_BYTES = 262_144  # 256 KiB per streamed chunk
+MAX_RANGE_CHUNK_BYTES = 4 * 1024 * 1024  # 4 MiB cap per HTTP Range response
 
 
 class InvalidRangeError(ValueError):
@@ -223,7 +225,11 @@ def get_episode_detail(episode_id: str, db_path: Path | None = None) -> EpisodeD
             height=seg.get("height"),
             fps=seg.get("fps"),
             codec=seg.get("codec"),
-            stream_url=f"/api/episodes/{quote(episode_id, safe='')}/videos/{quote(str(seg['camera_key']), safe='')}",
+            stream_url=(
+                f"/api/datasets/{quote(str(row['dataset_id']), safe='')}"
+                f"/videos/{quote(str(seg['camera_key']), safe='')}"
+                f"/{int(seg['chunk_index'])}/{int(seg['file_index'])}"
+            ),
         )
         for seg in raw_segments
     ]
@@ -312,13 +318,61 @@ def resolve_episode_video_path(
     return candidate
 
 
-def parse_byte_range(range_header: str, file_size: int) -> tuple[int, int]:
+def resolve_dataset_video_path(
+    dataset_id: str,
+    camera_key: str,
+    chunk_index: int,
+    file_index: int,
+    db_path: Path | None = None,
+) -> Path | None:
+    """Resolve the physical MP4 file path for ``(dataset_id, camera_key, chunk_index, file_index)``."""
+    if chunk_index < 0 or file_index < 0:
+        return None
+
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT root_path, video_path_template, cameras_json FROM datasets WHERE id = ?",
+            (dataset_id,),
+        ).fetchone()
+
+    if row is None:
+        return None
+
+    registered_cameras = json.loads(row["cameras_json"])
+    if not any(str(cam.get("key")) == camera_key for cam in registered_cameras):
+        return None
+
+    try:
+        dataset_root = resolve_dataset_root(str(row["root_path"]))
+    except ValueError:
+        return None
+
+    rel_path = resolve_video_rel_path(
+        row["video_path_template"],
+        camera_key,
+        chunk_index,
+        file_index,
+    )
+    candidate = (dataset_root / rel_path).resolve()
+    if not candidate.is_relative_to(dataset_root) or not candidate.is_file():
+        return None
+    return candidate
+
+
+def parse_byte_range(
+    range_header: str,
+    file_size: int,
+    max_range_bytes: int | None = None,
+) -> tuple[int, int]:
     """Parse an RFC 9110 single-range ``Range: bytes=...`` header into inclusive ``(start, end)``.
 
     Supports standard open-ended (``bytes=0-``), closed (``bytes=0-1023``), and suffix
-    (``bytes=-512``) byte specs. Clamps ``end`` to ``file_size - 1`` per HTTP spec and
-    raises ``InvalidRangeError`` when the requested start exceeds ``file_size - 1``.
+    (``bytes=-512``) byte specs. Clamps ``end`` to ``file_size - 1`` (and optionally caps
+    response length to ``max_range_bytes`` so large MP4 preloads do not monopolize browser
+    connections). Raises ``InvalidRangeError`` when the requested range is invalid.
     """
+    if max_range_bytes is not None and max_range_bytes <= 0:
+        raise ValueError("max_range_bytes must be positive")
     if file_size <= 0:
         raise InvalidRangeError("Cannot serve byte range from an empty file")
 
@@ -345,7 +399,8 @@ def parse_byte_range(range_header: str, file_size: int) -> tuple[int, int]:
             raise InvalidRangeError("Invalid suffix byte range") from exc
         if suffix_len <= 0:
             raise InvalidRangeError("Suffix byte length must be positive")
-        start = max(0, file_size - suffix_len)
+        effective_suffix = min(suffix_len, max_range_bytes) if max_range_bytes is not None else suffix_len
+        start = max(0, file_size - effective_suffix)
         return start, file_size - 1
 
     try:
@@ -357,7 +412,10 @@ def parse_byte_range(range_header: str, file_size: int) -> tuple[int, int]:
     if start < 0 or start >= file_size or end < start:
         raise InvalidRangeError("Requested byte range is outside file bounds")
 
-    return start, min(end, file_size - 1)
+    capped_end = min(end, file_size - 1)
+    if max_range_bytes is not None:
+        capped_end = min(capped_end, start + max_range_bytes - 1)
+    return start, capped_end
 
 
 def iter_file_range(
