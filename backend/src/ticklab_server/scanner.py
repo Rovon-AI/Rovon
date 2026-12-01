@@ -264,6 +264,16 @@ def _upsert_dataset_and_episodes(
         ),
     )
 
+    # Preserve non-destructive logical deletion flags across rescans so user curation
+    # decisions survive metadata re-indexing until an explicit restore or clean export.
+    existing_deleted = {
+        int(existing["episode_index"]): int(existing["is_deleted"])
+        for existing in conn.execute(
+            "SELECT episode_index, is_deleted FROM episodes WHERE dataset_id = ?",
+            (dataset_id,),
+        ).fetchall()
+    }
+
     conn.execute("DELETE FROM episodes WHERE dataset_id = ?", (dataset_id,))
 
     for row in episode_rows:
@@ -280,8 +290,8 @@ def _upsert_dataset_and_episodes(
                 id, dataset_id, episode_index, length, duration_s,
                 tasks_json, task_summary,
                 data_chunk_index, data_file_index, data_relative_path,
-                dataset_from_index, dataset_to_index, video_segments_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                dataset_from_index, dataset_to_index, video_segments_json, is_deleted
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 make_episode_id(dataset_id, ep_idx),
@@ -297,6 +307,7 @@ def _upsert_dataset_and_episodes(
                 int(row["dataset_from_index"]),
                 int(row["dataset_to_index"]),
                 json.dumps(segments),
+                existing_deleted.get(ep_idx, 0),
             ),
         )
 

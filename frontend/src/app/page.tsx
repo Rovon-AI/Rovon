@@ -1,15 +1,19 @@
 "use client";
 
-import { PanelLeft, PanelRight, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CameraGrid } from "@/components/CameraGrid";
 import { EpisodeSidebar } from "@/components/EpisodeSidebar";
+import { HeaderBar } from "@/components/HeaderBar";
+import { ImportDatasetModal } from "@/components/ImportDatasetModal";
 import { InspectorPane } from "@/components/InspectorPane";
 import { TimelineControls } from "@/components/TimelineControls";
 import {
+  deleteEpisode,
+  exportDatasetZip,
   fetchDatasets,
   fetchEpisodeDetail,
   fetchEpisodes,
+  restoreEpisode,
   triggerScan,
 } from "@/lib/api";
 import type {
@@ -17,6 +21,7 @@ import type {
   EpisodeDetail,
   EpisodeSummary,
   EpisodeVideoSegment,
+  ImportDatasetResult,
   PlaybackRate,
 } from "@/types/ticklab";
 
@@ -83,13 +88,14 @@ function pauseAllVideos(videoMap: Map<string, HTMLVideoElement>): void {
 function useKeyboardNavigation(
   episodes: EpisodeSummary[],
   selectedEpisodeId: string,
+  modalOpen: boolean,
   onSelectEpisode: (episodeId: string) => void,
   onTogglePlay: () => void,
   onStepFrame: (delta: number) => void,
 ): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditableTarget(event.target)) {
+      if (modalOpen || isEditableTarget(event.target)) {
         return;
       }
       if (event.code === "Space") {
@@ -115,7 +121,7 @@ function useKeyboardNavigation(
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [episodes, selectedEpisodeId, onSelectEpisode, onTogglePlay, onStepFrame]);
+  }, [episodes, selectedEpisodeId, modalOpen, onSelectEpisode, onTogglePlay, onStepFrame]);
 }
 
 function useSyncedPlaybackLoop(
@@ -201,119 +207,6 @@ function useSyncedPlaybackLoop(
   }, [isPlaying, episodeDetail, playbackRate, videoRefs, currentFrameRef, setCurrentFrame, setIsPlaying]);
 }
 
-interface WorkspaceHeaderProps {
-  datasets: DatasetSummary[];
-  selectedDatasetId: string;
-  selectedEpisodeIndex: number | null;
-  errorMessage: string;
-  isScanning: boolean;
-  showLeftPane: boolean;
-  showRightPane: boolean;
-  onSelectDataset: (datasetId: string) => void;
-  onRescan: () => void;
-  onToggleLeftPane: () => void;
-  onToggleRightPane: () => void;
-}
-
-function WorkspaceHeader({
-  datasets,
-  selectedDatasetId,
-  selectedEpisodeIndex,
-  errorMessage,
-  isScanning,
-  showLeftPane,
-  showRightPane,
-  onSelectDataset,
-  onRescan,
-  onToggleLeftPane,
-  onToggleRightPane,
-}: WorkspaceHeaderProps) {
-  return (
-    <header className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4">
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="text-sm font-semibold tracking-tight text-slate-900">
-          TickLab
-        </span>
-        <span className="text-slate-300">/</span>
-
-        <select
-          aria-label="Dataset selector"
-          value={selectedDatasetId}
-          onChange={(event) => onSelectDataset(event.target.value)}
-          className="cursor-pointer rounded-md bg-transparent px-2 py-1 text-sm font-medium text-slate-900 outline-none transition-colors hover:bg-slate-100 focus:bg-slate-100"
-        >
-          {datasets.length === 0 ? (
-            <option value="">No datasets</option>
-          ) : (
-            datasets.map((dataset) => (
-              <option key={dataset.id} value={dataset.id}>
-                {dataset.id}
-              </option>
-            ))
-          )}
-        </select>
-
-        {selectedEpisodeIndex !== null && (
-          <>
-            <span className="text-slate-300">/</span>
-            <span className="font-mono text-sm tabular-nums text-slate-500">
-              Episode #{selectedEpisodeIndex}
-            </span>
-          </>
-        )}
-      </div>
-
-      <div className="flex items-center gap-2">
-        {errorMessage && (
-          <span className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs text-rose-700">
-            {errorMessage}
-          </span>
-        )}
-
-        <button
-          type="button"
-          onClick={onRescan}
-          disabled={isScanning}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? "animate-spin" : ""}`} />
-          <span>{isScanning ? "Rescanning..." : "Rescan"}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleLeftPane}
-          title={showLeftPane ? "Hide episode sidebar" : "Show episode sidebar"}
-          aria-label="Toggle left panel"
-          aria-pressed={showLeftPane}
-          className={`inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 transition-colors ${
-            showLeftPane
-              ? "bg-blue-50 text-blue-700"
-              : "bg-white text-slate-500 hover:bg-slate-100"
-          }`}
-        >
-          <PanelLeft className="h-4 w-4" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleRightPane}
-          title={showRightPane ? "Hide inspector pane" : "Show inspector pane"}
-          aria-label="Toggle right panel"
-          aria-pressed={showRightPane}
-          className={`inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 transition-colors ${
-            showRightPane
-              ? "bg-blue-50 text-blue-700"
-              : "bg-white text-slate-500 hover:bg-slate-100"
-          }`}
-        >
-          <PanelRight className="h-4 w-4" />
-        </button>
-      </div>
-    </header>
-  );
-}
-
 export default function TickLabWorkspacePage() {
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
   const [selectedDatasetId, setSelectedDatasetId] = useState<string>("");
@@ -322,27 +215,44 @@ export default function TickLabWorkspacePage() {
   const [episodeDetail, setEpisodeDetail] = useState<EpisodeDetail | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string>("");
+
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [scanRevision, setScanRevision] = useState<number>(0);
   const [isLoadingEpisodes, setIsLoadingEpisodes] = useState<boolean>(false);
   const [isLoadingDetail, setIsLoadingDetail] = useState<boolean>(false);
+  const [isMutatingEpisode, setIsMutatingEpisode] = useState<boolean>(false);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
+
   const [currentFrame, setCurrentFrame] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(1);
   const [showLeftPane, setShowLeftPane] = useState<boolean>(true);
   const [showRightPane, setShowRightPane] = useState<boolean>(true);
+  const [showDeleted, setShowDeleted] = useState<boolean>(true);
+  const [confirmBeforeDelete, setConfirmBeforeDelete] = useState<boolean>(true);
 
   const videoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
   const currentFrameRef = useRef<number>(0);
   currentFrameRef.current = currentFrame;
 
-  const selectedEpisodeIndex = useMemo(() => {
-    if (episodeDetail) {
-      return episodeDetail.episode_index;
-    }
-    const found = episodes.find((ep) => ep.id === selectedEpisodeId);
-    return found ? found.episode_index : null;
-  }, [episodeDetail, episodes, selectedEpisodeId]);
+  const selectedEpisodeSummary = useMemo(
+    () => episodes.find((ep) => ep.id === selectedEpisodeId) ?? null,
+    [episodes, selectedEpisodeId],
+  );
+
+  const visibleEpisodes = useMemo(
+    () => (showDeleted ? episodes : episodes.filter((ep) => !ep.is_deleted)),
+    [episodes, showDeleted],
+  );
+
+  const selectedEpisodeIndex = episodeDetail
+    ? episodeDetail.episode_index
+    : (selectedEpisodeSummary?.episode_index ?? null);
+
+  const selectedEpisodeDeleted = episodeDetail
+    ? episodeDetail.is_deleted
+    : (selectedEpisodeSummary?.is_deleted ?? false);
 
   const registerVideoRef = useCallback(
     (cameraKey: string, element: HTMLVideoElement | null) => {
@@ -355,22 +265,25 @@ export default function TickLabWorkspacePage() {
     [],
   );
 
-  const loadInitialDatasets = useCallback(async () => {
+  const refreshDatasets = useCallback(async (preferredId?: string) => {
     try {
       setErrorMessage("");
       const list = await fetchDatasets();
       setDatasets(list);
-      setSelectedDatasetId((prev) =>
-        prev && list.some((item) => item.id === prev) ? prev : (list[0]?.id ?? ""),
-      );
+      setSelectedDatasetId((prev) => {
+        if (preferredId && list.some((item) => item.id === preferredId)) {
+          return preferredId;
+        }
+        return prev && list.some((item) => item.id === prev) ? prev : (list[0]?.id ?? "");
+      });
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to load datasets");
     }
   }, []);
 
   useEffect(() => {
-    void loadInitialDatasets();
-  }, [loadInitialDatasets]);
+    void refreshDatasets();
+  }, [refreshDatasets]);
 
   useEffect(() => {
     if (!selectedDatasetId) {
@@ -499,18 +412,95 @@ export default function TickLabWorkspacePage() {
     setErrorMessage("");
     try {
       await triggerScan();
-      await loadInitialDatasets();
+      await refreshDatasets();
       setScanRevision((prev) => prev + 1);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Rescan failed");
     } finally {
       setIsScanning(false);
     }
-  }, [loadInitialDatasets]);
+  }, [refreshDatasets]);
+
+  const applyEpisodeDeletionState = useCallback(
+    (episodeId: string, deleted: boolean) => {
+      setEpisodes((prev) =>
+        prev.map((ep) => (ep.id === episodeId ? { ...ep, is_deleted: deleted } : ep)),
+      );
+      setEpisodeDetail((prev) =>
+        prev && prev.id === episodeId ? { ...prev, is_deleted: deleted } : prev,
+      );
+      if (deleted && !showDeleted) {
+        const nextActive = episodes.find((ep) => ep.id !== episodeId && !ep.is_deleted);
+        if (nextActive) {
+          setSelectedEpisodeId(nextActive.id);
+        }
+      }
+    },
+    [episodes, showDeleted],
+  );
+
+  const handleDeleteEpisode = useCallback(
+    async (episodeId: string) => {
+      setIsMutatingEpisode(true);
+      setErrorMessage("");
+      try {
+        const res = await deleteEpisode(episodeId);
+        applyEpisodeDeletionState(res.id, res.is_deleted);
+        await refreshDatasets();
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to delete episode");
+      } finally {
+        setIsMutatingEpisode(false);
+      }
+    },
+    [applyEpisodeDeletionState, refreshDatasets],
+  );
+
+  const handleRestoreEpisode = useCallback(
+    async (episodeId: string) => {
+      setIsMutatingEpisode(true);
+      setErrorMessage("");
+      try {
+        const res = await restoreEpisode(episodeId);
+        applyEpisodeDeletionState(res.id, res.is_deleted);
+        await refreshDatasets();
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to restore episode");
+      } finally {
+        setIsMutatingEpisode(false);
+      }
+    },
+    [applyEpisodeDeletionState, refreshDatasets],
+  );
+
+  const handleImported = useCallback(
+    async (result: ImportDatasetResult) => {
+      await refreshDatasets(result.dataset_id);
+      setSelectedEpisodeId("");
+      setScanRevision((prev) => prev + 1);
+    },
+    [refreshDatasets],
+  );
+
+  const handleExportZip = useCallback(async () => {
+    if (!selectedDatasetId) {
+      return;
+    }
+    setIsExporting(true);
+    setErrorMessage("");
+    try {
+      await exportDatasetZip(selectedDatasetId);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to export ZIP");
+    } finally {
+      setIsExporting(false);
+    }
+  }, [selectedDatasetId]);
 
   useKeyboardNavigation(
-    episodes,
+    visibleEpisodes,
     selectedEpisodeId,
+    isImportModalOpen,
     setSelectedEpisodeId,
     handleTogglePlay,
     handleStepFrame,
@@ -518,14 +508,17 @@ export default function TickLabWorkspacePage() {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
-      <WorkspaceHeader
+      <HeaderBar
         datasets={datasets}
         selectedDatasetId={selectedDatasetId}
         selectedEpisodeIndex={selectedEpisodeIndex}
+        selectedEpisodeDeleted={selectedEpisodeDeleted}
         errorMessage={errorMessage}
         isScanning={isScanning}
         showLeftPane={showLeftPane}
         showRightPane={showRightPane}
+        showDeleted={showDeleted}
+        confirmBeforeDelete={confirmBeforeDelete}
         onSelectDataset={(datasetId) => {
           setSelectedDatasetId(datasetId);
           setSelectedEpisodeId("");
@@ -533,6 +526,8 @@ export default function TickLabWorkspacePage() {
         onRescan={handleRescan}
         onToggleLeftPane={() => setShowLeftPane((prev) => !prev)}
         onToggleRightPane={() => setShowRightPane((prev) => !prev)}
+        onToggleShowDeleted={setShowDeleted}
+        onToggleConfirmBeforeDelete={setConfirmBeforeDelete}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -540,10 +535,15 @@ export default function TickLabWorkspacePage() {
           <EpisodeSidebar
             episodes={episodes}
             selectedEpisodeId={selectedEpisodeId}
+            selectedDatasetId={selectedDatasetId}
             searchQuery={searchQuery}
+            showDeleted={showDeleted}
             isLoadingEpisodes={isLoadingEpisodes}
+            isExporting={isExporting}
             onSearchChange={setSearchQuery}
             onSelectEpisode={setSelectedEpisodeId}
+            onOpenImport={() => setIsImportModalOpen(true)}
+            onExportZip={handleExportZip}
           />
         )}
 
@@ -571,9 +571,22 @@ export default function TickLabWorkspacePage() {
         </main>
 
         {showRightPane && (
-          <InspectorPane episode={episodeDetail} isLoading={isLoadingDetail} />
+          <InspectorPane
+            episode={episodeDetail}
+            isLoading={isLoadingDetail}
+            isMutating={isMutatingEpisode}
+            confirmBeforeDelete={confirmBeforeDelete}
+            onDeleteEpisode={handleDeleteEpisode}
+            onRestoreEpisode={handleRestoreEpisode}
+          />
         )}
       </div>
+
+      <ImportDatasetModal
+        open={isImportModalOpen}
+        onOpenChange={setIsImportModalOpen}
+        onImported={handleImported}
+      />
     </div>
   );
 }

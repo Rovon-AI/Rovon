@@ -48,6 +48,8 @@ export interface DatasetSummary {
   robot_type: string | null;
   fps: number;
   total_episodes: number;
+  active_episodes: number;
+  deleted_episodes: number;
   total_frames: number;
   total_tasks: number;
   cameras: CameraInfo[];
@@ -64,6 +66,7 @@ export interface EpisodeSummary {
   duration_s: number;
   tasks: string[];
   task_summary: string;
+  is_deleted: boolean;
 }
 
 export interface ParquetColumnInfo {
@@ -81,6 +84,7 @@ export interface EpisodeDetail {
   duration_s: number;
   tasks: string[];
   task_summary: string;
+  is_deleted: boolean;
   data_chunk_index: number;
   data_file_index: number;
   data_relative_path: string;
@@ -91,6 +95,21 @@ export interface EpisodeDetail {
   action_info: AxisGroupInfo | null;
   parquet_columns: ParquetColumnInfo[];
   preview_rows: ParquetPreviewRow[];
+}
+
+export interface EpisodeStatusResult {
+  id: string;
+  dataset_id: string;
+  episode_index: number;
+  is_deleted: boolean;
+}
+
+export interface ImportDatasetResult {
+  dataset_id: string;
+  episodes_indexed: number;
+  total_frames: number;
+  robot_type: string | null;
+  message: string;
 }
 
 export interface ScanResult {
