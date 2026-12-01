@@ -13,9 +13,11 @@ import {
   fetchDatasets,
   fetchEpisodeDetail,
   fetchEpisodes,
+  isAbortError,
   restoreEpisode,
   triggerScan,
 } from "@/lib/api";
+import { LruCache } from "@/lib/lruCache";
 import type {
   DatasetSummary,
   EpisodeDetail,
@@ -26,6 +28,7 @@ import type {
 } from "@/types/ticklab";
 
 const DEFAULT_FPS = 30;
+const EPISODE_DETAIL_CACHE_CAPACITY = 100;
 // Small offset lands the browser decoder cleanly inside the target frame boundary.
 const FRAME_SEEK_EPSILON_S = 0.001;
 // Guard keeps video currentTime inside [from_timestamp, to_timestamp) of a concatenated MP4.
@@ -233,6 +236,10 @@ export default function TickLabWorkspacePage() {
   const [confirmBeforeDelete, setConfirmBeforeDelete] = useState<boolean>(true);
 
   const videoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
+  const episodeDetailCacheRef = useRef<LruCache<string, EpisodeDetail>>(
+    new LruCache(EPISODE_DETAIL_CACHE_CAPACITY),
+  );
+  const lastSyncedEpisodeKeyRef = useRef<string>("");
   const currentFrameRef = useRef<number>(0);
   currentFrameRef.current = currentFrame;
 
@@ -255,10 +262,15 @@ export default function TickLabWorkspacePage() {
     : (selectedEpisodeSummary?.is_deleted ?? false);
 
   const registerVideoRef = useCallback(
-    (cameraKey: string, element: HTMLVideoElement | null) => {
-      if (element) {
-        videoRefs.current.set(cameraKey, element);
-      } else {
+    (cameraKey: string, element: HTMLVideoElement) => {
+      videoRefs.current.set(cameraKey, element);
+    },
+    [],
+  );
+
+  const unregisterVideoRef = useCallback(
+    (cameraKey: string, element: HTMLVideoElement) => {
+      if (videoRefs.current.get(cameraKey) === element) {
         videoRefs.current.delete(cameraKey);
       }
     },
@@ -291,11 +303,11 @@ export default function TickLabWorkspacePage() {
       setSelectedEpisodeId("");
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setIsLoadingEpisodes(true);
-    fetchEpisodes(selectedDatasetId, searchQuery)
+    fetchEpisodes(selectedDatasetId, searchQuery, controller.signal)
       .then((list) => {
-        if (cancelled) {
+        if (controller.signal.aborted) {
           return;
         }
         setEpisodes(list);
@@ -304,17 +316,17 @@ export default function TickLabWorkspacePage() {
         );
       })
       .catch((err) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted && !isAbortError(err)) {
           setErrorMessage(err instanceof Error ? err.message : "Failed to load episodes");
         }
       })
       .finally(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setIsLoadingEpisodes(false);
         }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [selectedDatasetId, searchQuery, scanRevision]);
 
@@ -322,33 +334,72 @@ export default function TickLabWorkspacePage() {
     setIsPlaying(false);
     pauseAllVideos(videoRefs.current);
     setCurrentFrame(0);
+    currentFrameRef.current = 0;
     if (!selectedEpisodeId) {
+      setIsLoadingDetail(false);
       setEpisodeDetail(null);
       return;
     }
-    let cancelled = false;
+
+    const cached = episodeDetailCacheRef.current.get(selectedEpisodeId);
+    if (cached) {
+      setIsLoadingDetail(false);
+      setEpisodeDetail(cached);
+      if (lastSyncedEpisodeKeyRef.current === `${cached.id}:${scanRevision}`) {
+        syncVideosToFrame(videoRefs.current, cached, 0);
+      }
+      return;
+    }
+
+    const controller = new AbortController();
     setIsLoadingDetail(true);
-    fetchEpisodeDetail(selectedEpisodeId)
+    fetchEpisodeDetail(selectedEpisodeId, controller.signal)
       .then((detail) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
+          episodeDetailCacheRef.current.set(selectedEpisodeId, detail);
           setEpisodeDetail(detail);
           setCurrentFrame(0);
+          currentFrameRef.current = 0;
         }
       })
       .catch((err) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted && !isAbortError(err)) {
           setErrorMessage(err instanceof Error ? err.message : "Failed to load episode detail");
         }
       })
       .finally(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setIsLoadingDetail(false);
         }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [selectedEpisodeId, scanRevision]);
+
+  useEffect(() => {
+    if (!episodeDetail) {
+      lastSyncedEpisodeKeyRef.current = "";
+      return;
+    }
+    const syncKey = `${episodeDetail.id}:${scanRevision}`;
+    if (lastSyncedEpisodeKeyRef.current === syncKey) {
+      return;
+    }
+    lastSyncedEpisodeKeyRef.current = syncKey;
+
+    episodeDetail.cameras.forEach((seg) => {
+      const video = videoRefs.current.get(seg.camera_key);
+      if (!video || video.readyState < 1) {
+        return;
+      }
+      video.playbackRate = playbackRate;
+      const targetTime = computeSegmentTime(seg, 0, episodeDetail.fps);
+      if (Math.abs(video.currentTime - targetTime) > 0.002) {
+        video.currentTime = targetTime;
+      }
+    });
+  }, [episodeDetail, playbackRate, scanRevision]);
 
   const handleVideoLoaded = useCallback(
     (cameraKey: string) => {
@@ -412,6 +463,7 @@ export default function TickLabWorkspacePage() {
     setErrorMessage("");
     try {
       await triggerScan();
+      episodeDetailCacheRef.current.clear();
       await refreshDatasets();
       setScanRevision((prev) => prev + 1);
     } catch (err) {
@@ -423,6 +475,10 @@ export default function TickLabWorkspacePage() {
 
   const applyEpisodeDeletionState = useCallback(
     (episodeId: string, deleted: boolean) => {
+      episodeDetailCacheRef.current.update(episodeId, (prev) => ({
+        ...prev,
+        is_deleted: deleted,
+      }));
       setEpisodes((prev) =>
         prev.map((ep) => (ep.id === episodeId ? { ...ep, is_deleted: deleted } : ep)),
       );
@@ -475,6 +531,7 @@ export default function TickLabWorkspacePage() {
 
   const handleImported = useCallback(
     async (result: ImportDatasetResult) => {
+      episodeDetailCacheRef.current.clear();
       await refreshDatasets(result.dataset_id);
       setSelectedEpisodeId("");
       setScanRevision((prev) => prev + 1);
@@ -549,10 +606,10 @@ export default function TickLabWorkspacePage() {
 
         <main className="flex min-w-0 flex-1 flex-col bg-slate-50">
           <CameraGrid
-            episodeId={episodeDetail?.id ?? "none"}
             cameras={episodeDetail?.cameras ?? []}
             cacheVersion={scanRevision}
             registerVideoRef={registerVideoRef}
+            unregisterVideoRef={unregisterVideoRef}
             onVideoLoaded={handleVideoLoaded}
           />
 

@@ -29,6 +29,13 @@ async function parseErrorMessage(response: Response): Promise<string> {
   return raw;
 }
 
+export function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === "AbortError") ||
+    (error instanceof Error && error.name === "AbortError")
+  );
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
@@ -53,6 +60,7 @@ export async function triggerScan(): Promise<ScanResult> {
 export async function fetchEpisodes(
   datasetId: string,
   query?: string,
+  signal?: AbortSignal,
 ): Promise<EpisodeSummary[]> {
   const params = new URLSearchParams();
   if (query && query.trim().length > 0) {
@@ -60,11 +68,16 @@ export async function fetchEpisodes(
   }
   const suffix = params.toString();
   const path = `/api/datasets/${encodeURIComponent(datasetId)}/episodes${suffix ? `?${suffix}` : ""}`;
-  return requestJson<EpisodeSummary[]>(path);
+  return requestJson<EpisodeSummary[]>(path, { signal });
 }
 
-export async function fetchEpisodeDetail(episodeId: string): Promise<EpisodeDetail> {
-  return requestJson<EpisodeDetail>(`/api/episodes/${encodeURIComponent(episodeId)}`);
+export async function fetchEpisodeDetail(
+  episodeId: string,
+  signal?: AbortSignal,
+): Promise<EpisodeDetail> {
+  return requestJson<EpisodeDetail>(`/api/episodes/${encodeURIComponent(episodeId)}`, {
+    signal,
+  });
 }
 
 export async function importDataset(
