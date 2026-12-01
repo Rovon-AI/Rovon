@@ -148,7 +148,8 @@ Anyone on your local network can open `http://<server-ip>:3000` directly without
 | `GET` | `/api/episodes/{episode_id}` | Episode metadata, video segments, schema & 10-row preview |
 | `DELETE` | `/api/episodes/{episode_id}` | Logically mark an episode as deleted |
 | `POST` | `/api/episodes/{episode_id}/restore` | Restore a logically deleted episode (Undo) |
-| `GET` | `/api/episodes/{episode_id}/videos/{camera_key}` | Stream camera MP4 (supports HTTP `Range` requests) |
+| `GET` | `/api/datasets/{dataset_id}/videos/{camera_key}/{chunk_index}/{file_index}` | Stream physical camera MP4 shard (bounded 4 MiB HTTP `Range` requests, enables `<video>` reuse across episodes) |
+| `GET` | `/api/episodes/{episode_id}/videos/{camera_key}` | Legacy per-episode camera MP4 stream (supports bounded HTTP `Range` requests) |
 
 ## Keyboard Shortcuts
 
