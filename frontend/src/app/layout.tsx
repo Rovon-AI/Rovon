@@ -13,8 +13,8 @@ interface RootLayoutProps {
 
 export default function RootLayout({ children }: RootLayoutProps) {
   return (
-    <html lang="ja" className="dark">
-      <body className="bg-[#090c10] text-slate-100 antialiased selection:bg-cyan-500/30 selection:text-cyan-100">
+    <html lang="ja">
+      <body className="bg-slate-50 text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900">
         {children}
       </body>
     </html>

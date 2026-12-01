@@ -5,11 +5,11 @@ import type {
   ScanResult,
 } from "@/types/ticklab";
 
-const DEFAULT_API_BASE_URL = "http://localhost:8000";
-
-export const API_BASE_URL: string = (
-  process.env.NEXT_PUBLIC_API_URL ?? DEFAULT_API_BASE_URL
-).replace(/\/+$/, "");
+// Default to same-origin relative paths so Next.js proxies /api/* to the local backend.
+// Setting NEXT_PUBLIC_API_URL explicitly still overrides this for split deployments.
+export const API_BASE_URL: string = (process.env.NEXT_PUBLIC_API_URL ?? "")
+  .trim()
+  .replace(/\/+$/, "");
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
