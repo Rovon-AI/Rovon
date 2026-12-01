@@ -1,0 +1,20 @@
+# TickLab datasets & SQLite database
+data/datasets/
+data/ticklab.db
+data/*.db
+data/*.db-*
+
+# Python / uv
+backend/.venv/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+*.tsbuildinfo
+.env*.local
+npm-debug.log*
