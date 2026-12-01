@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ticklab-server"
+version = "0.1.0"
+description = "Lightweight FastAPI backend for TickLab robotics dataset inspection (LeRobot v3.0+ compatible)"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "av>=13.0.0",
+    "fastapi>=0.115.0",
+    "numpy>=2.0.0",
+    "pandas>=2.2.0",
+    "pillow>=10.4.0",
+    "pyarrow>=18.0.0",
+    "pydantic>=2.9.0",
+    "uvicorn[standard]>=0.32.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ticklab_server"]
