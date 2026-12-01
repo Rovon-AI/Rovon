@@ -1,15 +1,29 @@
 """HTTP API route handlers for TickLab.
 
-Kept intentionally thin: all Parquet parsing, database queries, and HTTP Range
-calculations live in ``scanner.py`` and ``services.py``.
+Kept intentionally thin: all Parquet parsing, database queries, import validation,
+export rebuilding, and HTTP Range calculations live in dedicated service modules.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
-from fastapi.responses import StreamingResponse
+import shutil
+import tempfile
+from pathlib import Path
 
-from .models import DatasetSummary, EpisodeDetail, EpisodeSummary, ScanResult
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
+from starlette.background import BackgroundTask
+
+from .exporter import ExportNotFoundError, ExportValidationError, export_dataset_zip
+from .importer import DatasetConflictError, ImportValidationError, import_dataset_zip
+from .models import (
+    DatasetSummary,
+    EpisodeDetail,
+    EpisodeStatusResult,
+    EpisodeSummary,
+    ImportDatasetResult,
+    ScanResult,
+)
 from .scanner import scan_datasets
 from .services import (
     InvalidRangeError,
@@ -19,7 +33,10 @@ from .services import (
     list_episodes,
     parse_byte_range,
     resolve_episode_video_path,
+    set_episode_deleted,
 )
+
+UPLOAD_CHUNK_BYTES = 1_048_576  # 1 MiB streaming buffer for ZIP uploads
 
 router = APIRouter(prefix="/api", tags=["ticklab"])
 
@@ -34,6 +51,49 @@ def post_scan() -> ScanResult:
 def get_datasets() -> list[DatasetSummary]:
     """List all indexed LeRobot datasets."""
     return list_datasets()
+
+
+@router.post("/datasets/import", response_model=ImportDatasetResult)
+def post_import_dataset(
+    file: UploadFile = File(...),
+    dataset_name: str | None = Form(default=None),
+) -> ImportDatasetResult:
+    """Upload a LeRobot v3.0+ ZIP archive, validate it, and index it into TickLab."""
+    with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp_file:
+        tmp_path = Path(tmp_file.name)
+        while chunk := file.file.read(UPLOAD_CHUNK_BYTES):
+            tmp_file.write(chunk)
+
+    try:
+        return import_dataset_zip(
+            zip_path=tmp_path,
+            original_filename=file.filename or "dataset.zip",
+            dataset_name=dataset_name,
+        )
+    except DatasetConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ImportValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+@router.get("/datasets/{dataset_id}/export")
+def get_export_dataset(dataset_id: str) -> FileResponse:
+    """Rebuild a clean LeRobot v3.0+ ZIP excluding deleted episodes and stream it."""
+    try:
+        temp_dir, zip_path, download_filename = export_dataset_zip(dataset_id)
+    except ExportNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ExportValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return FileResponse(
+        path=zip_path,
+        media_type="application/zip",
+        filename=download_filename,
+        background=BackgroundTask(shutil.rmtree, temp_dir, ignore_errors=True),
+    )
 
 
 @router.get("/datasets/{dataset_id}/episodes", response_model=list[EpisodeSummary])
@@ -55,6 +115,24 @@ def get_episode(episode_id: str) -> EpisodeDetail:
     if detail is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
     return detail
+
+
+@router.delete("/episodes/{episode_id}", response_model=EpisodeStatusResult)
+def delete_episode(episode_id: str) -> EpisodeStatusResult:
+    """Logically mark an episode as deleted (non-destructive; reversible via restore)."""
+    result = set_episode_deleted(episode_id, is_deleted=True)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
+    return result
+
+
+@router.post("/episodes/{episode_id}/restore", response_model=EpisodeStatusResult)
+def restore_episode(episode_id: str) -> EpisodeStatusResult:
+    """Restore a logically deleted episode (Undo)."""
+    result = set_episode_deleted(episode_id, is_deleted=False)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
+    return result
 
 
 @router.api_route("/episodes/{episode_id}/videos/{camera_key}", methods=["GET", "HEAD"])

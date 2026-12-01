@@ -19,6 +19,7 @@ from .models import (
     CameraInfo,
     DatasetSummary,
     EpisodeDetail,
+    EpisodeStatusResult,
     EpisodeSummary,
     EpisodeVideoSegment,
     ParquetColumnInfo,
@@ -61,9 +62,20 @@ def _to_json_compatible(value: object) -> object:
 
 
 def list_datasets(db_path: Path | None = None) -> list[DatasetSummary]:
-    """Return all indexed datasets ordered by dataset ID."""
+    """Return all indexed datasets ordered by dataset ID with active/deleted episode counts."""
     with get_connection(db_path) as conn:
-        rows = conn.execute("SELECT * FROM datasets ORDER BY id ASC").fetchall()
+        rows = conn.execute(
+            """
+            SELECT
+                d.*,
+                COALESCE(SUM(CASE WHEN e.is_deleted = 0 THEN 1 ELSE 0 END), 0) AS active_episodes,
+                COALESCE(SUM(CASE WHEN e.is_deleted = 1 THEN 1 ELSE 0 END), 0) AS deleted_episodes
+            FROM datasets d
+            LEFT JOIN episodes e ON e.dataset_id = d.id
+            GROUP BY d.id
+            ORDER BY d.id ASC
+            """
+        ).fetchall()
 
     return [
         DatasetSummary(
@@ -72,6 +84,8 @@ def list_datasets(db_path: Path | None = None) -> list[DatasetSummary]:
             robot_type=row["robot_type"],
             fps=int(row["fps"]),
             total_episodes=int(row["total_episodes"]),
+            active_episodes=int(row["active_episodes"]),
+            deleted_episodes=int(row["deleted_episodes"]),
             total_frames=int(row["total_frames"]),
             total_tasks=int(row["total_tasks"]),
             cameras=[CameraInfo.model_validate(c) for c in json.loads(row["cameras_json"])],
@@ -102,7 +116,7 @@ def list_episodes(
             like_pattern = f"%{trimmed}%"
             rows = conn.execute(
                 """
-                SELECT id, dataset_id, episode_index, length, duration_s, tasks_json, task_summary
+                SELECT id, dataset_id, episode_index, length, duration_s, tasks_json, task_summary, is_deleted
                 FROM episodes
                 WHERE dataset_id = ?
                   AND (
@@ -116,7 +130,7 @@ def list_episodes(
         else:
             rows = conn.execute(
                 """
-                SELECT id, dataset_id, episode_index, length, duration_s, tasks_json, task_summary
+                SELECT id, dataset_id, episode_index, length, duration_s, tasks_json, task_summary, is_deleted
                 FROM episodes
                 WHERE dataset_id = ?
                 ORDER BY episode_index ASC
@@ -133,6 +147,7 @@ def list_episodes(
             duration_s=float(row["duration_s"]),
             tasks=[str(t) for t in json.loads(row["tasks_json"])],
             task_summary=str(row["task_summary"]),
+            is_deleted=bool(row["is_deleted"]),
         )
         for row in rows
     ]
@@ -223,6 +238,7 @@ def get_episode_detail(episode_id: str, db_path: Path | None = None) -> EpisodeD
         duration_s=float(row["duration_s"]),
         tasks=[str(t) for t in json.loads(row["tasks_json"])],
         task_summary=str(row["task_summary"]),
+        is_deleted=bool(row["is_deleted"]),
         data_chunk_index=int(row["data_chunk_index"]),
         data_file_index=int(row["data_file_index"]),
         data_relative_path=str(row["data_relative_path"]),
@@ -233,6 +249,38 @@ def get_episode_detail(episode_id: str, db_path: Path | None = None) -> EpisodeD
         action_info=_parse_axis_info(row["dataset_action_info_json"]),
         parquet_columns=parquet_columns,
         preview_rows=preview_rows,
+    )
+
+
+def set_episode_deleted(
+    episode_id: str,
+    is_deleted: bool,
+    db_path: Path | None = None,
+) -> EpisodeStatusResult | None:
+    """Toggle the non-destructive ``is_deleted`` flag for an episode in SQLite.
+
+    LeRobot v3 concatenates multiple episodes into shared Parquet and MP4 shards, so
+    modifying source files on every delete click would be slow and error-prone. Keeping
+    deletion as a reversible DB flag allows instant Undo and clean rebuild on export.
+    """
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, dataset_id, episode_index FROM episodes WHERE id = ?",
+            (episode_id,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        conn.execute(
+            "UPDATE episodes SET is_deleted = ? WHERE id = ?",
+            (1 if is_deleted else 0, episode_id),
+        )
+
+    return EpisodeStatusResult(
+        id=str(row["id"]),
+        dataset_id=str(row["dataset_id"]),
+        episode_index=int(row["episode_index"]),
+        is_deleted=is_deleted,
     )
 
 

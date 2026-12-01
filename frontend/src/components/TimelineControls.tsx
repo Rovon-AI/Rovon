@@ -1,6 +1,7 @@
 "use client";
 
 import { Pause, Play, StepBack, StepForward } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { PlaybackRate } from "@/types/ticklab";
 
 const PLAYBACK_RATES: readonly PlaybackRate[] = [0.5, 1, 2];
@@ -72,38 +73,40 @@ export function TimelineControls({
       <div className="grid grid-cols-3 items-center">
         {/* Left: Playback transport */}
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={() => onStepFrame(-1)}
             disabled={disabled || clampedFrame <= 0}
             title="Previous frame (←)"
             aria-label="Previous frame"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+            className="h-8 w-8 rounded-md text-slate-600 hover:bg-slate-100"
           >
             <StepBack className="h-4 w-4" />
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            size="icon"
             onClick={onTogglePlay}
             disabled={disabled}
             title="Play / Pause (Space)"
             aria-label={isPlaying ? "Pause" : "Play"}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-blue-600 text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
+            className="h-8 w-8 rounded-md bg-blue-600 text-white hover:bg-blue-700"
           >
             {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={() => onStepFrame(1)}
             disabled={disabled || clampedFrame >= maxFrame}
             title="Next frame (→)"
             aria-label="Next frame"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+            className="h-8 w-8 rounded-md text-slate-600 hover:bg-slate-100"
           >
             <StepForward className="h-4 w-4" />
-          </button>
+          </Button>
         </div>
 
         {/* Center: Frame & duration counters */}
@@ -119,19 +122,20 @@ export function TimelineControls({
             {PLAYBACK_RATES.map((rate) => {
               const isActive = playbackRate === rate;
               return (
-                <button
+                <Button
                   key={rate}
-                  type="button"
+                  variant={isActive ? "default" : "ghost"}
+                  size="xs"
                   disabled={disabled}
                   onClick={() => onChangePlaybackRate(rate)}
-                  className={`rounded px-2 py-0.5 font-mono text-xs tabular-nums transition-colors ${
+                  className={`h-6 rounded px-2 font-mono text-xs tabular-nums ${
                     isActive
-                      ? "bg-slate-900 text-white"
-                      : "text-slate-500 hover:bg-slate-100"
+                      ? "bg-slate-900 text-white hover:bg-slate-900"
+                      : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
                   }`}
                 >
                   {formatRateLabel(rate)}
-                </button>
+                </Button>
               );
             })}
           </div>

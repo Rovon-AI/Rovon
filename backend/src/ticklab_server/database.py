@@ -120,6 +120,7 @@ def init_db(db_path: Path | None = None) -> None:
                 dataset_from_index INTEGER NOT NULL,
                 dataset_to_index INTEGER NOT NULL,
                 video_segments_json TEXT NOT NULL,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (dataset_id) REFERENCES datasets (id) ON DELETE CASCADE,
                 UNIQUE (dataset_id, episode_index)
             );
@@ -128,3 +129,7 @@ def init_db(db_path: Path | None = None) -> None:
                 ON episodes (dataset_id, episode_index);
             """
         )
+        # Non-destructive migration for existing SQLite files created before logical delete.
+        columns = {str(r["name"]) for r in conn.execute("PRAGMA table_info(episodes)").fetchall()}
+        if "is_deleted" not in columns:
+            conn.execute("ALTER TABLE episodes ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;")

@@ -54,6 +54,8 @@ class DatasetSummary(BaseModel):
     robot_type: str | None = None
     fps: int
     total_episodes: int
+    active_episodes: int = 0
+    deleted_episodes: int = 0
     total_frames: int
     total_tasks: int
     cameras: list[CameraInfo] = Field(default_factory=list)
@@ -72,6 +74,7 @@ class EpisodeSummary(BaseModel):
     duration_s: float
     tasks: list[str] = Field(default_factory=list)
     task_summary: str
+    is_deleted: bool = False
 
 
 class ParquetColumnInfo(BaseModel):
@@ -93,6 +96,7 @@ class EpisodeDetail(BaseModel):
     duration_s: float
     tasks: list[str] = Field(default_factory=list)
     task_summary: str
+    is_deleted: bool = False
     data_chunk_index: int
     data_file_index: int
     data_relative_path: str
@@ -103,6 +107,25 @@ class EpisodeDetail(BaseModel):
     action_info: AxisGroupInfo | None = None
     parquet_columns: list[ParquetColumnInfo] = Field(default_factory=list)
     preview_rows: list[dict[str, object]] = Field(default_factory=list)
+
+
+class EpisodeStatusResult(BaseModel):
+    """Response returned when soft-deleting or restoring an episode."""
+
+    id: str
+    dataset_id: str
+    episode_index: int
+    is_deleted: bool
+
+
+class ImportDatasetResult(BaseModel):
+    """Summary returned after validating, unpacking, and indexing a ZIP dataset."""
+
+    dataset_id: str
+    episodes_indexed: int
+    total_frames: int
+    robot_type: str | None = None
+    message: str
 
 
 class ScanResult(BaseModel):
