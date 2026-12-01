@@ -12,10 +12,14 @@
 - **LeRobot v3.0+ 参照分離ローダー**: `lerobot` 本体や `torch` に依存せず、`pyarrow`・`pandas`・`av`（PyAV）のみで `meta/info.json`、`meta/tasks.parquet`、`meta/episodes/*/*.parquet`、`data/*/*.parquet`、および複数エピソードが結合された `videos/<camera_key>/*/*.mp4` を直接読み取ります。
 - **SQLite インデクサ（`data/ticklab.db`）**: サーバー起動時にスクリプト配置を基準として `./data/datasets/` を自動初期化・スキャンします。`POST /api/scan` による手動再スキャンにも対応しています。
 - **HTTP Range 動画ストリーミング**: `206 Partial Content`、`Accept-Ranges: bytes`、`Content-Range` ヘッダーに対応し、ブラウザ上での高速シークや 1 フレーム単位のコマ送りを実現します。
-- **3 ペイン ロボティクス解析 UI**:
-  - **左ペイン（`EpisodeSidebar`）**: データセット切替、再スキャンボタン、エピソード番号・タスク名検索フィルタ、エピソード一覧。
-  - **中央ペイン（`CameraGrid` + `TimelineControls`）**: カメラ数に応じた動的グリッド表示、`[from_timestamp, to_timestamp]` 区間クランプによるマルチカメラ完全同期再生、`0.5x / 1.0x / 2.0x` 倍速切替、±1 フレーム移動、シークバー、キーボードショートカット（`Space`、`←`/`→`、`↑`/`↓`）。
-  - **右ペイン（`InspectorPane`）**: ロボット種別・FPS・タスク指示文・カメラ解像度一覧・`observation.state` / `action` の軸名一覧・Parquet Arrow スキーマ・先頭 10 行プレビューテーブル。
+- **3 ペイン ロボティクス解析 UI**（`shadcn/ui` + `lucide-react`）:
+  - **ヘッダー（`HeaderBar`）**: パンくず型データセット切替、再スキャンボタン、設定 Popover（削除済み表示トグル・削除前確認トグル）、左右パネル開閉ボタン。
+  - **左ペイン（`EpisodeSidebar` + `ImportDatasetModal`）**: ZIP インポートモーダル起動、クリーン ZIP エクスポート、エピソード検索フィルタ、削除済みグレーアウト表示対応一覧。
+  - **中央ペイン（`CameraGrid` + `TimelineControls`）**: カメラ数に応じた動的グリッド表示、`[from_timestamp, to_timestamp]` 区間クランプによるマルチカメラ完全同期再生、`0.5x / 1x / 2x` 倍速切替、±1 フレーム移動、シークバー、キーボードショートカット（`Space`、`←`/`→`、`↑`/`↓`）。
+  - **右ペイン（`InspectorPane`）**: `Overview`（論理削除・復元 Undo・タスク・メタデータ・カメラ一覧・折りたたみ式 `State & Action`）＆ `Data`（Parquet スキーマ・先頭 10 行プレビュー）。
+- **非破壊論理削除とクリーン ZIP エクスポート**:
+  - 削除操作は SQLite の `is_deleted` フラグで非破壊管理され（再スキャン後も保持）、いつでも Undo で復元できます。
+  - エクスポート時には有効エピソード（`is_deleted == False`）のみを抽出し、インデックス再採番・MP4 トリミング・メタデータ再構築を行った LeRobot v3.0+ 準拠の ZIP を生成します。
 
 ---
 
@@ -33,6 +37,8 @@ TickLab/
 │       ├── database.py     # SQLite 接続・動的パス解決・スキーマ作成
 │       ├── models.py       # Pydantic API スキーマ定義
 │       ├── scanner.py      # LeRobot v3.0+ メタデータスキャナ & DB 登録
+│       ├── importer.py     # ZIP 展開・セキュリティ検証・データセット取込
+│       ├── exporter.py     # 有効エピソード抽出・再採番・ZIP エクスポート
 │       ├── services.py     # クエリ・Parquet プレビュー・HTTP Range 配信
 │       └── routers.py      # REST API & 動画ストリーミングルート
 ├── frontend/
@@ -40,6 +46,9 @@ TickLab/
 │   └── src/
 │       ├── app/page.tsx
 │       ├── components/
+│       │   ├── ui/         # shadcn/ui コンポーネント群
+│       │   ├── HeaderBar.tsx
+│       │   ├── ImportDatasetModal.tsx
 │       │   ├── EpisodeSidebar.tsx
 │       │   ├── CameraGrid.tsx
 │       │   ├── TimelineControls.tsx
@@ -131,10 +140,14 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 
 | メソッド | パス | 概要 |
 | :--- | :--- | :--- |
-| `POST` | `/api/scan` | `./data/datasets` をスキャンして SQLite を更新 |
-| `GET` | `/api/datasets` | 登録済みデータセット一覧を取得 |
+| `POST` | `/api/scan` | `./data/datasets` をスキャンして SQLite を更新（`is_deleted` は保持） |
+| `GET` | `/api/datasets` | 登録済みデータセット一覧を取得（有効/削除済み件数付き） |
+| `POST` | `/api/datasets/import` | LeRobot v3.0+ 準拠 ZIP をアップロードして検証・取り込み |
+| `GET` | `/api/datasets/{dataset_id}/export` | 有効エピソードのみを再構築した ZIP を生成・ダウンロード |
 | `GET` | `/api/datasets/{dataset_id}/episodes?q=` | エピソード一覧を取得（タスク名・エピソード番号の検索フィルタ対応） |
 | `GET` | `/api/episodes/{episode_id}` | エピソード詳細・動画区間・Parquet スキーマ・先頭 10 行を取得 |
+| `DELETE` | `/api/episodes/{episode_id}` | エピソードを論理削除（非破壊） |
+| `POST` | `/api/episodes/{episode_id}/restore` | 論理削除されたエピソードを復元（Undo） |
 | `GET` | `/api/episodes/{episode_id}/videos/{camera_key}` | カメラ MP4 を配信（HTTP `Range` リクエスト対応） |
 
 ## キーボードショートカット

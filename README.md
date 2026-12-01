@@ -12,10 +12,14 @@ This MVP provides local **LeRobot v3.0+** dataset indexing, HTTP Range-enabled m
 - **LeRobot v3.0+ Reference-Separated Loader**: Reads `meta/info.json`, `meta/tasks.parquet`, `meta/episodes/*/*.parquet`, `data/*/*.parquet`, and concatenated `videos/<camera_key>/*/*.mp4` directly via `pyarrow`, `pandas`, and `av` (PyAV) — without depending on `lerobot` or `torch`.
 - **SQLite Indexer (`data/ticklab.db`)**: Automatically initializes and scans `./data/datasets/` on server startup, plus supports manual rescanning via `POST /api/scan`.
 - **HTTP Range Video Streaming**: Streams concatenated MP4 camera files with `206 Partial Content`, `Accept-Ranges: bytes`, and `Content-Range` headers for instant browser seeking.
-- **3-Pane Robotics Inspector UI**:
-  - **Left Pane (`EpisodeSidebar`)**: Dataset switcher, rescan trigger, episode number/task search filter, and episode list.
-  - **Center Pane (`CameraGrid` + `TimelineControls`)**: Dynamic multi-camera grid, segment-clamped `[from_timestamp, to_timestamp]` synchronized playback, `0.5x / 1.0x / 2.0x` playback rate, ±1 frame stepping, seek bar, and keyboard shortcuts (`Space`, `←`/`→`, `↑`/`↓`).
-  - **Right Pane (`InspectorPane`)**: Robot metadata, FPS, task instruction, camera resolutions, `observation.state` & `action` axis names, Parquet Arrow schema, and top-10 row preview table.
+- **3-Pane Robotics Inspector UI** (`shadcn/ui` + `lucide-react`):
+  - **Header (`HeaderBar`)**: Breadcrumb dataset switcher, Rescan button, Settings popover (`Show deleted episodes`, `Confirm before deleting`), and left/right pane toggles.
+  - **Left Pane (`EpisodeSidebar` + `ImportDatasetModal`)**: ZIP dataset import, clean ZIP export, episode search filter, and episode list with deleted-state badges.
+  - **Center Pane (`CameraGrid` + `TimelineControls`)**: Dynamic multi-camera grid, segment-clamped `[from_timestamp, to_timestamp]` synchronized playback, `0.5x / 1x / 2x` playback rate, ±1 frame stepping, seek bar, and keyboard shortcuts (`Space`, `←`/`→`, `↑`/`↓`).
+  - **Right Pane (`InspectorPane`)**: `Overview` (logical Delete / Undo Restore with confirmation dialog, task, metadata, cameras, collapsible `State & Action` accordions) & `Data` (Parquet schema & top-10 row preview table).
+- **Non-Destructive Curation & Clean ZIP Export**:
+  - Episodes are soft-deleted (`is_deleted`) in SQLite (preserved across rescans) and can be restored anytime via Undo.
+  - Exporting generates a clean, re-indexed LeRobot v3.0+ ZIP containing only active episodes (rebuilding Parquet shards, contiguous indices/timestamps, and trimmed MP4 segments).
 
 ---
 
@@ -33,6 +37,8 @@ TickLab/
 │       ├── database.py     # SQLite connection & schema setup
 │       ├── models.py       # Pydantic API models
 │       ├── scanner.py      # LeRobot v3.0+ metadata scanner & indexer
+│       ├── importer.py     # ZIP validation & LeRobot v3.0+ dataset import
+│       ├── exporter.py     # Clean LeRobot v3.0+ rebuild & ZIP export
 │       ├── services.py     # Query logic, Parquet preview, Range streaming
 │       └── routers.py      # REST API & Range video endpoints
 ├── frontend/
@@ -40,6 +46,9 @@ TickLab/
 │   └── src/
 │       ├── app/page.tsx
 │       ├── components/
+│       │   ├── ui/         # shadcn/ui components
+│       │   ├── HeaderBar.tsx
+│       │   ├── ImportDatasetModal.tsx
 │       │   ├── EpisodeSidebar.tsx
 │       │   ├── CameraGrid.tsx
 │       │   ├── TimelineControls.tsx
@@ -131,10 +140,14 @@ Anyone on your local network can open `http://<server-ip>:3000` directly without
 
 | Method | Path | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/scan` | Scan `./data/datasets` and update SQLite |
-| `GET` | `/api/datasets` | List indexed datasets |
+| `POST` | `/api/scan` | Scan `./data/datasets` and update SQLite (preserves `is_deleted`) |
+| `GET` | `/api/datasets` | List indexed datasets with active/deleted counts |
+| `POST` | `/api/datasets/import` | Upload, validate, and index a LeRobot v3.0+ ZIP archive |
+| `GET` | `/api/datasets/{dataset_id}/export` | Rebuild and download a clean ZIP of non-deleted episodes |
 | `GET` | `/api/datasets/{dataset_id}/episodes?q=` | List episodes (optional task/index filter) |
 | `GET` | `/api/episodes/{episode_id}` | Episode metadata, video segments, schema & 10-row preview |
+| `DELETE` | `/api/episodes/{episode_id}` | Logically mark an episode as deleted |
+| `POST` | `/api/episodes/{episode_id}/restore` | Restore a logically deleted episode (Undo) |
 | `GET` | `/api/episodes/{episode_id}/videos/{camera_key}` | Stream camera MP4 (supports HTTP `Range` requests) |
 
 ## Keyboard Shortcuts
