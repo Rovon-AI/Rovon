@@ -32,17 +32,20 @@ TickLab/
 ├── .env.example
 ├── backend/
 │   ├── pyproject.toml
-│   └── src/ticklab_server/
-│       ├── __init__.py
-│       ├── main.py         # FastAPI entrypoint, CORS, startup scan
-│       ├── database.py     # PostgreSQL connection, SQLAlchemy ORM models & path resolution
-│       ├── models.py       # Pydantic API models
-│       ├── scanner.py      # LeRobot v3.0+ metadata scanner & PostgreSQL upserter
-│       ├── importer.py     # ZIP validation & LeRobot v3.0+ dataset import
-│       ├── exporter.py     # Clean LeRobot v3.0+ rebuild & ZIP export
-│       ├── services.py     # Query logic, Parquet preview, Range streaming
-│       └── routers.py      # REST API & Range video endpoints
+│   ├── src/ticklab_server/
+│   │   ├── __init__.py
+│   │   ├── main.py         # FastAPI entrypoint, CORS, startup scan
+│   │   ├── database.py     # PostgreSQL connection, SQLAlchemy ORM models & path resolution
+│   │   ├── models.py       # Pydantic API models
+│   │   ├── scanner.py      # LeRobot v3.0+ metadata scanner & PostgreSQL upserter
+│   │   ├── importer.py     # ZIP validation & LeRobot v3.0+ dataset import
+│   │   ├── exporter.py     # Clean LeRobot v3.0+ rebuild & ZIP export
+│   │   ├── services.py     # Query logic, Parquet preview, Range streaming
+│   │   └── routers.py      # REST API & Range video endpoints
+│   └── tests/
+│       └── test_video_streaming.py
 ├── frontend/
+│   ├── next.config.ts      # /api/* reverse proxy to local Backend
 │   ├── package.json
 │   └── src/
 │       ├── app/page.tsx
@@ -54,7 +57,9 @@ TickLab/
 │       │   ├── CameraGrid.tsx
 │       │   ├── TimelineControls.tsx
 │       │   └── InspectorPane.tsx
-│       ├── lib/api.ts
+│       ├── lib/
+│       │   ├── api.ts
+│       │   └── lruCache.ts
 │       └── types/ticklab.ts
 ├── scripts/
 │   └── generate_dummy_dataset.py
@@ -78,14 +83,51 @@ Run all commands from inside the `TickLab/` directory unless noted otherwise.
 
 ### 1. Configure PostgreSQL Connection (`DATABASE_URL`)
 
-The backend loads `<repo>/.env` automatically on startup (without overriding existing shell environment variables). Refer to [`.env.example`](./.env.example) and set `DATABASE_URL` in `.env` or export it in your shell:
+The backend automatically loads `<repo>/.env` at startup (without overriding variables already exported in your shell). Copy [`.env.example`](./.env.example) to `.env` (gitignored) and set `DATABASE_URL`:
 
 ```bash
+cp .env.example .env
+```
+
+#### `DATABASE_URL` Format
+
+```text
 DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
 ```
 
-- Always use the `postgresql+psycopg://` scheme for SQLAlchemy + `psycopg` (v3); `postgresql://` searches for `psycopg2` and will fail.
-- If your password contains special URL characters (`@`, `:`, `/`, `?`, `#`, `%`, `&`, `+`), URL-encode them (e.g., via `urllib.parse.quote_plus`).
+| Placeholder | Meaning | Example |
+| :--- | :--- | :--- |
+| `<user>` | PostgreSQL role / username | `ticklab` |
+| `<password>` | Password (URL-encode reserved characters) | `your_password` |
+| `<host>` | PostgreSQL host | `localhost` or `127.0.0.1` |
+| `<port>` | PostgreSQL port | `5432` |
+| `<dbname>` | Target database name | `ticklab` |
+
+#### Rules & Examples
+
+- **Scheme must be `postgresql+psycopg://`**: SQLAlchemy requires `+psycopg` to use `psycopg` (v3). Using `postgresql://` or `postgres://` looks for `psycopg2` and raises an error.
+- **URL-encode special characters in passwords**: Characters such as `%`, `@`, `:`, `/`, `?`, `#`, `&`, and `+` break URL parsing unless percent-encoded:
+  ```bash
+  python3 -c "from urllib.parse import quote_plus; print(quote_plus('p@ss#word'))"
+  # Output: p%40ss%23word
+  ```
+- **Example `.env` entries**:
+  ```dotenv
+  # Standard local PostgreSQL
+  DATABASE_URL=postgresql+psycopg://ticklab:your_password@localhost:5432/ticklab
+
+  # Password containing '@' and '#' (URL-encoded)
+  DATABASE_URL=postgresql+psycopg://ticklab:p%40ss%23word@localhost:5432/ticklab
+  ```
+- **Optional shell override** (takes precedence over `.env`):
+  ```bash
+  export DATABASE_URL="postgresql+psycopg://ticklab:your_password@localhost:5432/ticklab"
+  ```
+- **Minimal PostgreSQL setup** (tables `datasets` and `episodes` are created automatically on server startup via `init_db()`):
+  ```sql
+  CREATE USER ticklab WITH PASSWORD 'your_password';
+  CREATE DATABASE ticklab OWNER ticklab;
+  ```
 
 ### 2. Install Backend Dependencies & Generate Dummy Datasets
 
@@ -133,7 +175,8 @@ Anyone on your local network can open `http://<server-ip>:3000` directly without
 | **Backend Health Check** | `http://localhost:8000/health` | `http://<server-ip>:8000/health` | Returns `{"status": "ok"}` |
 
 - **Firewall**: If another PC cannot reach port `3000`, allow it on the host firewall (e.g. `sudo ufw allow 3000/tcp`).
-- **Live Dataset Updates**: When you add, remove, or modify datasets under `./data/datasets/`, **no server restart is needed**. Click the **再スキャン (Rescan)** button in the top-left sidebar (or call `POST /api/scan`) to re-index PostgreSQL and immediately refresh the dataset list, selected dataset episodes, metadata/Parquet preview, and video streams.
+- **Live Dataset Updates**: When you add, remove, or modify datasets under `./data/datasets/`, **no server restart is needed**. Click the **Rescan** button in the top-right header bar (or call `POST /api/scan`) to re-index PostgreSQL and immediately refresh the dataset list, selected dataset episodes, metadata/Parquet preview, and video streams.
+- **Hugging Face Datasets (Git LFS)**: When cloning a dataset repository from Hugging Face Hub with `git clone`, run `git lfs pull` inside the dataset folder (or download via `hf download`) so `.parquet` and `.mp4` files are materialized instead of remaining Git LFS pointer files.
 
 ---
 
@@ -169,3 +212,25 @@ Anyone on your local network can open `http://<server-ip>:3000` directly without
 - `Space`: Play / Pause
 - `←` / `→`: Step backward / forward by 1 frame
 - `↑` / `↓`: Switch to previous / next episode
+
+---
+
+## Running Backend Tests
+
+```bash
+uv run --project backend python -m unittest discover -s backend/tests
+```
+
+The test suite overrides `get_db` with an isolated in-memory database session, so it can run without a live PostgreSQL server.
+
+---
+
+## Third-Party Components & Licenses
+
+TickLab's application codebase (the FastAPI backend, PostgreSQL/SQLAlchemy indexer, LeRobot v3.0+ parser/importer/exporter, HTTP Range video streaming, and the 3-pane frontend workspace) is developed from scratch against the public LeRobot v3.0+ dataset format specification.
+
+The following third-party UI primitive components are vendored in the repository:
+
+- **`frontend/src/components/ui/`** (`alert-dialog.tsx`, `badge.tsx`, `button.tsx`, `dialog.tsx`, `input.tsx`, `popover.tsx`, `switch.tsx`) and base theme CSS variables in **`frontend/src/app/globals.css`**:
+  - Generated via **[shadcn/ui](https://ui.shadcn.com/)** (MIT License).
+  - Built on **[@base-ui/react](https://base-ui.com/)** (MIT License), **[Tailwind CSS](https://tailwindcss.com/)** (MIT License), **[class-variance-authority](https://cva.style/)** (Apache-2.0 License), and **[lucide-react](https://lucide.dev/)** (ISC License).
