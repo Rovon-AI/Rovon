@@ -32,17 +32,20 @@ TickLab/
 ├── .env.example
 ├── backend/
 │   ├── pyproject.toml
-│   └── src/ticklab_server/
-│       ├── __init__.py
-│       ├── main.py         # FastAPI エントリポイント・CORS・起動時スキャン
-│       ├── database.py     # PostgreSQL 接続・SQLAlchemy ORM モデル・動的パス解決
-│       ├── models.py       # Pydantic API スキーマ定義
-│       ├── scanner.py      # LeRobot v3.0+ メタデータスキャナ & PostgreSQL Upsert
-│       ├── importer.py     # ZIP 展開・セキュリティ検証・データセット取込
-│       ├── exporter.py     # 有効エピソード抽出・再採番・ZIP エクスポート
-│       ├── services.py     # クエリ・Parquet プレビュー・HTTP Range 配信
-│       └── routers.py      # REST API & 動画ストリーミングルート
+│   ├── src/ticklab_server/
+│   │   ├── __init__.py
+│   │   ├── main.py         # FastAPI エントリポイント・CORS・起動時スキャン
+│   │   ├── database.py     # PostgreSQL 接続・SQLAlchemy ORM モデル・動的パス解決
+│   │   ├── models.py       # Pydantic API スキーマ定義
+│   │   ├── scanner.py      # LeRobot v3.0+ メタデータスキャナ & PostgreSQL Upsert
+│   │   ├── importer.py     # ZIP 展開・セキュリティ検証・データセット取込
+│   │   ├── exporter.py     # 有効エピソード抽出・再採番・ZIP エクスポート
+│   │   ├── services.py     # クエリ・Parquet プレビュー・HTTP Range 配信
+│   │   └── routers.py      # REST API & 動画ストリーミングルート
+│   └── tests/
+│       └── test_video_streaming.py
 ├── frontend/
+│   ├── next.config.ts      # ローカル Backend への /api/* リバースプロキシ設定
 │   ├── package.json
 │   └── src/
 │       ├── app/page.tsx
@@ -54,7 +57,9 @@ TickLab/
 │       │   ├── CameraGrid.tsx
 │       │   ├── TimelineControls.tsx
 │       │   └── InspectorPane.tsx
-│       ├── lib/api.ts
+│       ├── lib/
+│       │   ├── api.ts
+│       │   └── lruCache.ts
 │       └── types/ticklab.ts
 ├── scripts/
 │   └── generate_dummy_dataset.py
@@ -78,14 +83,51 @@ TickLab/
 
 ### 1. PostgreSQL 接続設定（`DATABASE_URL`）
 
-Backend は起動時にリポジトリルートの `.env` を自動で読み込みます（シェル環境変数が設定されている場合はそちらが優先されます）。[`.env.example`](./.env.example) を参考に、`.env` またはシェル環境変数へ `DATABASE_URL` を設定してください：
+Backend は起動時にリポジトリルートの `.env` を自動で読み込みます（シェル環境変数が設定されている場合はそちらが優先されます）。[`.env.example`](./.env.example) を `.env` にコピー（`.gitignore` 対象）して `DATABASE_URL` を設定してください：
 
 ```bash
+cp .env.example .env
+```
+
+#### `DATABASE_URL` の書式
+
+```text
 DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
 ```
 
-- SQLAlchemy で `psycopg`（v3）を使用するため、スキームは必ず `postgresql+psycopg://` を指定してください（`postgresql://` のみだと `psycopg2` が探索されエラーになります）。
-- パスワードに記号（`@`, `:`, `/`, `?`, `#`, `%`, `&`, `+` など）を含む場合は URL エンコードしてください（例: `python3 -c "from urllib.parse import quote_plus; print(quote_plus('your_password'))"`）。
+| プレースホルダ | 意味 | 例 |
+| :--- | :--- | :--- |
+| `<user>` | PostgreSQL ユーザー名 | `ticklab` |
+| `<password>` | パスワード（記号は URL エンコード） | `your_password` |
+| `<host>` | PostgreSQL ホスト名 | `localhost` / `127.0.0.1` |
+| `<port>` | PostgreSQL ポート番号 | `5432` |
+| `<dbname>` | 接続先データベース名 | `ticklab` |
+
+#### 注意点と記述例
+
+- **スキームは必ず `postgresql+psycopg://` を指定する**: SQLAlchemy で `psycopg`（v3）を使うため、プレフィックスが必須です。`postgresql://` や `postgres://` のままにすると `psycopg2` を探してエラーになります。
+- **パスワードに URL 予約文字が含まれる場合は URL エンコードする**: `%`, `@`, `:`, `/`, `?`, `#`, `&`, `+` 等が含まれる場合は事前にエンコードしてください：
+  ```bash
+  python3 -c "from urllib.parse import quote_plus; print(quote_plus('p@ss#word'))"
+  # 出力例: p%40ss%23word
+  ```
+- **`.env` の記述例**:
+  ```dotenv
+  # 標準的なローカル PostgreSQL 接続
+  DATABASE_URL=postgresql+psycopg://ticklab:your_password@localhost:5432/ticklab
+
+  # パスワードに '@' や '#' を含む場合（URL エンコード済み）
+  DATABASE_URL=postgresql+psycopg://ticklab:p%40ss%23word@localhost:5432/ticklab
+  ```
+- **シェル環境変数で上書きする場合**（`.env` より優先されます）:
+  ```bash
+  export DATABASE_URL="postgresql+psycopg://ticklab:your_password@localhost:5432/ticklab"
+  ```
+- **PostgreSQL 側の最小準備**（`datasets` / `episodes` テーブル自体はサーバー起動時の `init_db()` で自動作成されます）:
+  ```sql
+  CREATE USER ticklab WITH PASSWORD 'your_password';
+  CREATE DATABASE ticklab OWNER ticklab;
+  ```
 
 ### 2. Backend 依存パッケージのインストール & ダミーデータ生成
 
@@ -133,7 +175,8 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 | **Backend ヘルスチェック** | `http://localhost:8000/health` | `http://<サーバIP>:8000/health` | `{"status": "ok"}` を返却 |
 
 - **ファイアウォール設定**: 別 PC から繋がらない場合は `3000` 番ポートを許可してください（例: `sudo ufw allow 3000/tcp`）。
-- **運用中のデータセット更新**: `./data/datasets/` 配下のデータセットを追加・削除・更新しても **サーバー再起動は不要** です。左ペイン上部の **「再スキャン」ボタン**（または `POST /api/scan`）を押すと、PostgreSQL の再インデックスに加えて、データセット一覧・選択中データセットのエピソード一覧・詳細メタデータ / Parquet プレビュー・動画ストリームまで即時リフレッシュされます。
+- **運用中のデータセット更新**: `./data/datasets/` 配下のデータセットを追加・削除・更新しても **サーバー再起動は不要** です。ヘッダー右上の **Rescan** ボタン（または `POST /api/scan`）を押すと、PostgreSQL の再インデックスに加えて、データセット一覧・選択中データセットのエピソード一覧・詳細メタデータ / Parquet プレビュー・動画ストリームまで即時リフレッシュされます。
+- **Hugging Face データセットの取得（Git LFS）**: Hugging Face Hub から `git clone` でデータセットを取得した場合は、データセットディレクトリ内で `git lfs pull` を実行するか `hf download` でダウンロードし、`.parquet` / `.mp4` が Git LFS ポインタファイルのままにならないようにしてください。
 
 ---
 
@@ -169,3 +212,25 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 - `Space`: 再生 / 一時停止
 - `←` / `→`: 1 フレーム戻る / 進む
 - `↑` / `↓`: 前後のエピソードに切り替え
+
+---
+
+## バックエンドテストの実行
+
+```bash
+uv run --project backend python -m unittest discover -s backend/tests
+```
+
+テストスイートは `get_db` 依存を分離されたインメモリ DB セッションへ差し替えて実行されるため、稼働中の PostgreSQL サーバーがなくても実行できます。
+
+---
+
+## サードパーティコンポーネント・ライセンス
+
+TickLab のアプリケーション本体（FastAPI バックエンド、PostgreSQL / SQLAlchemy インデクサ、LeRobot v3.0+ パーサー／インポータ／エクスポータ、HTTP Range 動画ストリーミング、3 ペイン構成のフロントエンド UI）は、公開された LeRobot v3.0+ データセット仕様に準拠してフルスクラッチで開発されています。
+
+リポジトリ内に直接配置しているサードパーティ製の汎用 UI コンポーネントは以下のとおりです：
+
+- **`frontend/src/components/ui/`**（`alert-dialog.tsx`、`badge.tsx`、`button.tsx`、`dialog.tsx`、`input.tsx`、`popover.tsx`、`switch.tsx`）および **`frontend/src/app/globals.css`** のベーステーマ CSS 変数:
+  - **[shadcn/ui](https://ui.shadcn.com/)**（MIT License）により生成された標準 UI コンポーネント群です。
+  - **[@base-ui/react](https://base-ui.com/)**（MIT License）、**[Tailwind CSS](https://tailwindcss.com/)**（MIT License）、**[class-variance-authority](https://cva.style/)**（Apache-2.0 License）、**[lucide-react](https://lucide.dev/)**（ISC License）をベースとしています。
