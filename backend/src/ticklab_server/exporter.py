@@ -16,8 +16,10 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from .database import get_connection, resolve_dataset_root
+from .database import Dataset, Episode, get_session, resolve_dataset_root
 from .scanner import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_DATA_PATH,
@@ -53,34 +55,33 @@ def _next_chunk_file(chunk_idx: int, file_idx: int, chunks_size: int) -> tuple[i
 
 def _load_export_source(
     dataset_id: str,
-    db_path: Path | None = None,
+    session: Session | None = None,
 ) -> tuple[Path, list[int]]:
     """Fetch source dataset directory and ordered list of active episode indices."""
-    with get_connection(db_path) as conn:
-        ds_row = conn.execute(
-            "SELECT root_path FROM datasets WHERE id = ?",
-            (dataset_id,),
-        ).fetchone()
-        if ds_row is None:
+    def _query(db: Session) -> tuple[str, list[int]]:
+        root_path = db.scalar(select(Dataset.root_path).where(Dataset.id == dataset_id))
+        if root_path is None:
             raise ExportNotFoundError(f"Dataset '{dataset_id}' not found.")
 
-        ep_rows = conn.execute(
-            """
-            SELECT episode_index, is_deleted
-            FROM episodes
-            WHERE dataset_id = ?
-            ORDER BY episode_index ASC
-            """,
-            (dataset_id,),
-        ).fetchall()
+        ep_indices = db.scalars(
+            select(Episode.episode_index)
+            .where(Episode.dataset_id == dataset_id, Episode.is_deleted.is_(False))
+            .order_by(Episode.episode_index.asc())
+        ).all()
+        return root_path, [int(idx) for idx in ep_indices]
 
-    kept_indices = [int(r["episode_index"]) for r in ep_rows if int(r["is_deleted"]) == 0]
+    if session is not None:
+        root_path, kept_indices = _query(session)
+    else:
+        with get_session() as db:
+            root_path, kept_indices = _query(db)
+
     if not kept_indices:
         raise ExportValidationError(
             "Cannot export dataset because all episodes are marked as deleted."
         )
 
-    dataset_root = resolve_dataset_root(str(ds_row["root_path"]))
+    dataset_root = resolve_dataset_root(root_path)
     return dataset_root, kept_indices
 
 
@@ -476,14 +477,14 @@ def _zip_directory(src_dir: Path, zip_path: Path, archive_root_name: str) -> Non
 
 def export_dataset_zip(
     dataset_id: str,
-    db_path: Path | None = None,
+    session: Session | None = None,
 ) -> tuple[Path, Path, str]:
     """Rebuild a clean LeRobot v3.0+ dataset from non-deleted episodes and zip it.
 
     Returns ``(temp_dir, zip_path, download_filename)``; caller is responsible for
     cleaning up ``temp_dir`` after streaming ``zip_path``.
     """
-    src_root, kept_indices = _load_export_source(dataset_id, db_path)
+    src_root, kept_indices = _load_export_source(dataset_id, session=session)
     info = json.loads((src_root / INFO_REL_PATH).read_text(encoding="utf-8"))
     src_episodes = _load_source_episode_rows(src_root)
     episode_mapping = {old_idx: new_idx for new_idx, old_idx in enumerate(kept_indices)}

@@ -10,10 +10,12 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
+from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
+from .database import get_db
 from .exporter import ExportNotFoundError, ExportValidationError, export_dataset_zip
 from .importer import DatasetConflictError, ImportValidationError, import_dataset_zip
 from .models import (
@@ -44,21 +46,22 @@ router = APIRouter(prefix="/api", tags=["ticklab"])
 
 
 @router.post("/scan", response_model=ScanResult)
-def post_scan() -> ScanResult:
-    """Scan local datasets directory and synchronize SQLite index."""
-    return scan_datasets()
+def post_scan(db: Session = Depends(get_db)) -> ScanResult:
+    """Scan local datasets directory and synchronize PostgreSQL index."""
+    return scan_datasets(session=db)
 
 
 @router.get("/datasets", response_model=list[DatasetSummary])
-def get_datasets() -> list[DatasetSummary]:
+def get_datasets(db: Session = Depends(get_db)) -> list[DatasetSummary]:
     """List all indexed LeRobot datasets."""
-    return list_datasets()
+    return list_datasets(session=db)
 
 
 @router.post("/datasets/import", response_model=ImportDatasetResult)
 def post_import_dataset(
     file: UploadFile = File(...),
     dataset_name: str | None = Form(default=None),
+    db: Session = Depends(get_db),
 ) -> ImportDatasetResult:
     """Upload a LeRobot v3.0+ ZIP archive, validate it, and index it into TickLab."""
     with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp_file:
@@ -71,6 +74,7 @@ def post_import_dataset(
             zip_path=tmp_path,
             original_filename=file.filename or "dataset.zip",
             dataset_name=dataset_name,
+            session=db,
         )
     except DatasetConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -81,10 +85,13 @@ def post_import_dataset(
 
 
 @router.get("/datasets/{dataset_id}/export")
-def get_export_dataset(dataset_id: str) -> FileResponse:
+def get_export_dataset(
+    dataset_id: str,
+    db: Session = Depends(get_db),
+) -> FileResponse:
     """Rebuild a clean LeRobot v3.0+ ZIP excluding deleted episodes and stream it."""
     try:
-        temp_dir, zip_path, download_filename = export_dataset_zip(dataset_id)
+        temp_dir, zip_path, download_filename = export_dataset_zip(dataset_id, session=db)
     except ExportNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ExportValidationError as exc:
@@ -102,36 +109,46 @@ def get_export_dataset(dataset_id: str) -> FileResponse:
 def get_dataset_episodes(
     dataset_id: str,
     q: str | None = Query(default=None, description="Optional filter on task text or episode index"),
+    db: Session = Depends(get_db),
 ) -> list[EpisodeSummary]:
     """List episodes for a dataset with optional search filtering."""
-    episodes = list_episodes(dataset_id=dataset_id, query=q)
+    episodes = list_episodes(dataset_id=dataset_id, query=q, session=db)
     if episodes is None:
         raise HTTPException(status_code=404, detail=f"Dataset '{dataset_id}' not found")
     return episodes
 
 
 @router.get("/episodes/{episode_id}", response_model=EpisodeDetail)
-def get_episode(episode_id: str) -> EpisodeDetail:
+def get_episode(
+    episode_id: str,
+    db: Session = Depends(get_db),
+) -> EpisodeDetail:
     """Fetch full episode metadata, camera video segments, and Parquet preview rows."""
-    detail = get_episode_detail(episode_id)
+    detail = get_episode_detail(episode_id, session=db)
     if detail is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
     return detail
 
 
 @router.delete("/episodes/{episode_id}", response_model=EpisodeStatusResult)
-def delete_episode(episode_id: str) -> EpisodeStatusResult:
+def delete_episode(
+    episode_id: str,
+    db: Session = Depends(get_db),
+) -> EpisodeStatusResult:
     """Logically mark an episode as deleted (non-destructive; reversible via restore)."""
-    result = set_episode_deleted(episode_id, is_deleted=True)
+    result = set_episode_deleted(episode_id, is_deleted=True, session=db)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
     return result
 
 
 @router.post("/episodes/{episode_id}/restore", response_model=EpisodeStatusResult)
-def restore_episode(episode_id: str) -> EpisodeStatusResult:
+def restore_episode(
+    episode_id: str,
+    db: Session = Depends(get_db),
+) -> EpisodeStatusResult:
     """Restore a logically deleted episode (Undo)."""
-    result = set_episode_deleted(episode_id, is_deleted=False)
+    result = set_episode_deleted(episode_id, is_deleted=False, session=db)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
     return result
@@ -216,9 +233,12 @@ def stream_dataset_video(
     chunk_index: int,
     file_index: int,
     request: Request,
+    db: Session = Depends(get_db),
 ) -> Response:
     """Stream a physical dataset camera MP4 shard with bounded HTTP Range support."""
-    video_path = resolve_dataset_video_path(dataset_id, camera_key, chunk_index, file_index)
+    video_path = resolve_dataset_video_path(
+        dataset_id, camera_key, chunk_index, file_index, session=db
+    )
     if video_path is None:
         raise HTTPException(
             status_code=404,
@@ -231,9 +251,14 @@ def stream_dataset_video(
 
 
 @router.api_route("/episodes/{episode_id}/videos/{camera_key}", methods=["GET", "HEAD"])
-def stream_episode_video(episode_id: str, camera_key: str, request: Request) -> Response:
+def stream_episode_video(
+    episode_id: str,
+    camera_key: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> Response:
     """Stream an episode's MP4 file with bounded HTTP Range (206 Partial Content) support."""
-    video_path = resolve_episode_video_path(episode_id, camera_key)
+    video_path = resolve_episode_video_path(episode_id, camera_key, session=db)
     if video_path is None:
         raise HTTPException(
             status_code=404,
