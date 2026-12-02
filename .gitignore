@@ -1,8 +1,10 @@
-# TickLab datasets & SQLite database
+# TickLab datasets
 data/datasets/
-data/ticklab.db
-data/*.db
-data/*.db-*
+
+# Environment variables (keep .env.example tracked)
+.env
+.env*.local
+!.env.example
 
 # Python / uv
 backend/.venv/
@@ -16,5 +18,4 @@ frontend/node_modules/
 frontend/.next/
 frontend/out/
 *.tsbuildinfo
-.env*.local
 npm-debug.log*
