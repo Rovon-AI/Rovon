@@ -10,7 +10,7 @@ This MVP provides local **LeRobot v3.0+** dataset indexing, HTTP Range-enabled m
 ## Key Features (MVP)
 
 - **LeRobot v3.0+ Reference-Separated Loader**: Reads `meta/info.json`, `meta/tasks.parquet`, `meta/episodes/*/*.parquet`, `data/*/*.parquet`, and concatenated `videos/<camera_key>/*/*.mp4` directly via `pyarrow`, `pandas`, and `av` (PyAV) — without depending on `lerobot` or `torch`.
-- **SQLite Indexer (`data/ticklab.db`)**: Automatically initializes and scans `./data/datasets/` on server startup, plus supports manual rescanning via `POST /api/scan`.
+- **PostgreSQL + SQLAlchemy ORM Indexer**: Automatically creates tables if missing and scans `./data/datasets/` on server startup, plus supports manual rescanning via `POST /api/scan`.
 - **HTTP Range Video Streaming**: Streams concatenated MP4 camera files with `206 Partial Content`, `Accept-Ranges: bytes`, and `Content-Range` headers for instant browser seeking.
 - **3-Pane Robotics Inspector UI** (`shadcn/ui` + `lucide-react`):
   - **Header (`HeaderBar`)**: Breadcrumb dataset switcher, Rescan button, Settings popover (`Show deleted episodes`, `Confirm before deleting`), and left/right pane toggles.
@@ -18,7 +18,7 @@ This MVP provides local **LeRobot v3.0+** dataset indexing, HTTP Range-enabled m
   - **Center Pane (`CameraGrid` + `TimelineControls`)**: Dynamic multi-camera grid, segment-clamped `[from_timestamp, to_timestamp]` synchronized playback, `0.5x / 1x / 2x` playback rate, ±1 frame stepping, seek bar, and keyboard shortcuts (`Space`, `←`/`→`, `↑`/`↓`).
   - **Right Pane (`InspectorPane`)**: `Overview` (logical Delete / Undo Restore with confirmation dialog, task, metadata, cameras, collapsible `State & Action` accordions) & `Data` (Parquet schema & top-10 row preview table).
 - **Non-Destructive Curation & Clean ZIP Export**:
-  - Episodes are soft-deleted (`is_deleted`) in SQLite (preserved across rescans) and can be restored anytime via Undo.
+  - Episodes are soft-deleted (`is_deleted`) in PostgreSQL (preserved across rescans via `ON CONFLICT DO UPDATE`) and can be restored anytime via Undo.
   - Exporting generates a clean, re-indexed LeRobot v3.0+ ZIP containing only active episodes (rebuilding Parquet shards, contiguous indices/timestamps, and trimmed MP4 segments).
 
 ---
@@ -29,14 +29,15 @@ This MVP provides local **LeRobot v3.0+** dataset indexing, HTTP Range-enabled m
 TickLab/
 ├── README.md
 ├── README.ja.md
+├── .env.example
 ├── backend/
 │   ├── pyproject.toml
 │   └── src/ticklab_server/
 │       ├── __init__.py
 │       ├── main.py         # FastAPI entrypoint, CORS, startup scan
-│       ├── database.py     # SQLite connection & schema setup
+│       ├── database.py     # PostgreSQL connection, SQLAlchemy ORM models & path resolution
 │       ├── models.py       # Pydantic API models
-│       ├── scanner.py      # LeRobot v3.0+ metadata scanner & indexer
+│       ├── scanner.py      # LeRobot v3.0+ metadata scanner & PostgreSQL upserter
 │       ├── importer.py     # ZIP validation & LeRobot v3.0+ dataset import
 │       ├── exporter.py     # Clean LeRobot v3.0+ rebuild & ZIP export
 │       ├── services.py     # Query logic, Parquet preview, Range streaming
@@ -65,6 +66,7 @@ TickLab/
 
 ## Prerequisites
 
+- **PostgreSQL** (running server with an existing database and user)
 - **uv** (Python package & environment manager, Python 3.11–3.13; backend pins `3.12`)
 - **Node.js** 20+ & **npm**
 
@@ -74,7 +76,18 @@ TickLab/
 
 Run all commands from inside the `TickLab/` directory unless noted otherwise.
 
-### 1. Install Backend Dependencies & Generate Dummy Datasets
+### 1. Configure PostgreSQL Connection (`DATABASE_URL`)
+
+The backend loads `<repo>/.env` automatically on startup (without overriding existing shell environment variables). Refer to [`.env.example`](./.env.example) and set `DATABASE_URL` in `.env` or export it in your shell:
+
+```bash
+DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
+```
+
+- Always use the `postgresql+psycopg://` scheme for SQLAlchemy + `psycopg` (v3); `postgresql://` searches for `psycopg2` and will fail.
+- If your password contains special URL characters (`@`, `:`, `/`, `?`, `#`, `%`, `&`, `+`), URL-encode them (e.g., via `urllib.parse.quote_plus`).
+
+### 2. Install Backend Dependencies & Generate Dummy Datasets
 
 ```bash
 uv sync --project backend
@@ -85,7 +98,7 @@ This creates two LeRobot v3.0-compliant datasets under `./data/datasets/`:
 - `so101_sample`: `robot_type="so101"`, `fps=30`, 2 cameras, 6D state/action, 3 episodes
 - `lekiwi_sample`: `robot_type="lekiwi"`, `fps=30`, 3 cameras, 9D state/action, 3 episodes
 
-### 2. Start the Backend Server
+### 3. Start the Backend Server
 
 ```bash
 # Recommended: local-only bind (Next.js proxies /api/* to 127.0.0.1:8000)
@@ -95,7 +108,7 @@ uv run --project backend uvicorn ticklab_server.main:app --host 127.0.0.1 --port
 uv run --project backend uvicorn ticklab_server.main:app --host 0.0.0.0 --port 8000
 ```
 
-### 3. Start the Frontend Server
+### 4. Start the Frontend Server
 
 ```bash
 cd frontend
@@ -111,7 +124,7 @@ npm run build && npm run start
 Frontend binds to `0.0.0.0:3000` by default and proxies `/api/*` to the local Backend (`TICKLAB_BACKEND_URL`, default `http://127.0.0.1:8000`).
 Anyone on your local network can open `http://<server-ip>:3000` directly without extra IP or CORS configuration — only port `3000` needs to be exposed.
 
-### 4. Access URLs & Links
+### 5. Access URLs & Links
 
 | Service | Local PC | LAN / Shared Server (example: `10.40.255.13`) | Notes |
 | :--- | :--- | :--- | :--- |
@@ -120,16 +133,16 @@ Anyone on your local network can open `http://<server-ip>:3000` directly without
 | **Backend Health Check** | `http://localhost:8000/health` | `http://<server-ip>:8000/health` | Returns `{"status": "ok"}` |
 
 - **Firewall**: If another PC cannot reach port `3000`, allow it on the host firewall (e.g. `sudo ufw allow 3000/tcp`).
-- **Live Dataset Updates**: When you add, remove, or modify datasets under `./data/datasets/`, **no server restart is needed**. Click the **再スキャン (Rescan)** button in the top-left sidebar (or call `POST /api/scan`) to re-index SQLite and immediately refresh the dataset list, selected dataset episodes, metadata/Parquet preview, and video streams.
+- **Live Dataset Updates**: When you add, remove, or modify datasets under `./data/datasets/`, **no server restart is needed**. Click the **再スキャン (Rescan)** button in the top-left sidebar (or call `POST /api/scan`) to re-index PostgreSQL and immediately refresh the dataset list, selected dataset episodes, metadata/Parquet preview, and video streams.
 
 ---
 
-## Environment Variables (Optional)
+## Environment Variables
 
-| Variable | Default | Description |
+| Variable | Required / Default | Description |
 | :--- | :--- | :--- |
+| `DATABASE_URL` | **Required** | PostgreSQL connection URL (`postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>`) |
 | `TICKLAB_DATASETS_DIR` | `<repo>/data/datasets` | Root directory containing LeRobot datasets (relative paths resolve from repo root) |
-| `TICKLAB_DB_PATH` | `<repo>/data/ticklab.db` | SQLite database file path |
 | `TICKLAB_BACKEND_URL` | `http://127.0.0.1:8000` | Local Backend URL targeted by the Next.js `/api/*` reverse proxy |
 | `TICKLAB_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated allowed CORS origins (only needed if calling Backend directly) |
 | `NEXT_PUBLIC_API_URL` | `""` (same-origin `/api/*` proxy) | Optional direct Backend URL override for split deployments |
@@ -140,7 +153,7 @@ Anyone on your local network can open `http://<server-ip>:3000` directly without
 
 | Method | Path | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/scan` | Scan `./data/datasets` and update SQLite (preserves `is_deleted`) |
+| `POST` | `/api/scan` | Scan `./data/datasets` and update PostgreSQL (preserves `is_deleted`) |
 | `GET` | `/api/datasets` | List indexed datasets with active/deleted counts |
 | `POST` | `/api/datasets/import` | Upload, validate, and index a LeRobot v3.0+ ZIP archive |
 | `GET` | `/api/datasets/{dataset_id}/export` | Rebuild and download a clean ZIP of non-deleted episodes |

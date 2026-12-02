@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import json
 import math
-import sqlite3
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 import numpy as np
 import pyarrow.parquet as pq
+from sqlalchemy import String, case, cast, func, or_, select
+from sqlalchemy.orm import Session, joinedload
 
-from .database import get_connection, resolve_dataset_root
+from .database import Dataset, Episode, get_session, resolve_dataset_root
 from .models import (
     AxisGroupInfo,
     CameraInfo,
@@ -31,6 +33,16 @@ STREAM_CHUNK_BYTES = 262_144  # 256 KiB per streamed chunk
 
 class InvalidRangeError(ValueError):
     """Raised when an HTTP Range header cannot be satisfied for the target file size."""
+
+
+@contextmanager
+def _session_scope(session: Session | None) -> Iterator[Session]:
+    """Use an injected SQLAlchemy Session or open a short-lived transactional session."""
+    if session is not None:
+        yield session
+        return
+    with get_session() as db:
+        yield db
 
 
 def _parse_axis_info(raw_json: str | None) -> AxisGroupInfo | None:
@@ -61,95 +73,86 @@ def _to_json_compatible(value: object) -> object:
     return value
 
 
-def list_datasets(db_path: Path | None = None) -> list[DatasetSummary]:
+def list_datasets(session: Session | None = None) -> list[DatasetSummary]:
     """Return all indexed datasets ordered by dataset ID with active/deleted episode counts."""
-    with get_connection(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT
-                d.*,
-                COALESCE(SUM(CASE WHEN e.is_deleted = 0 THEN 1 ELSE 0 END), 0) AS active_episodes,
-                COALESCE(SUM(CASE WHEN e.is_deleted = 1 THEN 1 ELSE 0 END), 0) AS deleted_episodes
-            FROM datasets d
-            LEFT JOIN episodes e ON e.dataset_id = d.id
-            GROUP BY d.id
-            ORDER BY d.id ASC
-            """
-        ).fetchall()
+    active_count = func.coalesce(
+        func.sum(case((Episode.is_deleted.is_(False), 1), else_=0)),
+        0,
+    ).label("active_episodes")
+    deleted_count = func.coalesce(
+        func.sum(case((Episode.is_deleted.is_(True), 1), else_=0)),
+        0,
+    ).label("deleted_episodes")
+
+    stmt = (
+        select(Dataset, active_count, deleted_count)
+        .outerjoin(Episode, Episode.dataset_id == Dataset.id)
+        .group_by(Dataset.id)
+        .order_by(Dataset.id.asc())
+    )
+
+    with _session_scope(session) as db:
+        rows = db.execute(stmt).all()
 
     return [
         DatasetSummary(
-            id=str(row["id"]),
-            codebase_version=str(row["codebase_version"]),
-            robot_type=row["robot_type"],
-            fps=int(row["fps"]),
-            total_episodes=int(row["total_episodes"]),
-            active_episodes=int(row["active_episodes"]),
-            deleted_episodes=int(row["deleted_episodes"]),
-            total_frames=int(row["total_frames"]),
-            total_tasks=int(row["total_tasks"]),
-            cameras=[CameraInfo.model_validate(c) for c in json.loads(row["cameras_json"])],
-            state_info=_parse_axis_info(row["state_info_json"]),
-            action_info=_parse_axis_info(row["action_info_json"]),
-            updated_at=str(row["updated_at"]),
+            id=dataset.id,
+            codebase_version=dataset.codebase_version,
+            robot_type=dataset.robot_type,
+            fps=int(dataset.fps),
+            total_episodes=int(dataset.total_episodes),
+            active_episodes=int(active_episodes),
+            deleted_episodes=int(deleted_episodes),
+            total_frames=int(dataset.total_frames),
+            total_tasks=int(dataset.total_tasks),
+            cameras=[CameraInfo.model_validate(c) for c in json.loads(dataset.cameras_json)],
+            state_info=_parse_axis_info(dataset.state_info_json),
+            action_info=_parse_axis_info(dataset.action_info_json),
+            updated_at=dataset.updated_at,
         )
-        for row in rows
+        for dataset, active_episodes, deleted_episodes in rows
     ]
 
 
 def list_episodes(
     dataset_id: str,
     query: str | None = None,
-    db_path: Path | None = None,
+    session: Session | None = None,
 ) -> list[EpisodeSummary] | None:
     """Return episodes for ``dataset_id``, optionally filtered by task text or episode index.
 
-    Returns ``None`` if ``dataset_id`` does not exist in SQLite.
+    Returns ``None`` if ``dataset_id`` does not exist in PostgreSQL.
     """
-    with get_connection(db_path) as conn:
-        ds_exists = conn.execute("SELECT 1 FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+    with _session_scope(session) as db:
+        ds_exists = db.scalar(select(Dataset.id).where(Dataset.id == dataset_id))
         if ds_exists is None:
             return None
 
+        stmt = select(Episode).where(Episode.dataset_id == dataset_id).order_by(Episode.episode_index.asc())
         trimmed = query.strip() if query else ""
         if trimmed:
             like_pattern = f"%{trimmed}%"
-            rows = conn.execute(
-                """
-                SELECT id, dataset_id, episode_index, length, duration_s, tasks_json, task_summary, is_deleted
-                FROM episodes
-                WHERE dataset_id = ?
-                  AND (
-                    LOWER(task_summary) LIKE LOWER(?)
-                    OR CAST(episode_index AS TEXT) LIKE ?
-                  )
-                ORDER BY episode_index ASC
-                """,
-                (dataset_id, like_pattern, like_pattern),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """
-                SELECT id, dataset_id, episode_index, length, duration_s, tasks_json, task_summary, is_deleted
-                FROM episodes
-                WHERE dataset_id = ?
-                ORDER BY episode_index ASC
-                """,
-                (dataset_id,),
-            ).fetchall()
+            stmt = stmt.where(
+                or_(
+                    Episode.task_summary.ilike(like_pattern),
+                    cast(Episode.episode_index, String).like(like_pattern),
+                )
+            )
+
+        episodes = db.scalars(stmt).all()
 
     return [
         EpisodeSummary(
-            id=str(row["id"]),
-            dataset_id=str(row["dataset_id"]),
-            episode_index=int(row["episode_index"]),
-            length=int(row["length"]),
-            duration_s=float(row["duration_s"]),
-            tasks=[str(t) for t in json.loads(row["tasks_json"])],
-            task_summary=str(row["task_summary"]),
-            is_deleted=bool(row["is_deleted"]),
+            id=ep.id,
+            dataset_id=ep.dataset_id,
+            episode_index=int(ep.episode_index),
+            length=int(ep.length),
+            duration_s=float(ep.duration_s),
+            tasks=[str(t) for t in json.loads(ep.tasks_json)],
+            task_summary=ep.task_summary,
+            is_deleted=bool(ep.is_deleted),
         )
-        for row in rows
+        for ep in episodes
     ]
 
 
@@ -174,42 +177,56 @@ def _load_parquet_preview(
     return columns, preview_rows
 
 
-def _fetch_episode_row(conn: sqlite3.Connection, episode_id: str) -> sqlite3.Row | None:
-    """Fetch joined episode + parent dataset metadata row."""
-    return conn.execute(
-        """
-        SELECT
-            e.*,
-            d.root_path AS dataset_root_path,
-            d.robot_type AS dataset_robot_type,
-            d.fps AS dataset_fps,
-            d.state_info_json AS dataset_state_info_json,
-            d.action_info_json AS dataset_action_info_json
-        FROM episodes e
-        JOIN datasets d ON d.id = e.dataset_id
-        WHERE e.id = ?
-        """,
-        (episode_id,),
-    ).fetchone()
+def _fetch_episode_with_dataset(db: Session, episode_id: str) -> Episode | None:
+    """Fetch an episode ORM instance with its parent ``Dataset`` eagerly loaded."""
+    stmt = (
+        select(Episode)
+        .options(joinedload(Episode.dataset))
+        .where(Episode.id == episode_id)
+    )
+    return db.scalar(stmt)
 
 
-def get_episode_detail(episode_id: str, db_path: Path | None = None) -> EpisodeDetail | None:
+def get_episode_detail(
+    episode_id: str,
+    session: Session | None = None,
+) -> EpisodeDetail | None:
     """Return full episode metadata, video segments, axis specs, and Parquet preview rows."""
-    with get_connection(db_path) as conn:
-        row = _fetch_episode_row(conn, episode_id)
+    with _session_scope(session) as db:
+        episode = _fetch_episode_with_dataset(db, episode_id)
+        if episode is None:
+            return None
 
-    if row is None:
-        return None
+        dataset = episode.dataset
+        dataset_root_path = dataset.root_path
+        dataset_robot_type = dataset.robot_type
+        dataset_fps = int(dataset.fps)
+        dataset_state_info_json = dataset.state_info_json
+        dataset_action_info_json = dataset.action_info_json
+
+        ep_id = episode.id
+        ep_dataset_id = episode.dataset_id
+        ep_index = int(episode.episode_index)
+        ep_length = int(episode.length)
+        ep_duration_s = float(episode.duration_s)
+        ep_tasks_json = episode.tasks_json
+        ep_task_summary = episode.task_summary
+        ep_is_deleted = bool(episode.is_deleted)
+        ep_data_chunk_index = int(episode.data_chunk_index)
+        ep_data_file_index = int(episode.data_file_index)
+        ep_data_relative_path = episode.data_relative_path
+        ep_dataset_from_index = int(episode.dataset_from_index)
+        ep_dataset_to_index = int(episode.dataset_to_index)
+        ep_video_segments_json = episode.video_segments_json
 
     try:
-        dataset_root = resolve_dataset_root(str(row["dataset_root_path"]))
+        dataset_root = resolve_dataset_root(dataset_root_path)
     except ValueError:
         return None
-    data_parquet_path = dataset_root / str(row["data_relative_path"])
-    ep_index = int(row["episode_index"])
+    data_parquet_path = dataset_root / ep_data_relative_path
     parquet_columns, preview_rows = _load_parquet_preview(data_parquet_path, ep_index)
 
-    raw_segments: list[dict[str, Any]] = json.loads(row["video_segments_json"])
+    raw_segments: list[dict[str, Any]] = json.loads(ep_video_segments_json)
     cameras = [
         EpisodeVideoSegment(
             camera_key=str(seg["camera_key"]),
@@ -229,24 +246,24 @@ def get_episode_detail(episode_id: str, db_path: Path | None = None) -> EpisodeD
     ]
 
     return EpisodeDetail(
-        id=str(row["id"]),
-        dataset_id=str(row["dataset_id"]),
+        id=ep_id,
+        dataset_id=ep_dataset_id,
         episode_index=ep_index,
-        robot_type=row["dataset_robot_type"],
-        fps=int(row["dataset_fps"]),
-        length=int(row["length"]),
-        duration_s=float(row["duration_s"]),
-        tasks=[str(t) for t in json.loads(row["tasks_json"])],
-        task_summary=str(row["task_summary"]),
-        is_deleted=bool(row["is_deleted"]),
-        data_chunk_index=int(row["data_chunk_index"]),
-        data_file_index=int(row["data_file_index"]),
-        data_relative_path=str(row["data_relative_path"]),
-        dataset_from_index=int(row["dataset_from_index"]),
-        dataset_to_index=int(row["dataset_to_index"]),
+        robot_type=dataset_robot_type,
+        fps=dataset_fps,
+        length=ep_length,
+        duration_s=ep_duration_s,
+        tasks=[str(t) for t in json.loads(ep_tasks_json)],
+        task_summary=ep_task_summary,
+        is_deleted=ep_is_deleted,
+        data_chunk_index=ep_data_chunk_index,
+        data_file_index=ep_data_file_index,
+        data_relative_path=ep_data_relative_path,
+        dataset_from_index=ep_dataset_from_index,
+        dataset_to_index=ep_dataset_to_index,
         cameras=cameras,
-        state_info=_parse_axis_info(row["dataset_state_info_json"]),
-        action_info=_parse_axis_info(row["dataset_action_info_json"]),
+        state_info=_parse_axis_info(dataset_state_info_json),
+        action_info=_parse_axis_info(dataset_action_info_json),
         parquet_columns=parquet_columns,
         preview_rows=preview_rows,
     )
@@ -255,54 +272,50 @@ def get_episode_detail(episode_id: str, db_path: Path | None = None) -> EpisodeD
 def set_episode_deleted(
     episode_id: str,
     is_deleted: bool,
-    db_path: Path | None = None,
+    session: Session | None = None,
 ) -> EpisodeStatusResult | None:
-    """Toggle the non-destructive ``is_deleted`` flag for an episode in SQLite.
+    """Toggle the non-destructive ``is_deleted`` flag for an episode in PostgreSQL.
 
     LeRobot v3 concatenates multiple episodes into shared Parquet and MP4 shards, so
     modifying source files on every delete click would be slow and error-prone. Keeping
     deletion as a reversible DB flag allows instant Undo and clean rebuild on export.
     """
-    with get_connection(db_path) as conn:
-        row = conn.execute(
-            "SELECT id, dataset_id, episode_index FROM episodes WHERE id = ?",
-            (episode_id,),
-        ).fetchone()
-        if row is None:
+    with _session_scope(session) as db:
+        episode = db.get(Episode, episode_id)
+        if episode is None:
             return None
 
-        conn.execute(
-            "UPDATE episodes SET is_deleted = ? WHERE id = ?",
-            (1 if is_deleted else 0, episode_id),
-        )
+        episode.is_deleted = is_deleted
+        db.flush()
 
-    return EpisodeStatusResult(
-        id=str(row["id"]),
-        dataset_id=str(row["dataset_id"]),
-        episode_index=int(row["episode_index"]),
-        is_deleted=is_deleted,
-    )
+        return EpisodeStatusResult(
+            id=episode.id,
+            dataset_id=episode.dataset_id,
+            episode_index=int(episode.episode_index),
+            is_deleted=bool(episode.is_deleted),
+        )
 
 
 def resolve_episode_video_path(
     episode_id: str,
     camera_key: str,
-    db_path: Path | None = None,
+    session: Session | None = None,
 ) -> Path | None:
     """Resolve the physical MP4 file path for ``(episode_id, camera_key)`` with traversal guard."""
-    with get_connection(db_path) as conn:
-        row = _fetch_episode_row(conn, episode_id)
+    with _session_scope(session) as db:
+        episode = _fetch_episode_with_dataset(db, episode_id)
+        if episode is None:
+            return None
+        dataset_root_path = episode.dataset.root_path
+        video_segments_json = episode.video_segments_json
 
-    if row is None:
-        return None
-
-    segments: list[dict[str, Any]] = json.loads(row["video_segments_json"])
+    segments: list[dict[str, Any]] = json.loads(video_segments_json)
     matched = next((seg for seg in segments if str(seg["camera_key"]) == camera_key), None)
     if matched is None:
         return None
 
     try:
-        dataset_root = resolve_dataset_root(str(row["dataset_root_path"]))
+        dataset_root = resolve_dataset_root(dataset_root_path)
     except ValueError:
         return None
     candidate = (dataset_root / str(matched["relative_path"])).resolve()
