@@ -12,8 +12,9 @@ from pathlib import Path
 from typing import Any
 
 import pyarrow.parquet as pq
+from sqlalchemy.orm import Session
 
-from .database import get_datasets_dir, get_db_path
+from .database import get_datasets_dir
 from .models import ImportDatasetResult
 from .scanner import (
     DEFAULT_DATA_PATH,
@@ -205,11 +206,10 @@ def import_dataset_zip(
     original_filename: str,
     dataset_name: str | None = None,
     datasets_dir: Path | None = None,
-    db_path: Path | None = None,
+    session: Session | None = None,
 ) -> ImportDatasetResult:
-    """Validate an uploaded LeRobot v3.0+ ZIP, place it in datasets_dir, and index SQLite."""
+    """Validate an uploaded LeRobot v3.0+ ZIP, place it in datasets_dir, and index PostgreSQL."""
     target_datasets_dir = (datasets_dir or get_datasets_dir()).resolve()
-    target_db_path = (db_path or get_db_path()).resolve()
     target_datasets_dir.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="ticklab_import_") as tmp_str:
@@ -234,9 +234,9 @@ def import_dataset_zip(
 
         shutil.move(str(source_root), str(destination))
 
-    scan_result = scan_datasets(target_datasets_dir, target_db_path)
+    scan_result = scan_datasets(datasets_dir=target_datasets_dir, session=session)
     if final_id not in scan_result.dataset_ids:
-        err_detail = "; ".join(scan_result.errors) or "Dataset failed SQLite indexing."
+        err_detail = "; ".join(scan_result.errors) or "Dataset failed database indexing."
         raise ImportValidationError(err_detail)
 
     return ImportDatasetResult(
