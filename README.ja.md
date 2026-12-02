@@ -10,7 +10,7 @@
 ## 主な機能（MVP）
 
 - **LeRobot v3.0+ 参照分離ローダー**: `lerobot` 本体や `torch` に依存せず、`pyarrow`・`pandas`・`av`（PyAV）のみで `meta/info.json`、`meta/tasks.parquet`、`meta/episodes/*/*.parquet`、`data/*/*.parquet`、および複数エピソードが結合された `videos/<camera_key>/*/*.mp4` を直接読み取ります。
-- **SQLite インデクサ（`data/ticklab.db`）**: サーバー起動時にスクリプト配置を基準として `./data/datasets/` を自動初期化・スキャンします。`POST /api/scan` による手動再スキャンにも対応しています。
+- **PostgreSQL + SQLAlchemy ORM インデクサ**: サーバー起動時に不足しているテーブルを自動作成し、スクリプト配置を基準として `./data/datasets/` を自動スキャンします。`POST /api/scan` による手動再スキャンにも対応しています。
 - **HTTP Range 動画ストリーミング**: `206 Partial Content`、`Accept-Ranges: bytes`、`Content-Range` ヘッダーに対応し、ブラウザ上での高速シークや 1 フレーム単位のコマ送りを実現します。
 - **3 ペイン ロボティクス解析 UI**（`shadcn/ui` + `lucide-react`）:
   - **ヘッダー（`HeaderBar`）**: パンくず型データセット切替、再スキャンボタン、設定 Popover（削除済み表示トグル・削除前確認トグル）、左右パネル開閉ボタン。
@@ -18,7 +18,7 @@
   - **中央ペイン（`CameraGrid` + `TimelineControls`）**: カメラ数に応じた動的グリッド表示、`[from_timestamp, to_timestamp]` 区間クランプによるマルチカメラ完全同期再生、`0.5x / 1x / 2x` 倍速切替、±1 フレーム移動、シークバー、キーボードショートカット（`Space`、`←`/`→`、`↑`/`↓`）。
   - **右ペイン（`InspectorPane`）**: `Overview`（論理削除・復元 Undo・タスク・メタデータ・カメラ一覧・折りたたみ式 `State & Action`）＆ `Data`（Parquet スキーマ・先頭 10 行プレビュー）。
 - **非破壊論理削除とクリーン ZIP エクスポート**:
-  - 削除操作は SQLite の `is_deleted` フラグで非破壊管理され（再スキャン後も保持）、いつでも Undo で復元できます。
+  - 削除操作は PostgreSQL の `is_deleted` フラグ（`BOOLEAN`）で非破壊管理され（`ON CONFLICT DO UPDATE` により再スキャン後も保持）、いつでも Undo で復元できます。
   - エクスポート時には有効エピソード（`is_deleted == False`）のみを抽出し、インデックス再採番・MP4 トリミング・メタデータ再構築を行った LeRobot v3.0+ 準拠の ZIP を生成します。
 
 ---
@@ -29,14 +29,15 @@
 TickLab/
 ├── README.md
 ├── README.ja.md
+├── .env.example
 ├── backend/
 │   ├── pyproject.toml
 │   └── src/ticklab_server/
 │       ├── __init__.py
 │       ├── main.py         # FastAPI エントリポイント・CORS・起動時スキャン
-│       ├── database.py     # SQLite 接続・動的パス解決・スキーマ作成
+│       ├── database.py     # PostgreSQL 接続・SQLAlchemy ORM モデル・動的パス解決
 │       ├── models.py       # Pydantic API スキーマ定義
-│       ├── scanner.py      # LeRobot v3.0+ メタデータスキャナ & DB 登録
+│       ├── scanner.py      # LeRobot v3.0+ メタデータスキャナ & PostgreSQL Upsert
 │       ├── importer.py     # ZIP 展開・セキュリティ検証・データセット取込
 │       ├── exporter.py     # 有効エピソード抽出・再採番・ZIP エクスポート
 │       ├── services.py     # クエリ・Parquet プレビュー・HTTP Range 配信
@@ -65,6 +66,7 @@ TickLab/
 
 ## 動作要件
 
+- **PostgreSQL**（起動済みのサーバーと作成済みのデータベース・接続ユーザー）
 - **uv**（Python パッケージ & 環境マネージャ、Python 3.11–3.13 / Backend は `.python-version` で `3.12` を指定）
 - **Node.js** 20 以上 & **npm**
 
@@ -74,7 +76,18 @@ TickLab/
 
 特記がない限り、コマンドは `TickLab/` ディレクトリ直下で実行してください（パスはスクリプト自身の位置を基準に実行時解決されるため、別ディレクトリから実行しても動作します）。
 
-### 1. Backend 依存パッケージのインストール & ダミーデータ生成
+### 1. PostgreSQL 接続設定（`DATABASE_URL`）
+
+Backend は起動時にリポジトリルートの `.env` を自動で読み込みます（シェル環境変数が設定されている場合はそちらが優先されます）。[`.env.example`](./.env.example) を参考に、`.env` またはシェル環境変数へ `DATABASE_URL` を設定してください：
+
+```bash
+DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
+```
+
+- SQLAlchemy で `psycopg`（v3）を使用するため、スキームは必ず `postgresql+psycopg://` を指定してください（`postgresql://` のみだと `psycopg2` が探索されエラーになります）。
+- パスワードに記号（`@`, `:`, `/`, `?`, `#`, `%`, `&`, `+` など）を含む場合は URL エンコードしてください（例: `python3 -c "from urllib.parse import quote_plus; print(quote_plus('your_password'))"`）。
+
+### 2. Backend 依存パッケージのインストール & ダミーデータ生成
 
 ```bash
 uv sync --project backend
@@ -85,7 +98,7 @@ uv run --project backend python scripts/generate_dummy_dataset.py
 - `so101_sample`: `robot_type="so101"`, `fps=30`, 2 カメラ, 状態/アクション 6 次元, 3 エピソード
 - `lekiwi_sample`: `robot_type="lekiwi"`, `fps=30`, 3 カメラ, 状態/アクション 9 次元, 3 エピソード
 
-### 2. Backend サーバー起動
+### 3. Backend サーバー起動
 
 ```bash
 # 推奨: ローカル待ち受け（Next.js が /api/* を 127.0.0.1:8000 へ自動転送）
@@ -95,7 +108,7 @@ uv run --project backend uvicorn ticklab_server.main:app --host 127.0.0.1 --port
 uv run --project backend uvicorn ticklab_server.main:app --host 0.0.0.0 --port 8000
 ```
 
-### 3. Frontend サーバー起動
+### 4. Frontend サーバー起動
 
 ```bash
 cd frontend
@@ -111,7 +124,7 @@ npm run build && npm run start
 Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリクエストを Next.js のリバースプロキシ経由でローカルの Backend（`TICKLAB_BACKEND_URL`、デフォルト `http://127.0.0.1:8000`）へ転送します。
 そのため、IP 指定や CORS 設定なしで同一ネットワーク内の PC から `http://<サーバIP>:3000` をそのまま開けます（外部公開が必要なポートは `3000` 番のみです）。
 
-### 4. アクセス URL（リンク一覧）
+### 5. アクセス URL（リンク一覧）
 
 | 画面 / API | ローカル PC | 社内 LAN / 共有サーバー（例: `10.40.255.13`） | 備考 |
 | :--- | :--- | :--- | :--- |
@@ -120,16 +133,16 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 | **Backend ヘルスチェック** | `http://localhost:8000/health` | `http://<サーバIP>:8000/health` | `{"status": "ok"}` を返却 |
 
 - **ファイアウォール設定**: 別 PC から繋がらない場合は `3000` 番ポートを許可してください（例: `sudo ufw allow 3000/tcp`）。
-- **運用中のデータセット更新**: `./data/datasets/` 配下のデータセットを追加・削除・更新しても **サーバー再起動は不要** です。左ペイン上部の **「再スキャン」ボタン**（または `POST /api/scan`）を押すと、SQLite の再インデックスに加えて、データセット一覧・選択中データセットのエピソード一覧・詳細メタデータ / Parquet プレビュー・動画ストリームまで即時リフレッシュされます。
+- **運用中のデータセット更新**: `./data/datasets/` 配下のデータセットを追加・削除・更新しても **サーバー再起動は不要** です。左ペイン上部の **「再スキャン」ボタン**（または `POST /api/scan`）を押すと、PostgreSQL の再インデックスに加えて、データセット一覧・選択中データセットのエピソード一覧・詳細メタデータ / Parquet プレビュー・動画ストリームまで即時リフレッシュされます。
 
 ---
 
-## 環境変数（任意）
+## 環境変数
 
-| 変数名 | デフォルト値 | 説明 |
+| 変数名 | 必須 / デフォルト値 | 説明 |
 | :--- | :--- | :--- |
+| `DATABASE_URL` | **必須** | PostgreSQL 接続 URL（`postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>`） |
 | `TICKLAB_DATASETS_DIR` | `<repo>/data/datasets` | データセット格納ディレクトリ（相対パスはリポジトリルート基準） |
-| `TICKLAB_DB_PATH` | `<repo>/data/ticklab.db` | SQLite データベースファイルのパス |
 | `TICKLAB_BACKEND_URL` | `http://127.0.0.1:8000` | Next.js の `/api/*` プロキシが転送する Backend の URL |
 | `TICKLAB_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | 許可する CORS オリジン（Backend へ直接接続する場合のみ使用） |
 | `NEXT_PUBLIC_API_URL` | `""`（同一オリジン `/api/*` プロキシ） | Frontend と Backend を別オリジンで直接接続する場合のみ指定 |
@@ -140,7 +153,7 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 
 | メソッド | パス | 概要 |
 | :--- | :--- | :--- |
-| `POST` | `/api/scan` | `./data/datasets` をスキャンして SQLite を更新（`is_deleted` は保持） |
+| `POST` | `/api/scan` | `./data/datasets` をスキャンして PostgreSQL を更新（`is_deleted` は保持） |
 | `GET` | `/api/datasets` | 登録済みデータセット一覧を取得（有効/削除済み件数付き） |
 | `POST` | `/api/datasets/import` | LeRobot v3.0+ 準拠 ZIP をアップロードして検証・取り込み |
 | `GET` | `/api/datasets/{dataset_id}/export` | 有効エピソードのみを再構築した ZIP を生成・ダウンロード |
