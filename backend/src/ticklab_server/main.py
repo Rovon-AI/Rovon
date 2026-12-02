@@ -10,9 +10,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .database import init_db
+from .database import dispose_engine, init_db, load_env
 from .routers import router
 from .scanner import scan_datasets
+
+load_env()
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +34,7 @@ def _get_cors_origins() -> list[str]:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Initialize SQLite schema and scan local LeRobot datasets on server startup."""
+    """Initialize PostgreSQL schema and scan local LeRobot datasets on server startup."""
     init_db()
     result = scan_datasets()
     logger.info(
@@ -40,7 +42,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         result.datasets_scanned,
         result.episodes_indexed,
     )
-    yield
+    try:
+        yield
+    finally:
+        dispose_engine()
 
 
 app = FastAPI(

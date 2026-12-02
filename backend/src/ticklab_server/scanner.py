@@ -1,4 +1,4 @@
-"""LeRobot v3.0+ dataset scanner and SQLite indexer.
+"""LeRobot v3.0+ dataset scanner and PostgreSQL indexer.
 
 Reads ``meta/info.json``, optional ``meta/tasks.parquet``, and ``meta/episodes/*/*.parquet``
 using only standard Python + PyArrow/Pandas (no ``lerobot`` or ``torch`` dependency).
@@ -8,15 +8,17 @@ from __future__ import annotations
 
 import json
 import logging
-import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import pyarrow.parquet as pq
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
 
-from .database import get_connection, get_datasets_dir, get_db_path, init_db
+from .database import Dataset, Episode, get_datasets_dir, get_session, init_db
 from .models import AxisGroupInfo, CameraInfo, ScanResult
 
 logger = logging.getLogger(__name__)
@@ -27,6 +29,7 @@ DEFAULT_VIDEO_PATH = "videos/{video_key}/chunk-{chunk_index:03d}/file-{file_inde
 INFO_REL_PATH = Path("meta") / "info.json"
 TASKS_REL_PATH = Path("meta") / "tasks.parquet"
 EPISODES_REL_DIR = Path("meta") / "episodes"
+EPISODE_UPSERT_BATCH_SIZE = 1000
 
 
 def make_episode_id(dataset_id: str, episode_index: int) -> str:
@@ -200,11 +203,11 @@ def _normalize_tasks(raw_tasks: object, task_lookup: dict[int, str], row: dict[s
 
 
 def _upsert_dataset_and_episodes(
-    conn: sqlite3.Connection,
+    session: Session,
     dataset_root: Path,
     datasets_dir: Path,
 ) -> tuple[str, int]:
-    """Parse one dataset directory and upsert its dataset + episode records into SQLite."""
+    """Parse one dataset directory and upsert its dataset + episode records into PostgreSQL."""
     dataset_id = dataset_root.name
     relative_root = dataset_root.resolve().relative_to(datasets_dir.resolve()).as_posix()
     info_raw = json.loads((dataset_root / INFO_REL_PATH).read_text(encoding="utf-8"))
@@ -221,61 +224,31 @@ def _upsert_dataset_and_episodes(
     episode_rows = _load_episode_rows(dataset_root)
     now_iso = datetime.now(UTC).isoformat()
 
-    conn.execute(
-        """
-        INSERT INTO datasets (
-            id, root_path, codebase_version, robot_type, fps,
-            total_episodes, total_frames, total_tasks, chunks_size,
-            data_path_template, video_path_template,
-            cameras_json, state_info_json, action_info_json, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-            root_path = excluded.root_path,
-            codebase_version = excluded.codebase_version,
-            robot_type = excluded.robot_type,
-            fps = excluded.fps,
-            total_episodes = excluded.total_episodes,
-            total_frames = excluded.total_frames,
-            total_tasks = excluded.total_tasks,
-            chunks_size = excluded.chunks_size,
-            data_path_template = excluded.data_path_template,
-            video_path_template = excluded.video_path_template,
-            cameras_json = excluded.cameras_json,
-            state_info_json = excluded.state_info_json,
-            action_info_json = excluded.action_info_json,
-            updated_at = excluded.updated_at
-        """,
-        (
-            dataset_id,
-            relative_root,
-            str(info_raw.get("codebase_version", "v3.0")),
-            info_raw.get("robot_type"),
-            fps,
-            int(info_raw.get("total_episodes", len(episode_rows))),
-            int(info_raw.get("total_frames", 0)),
-            int(info_raw.get("total_tasks", len(task_lookup))),
-            int(info_raw.get("chunks_size", DEFAULT_CHUNK_SIZE)),
-            data_path_template,
-            str(video_path_template) if video_path_template else None,
-            json.dumps([cam.model_dump() for cam in cameras]),
-            state_info.model_dump_json() if state_info else None,
-            action_info.model_dump_json() if action_info else None,
-            now_iso,
-        ),
-    )
-
-    # Preserve non-destructive logical deletion flags across rescans so user curation
-    # decisions survive metadata re-indexing until an explicit restore or clean export.
-    existing_deleted = {
-        int(existing["episode_index"]): int(existing["is_deleted"])
-        for existing in conn.execute(
-            "SELECT episode_index, is_deleted FROM episodes WHERE dataset_id = ?",
-            (dataset_id,),
-        ).fetchall()
+    dataset_values: dict[str, Any] = {
+        "id": dataset_id,
+        "root_path": relative_root,
+        "codebase_version": str(info_raw.get("codebase_version", "v3.0")),
+        "robot_type": info_raw.get("robot_type"),
+        "fps": fps,
+        "total_episodes": int(info_raw.get("total_episodes", len(episode_rows))),
+        "total_frames": int(info_raw.get("total_frames", 0)),
+        "total_tasks": int(info_raw.get("total_tasks", len(task_lookup))),
+        "chunks_size": int(info_raw.get("chunks_size", DEFAULT_CHUNK_SIZE)),
+        "data_path_template": data_path_template,
+        "video_path_template": str(video_path_template) if video_path_template else None,
+        "cameras_json": json.dumps([cam.model_dump() for cam in cameras]),
+        "state_info_json": state_info.model_dump_json() if state_info else None,
+        "action_info_json": action_info.model_dump_json() if action_info else None,
+        "updated_at": now_iso,
     }
+    ds_stmt = pg_insert(Dataset).values(**dataset_values)
+    ds_stmt = ds_stmt.on_conflict_do_update(
+        index_elements=[Dataset.id],
+        set_={key: getattr(ds_stmt.excluded, key) for key in dataset_values if key != "id"},
+    )
+    session.execute(ds_stmt)
 
-    conn.execute("DELETE FROM episodes WHERE dataset_id = ?", (dataset_id,))
-
+    episode_values: list[dict[str, Any]] = []
     for row in episode_rows:
         ep_idx = int(row["episode_index"])
         ep_length = int(row["length"])
@@ -284,49 +257,57 @@ def _upsert_dataset_and_episodes(
         tasks = _normalize_tasks(row.get("tasks"), task_lookup, row)
         segments = _build_video_segments(row, cameras, video_path_template, fps, ep_length)
 
-        conn.execute(
-            """
-            INSERT INTO episodes (
-                id, dataset_id, episode_index, length, duration_s,
-                tasks_json, task_summary,
-                data_chunk_index, data_file_index, data_relative_path,
-                dataset_from_index, dataset_to_index, video_segments_json, is_deleted
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                make_episode_id(dataset_id, ep_idx),
-                dataset_id,
-                ep_idx,
-                ep_length,
-                ep_length / float(fps),
-                json.dumps(tasks),
-                " / ".join(tasks),
-                data_chunk_idx,
-                data_file_idx,
-                _resolve_data_rel_path(data_path_template, data_chunk_idx, data_file_idx),
-                int(row["dataset_from_index"]),
-                int(row["dataset_to_index"]),
-                json.dumps(segments),
-                existing_deleted.get(ep_idx, 0),
-            ),
+        episode_values.append(
+            {
+                "id": make_episode_id(dataset_id, ep_idx),
+                "dataset_id": dataset_id,
+                "episode_index": ep_idx,
+                "length": ep_length,
+                "duration_s": ep_length / float(fps),
+                "tasks_json": json.dumps(tasks),
+                "task_summary": " / ".join(tasks),
+                "data_chunk_index": data_chunk_idx,
+                "data_file_index": data_file_idx,
+                "data_relative_path": _resolve_data_rel_path(data_path_template, data_chunk_idx, data_file_idx),
+                "dataset_from_index": int(row["dataset_from_index"]),
+                "dataset_to_index": int(row["dataset_to_index"]),
+                "video_segments_json": json.dumps(segments),
+                "is_deleted": False,
+            }
         )
+
+    # Remove episodes that disappeared on disk before upserting so (dataset_id, episode_index) stays clean.
+    scanned_ids = {item["id"] for item in episode_values}
+    existing_ids = set(
+        session.scalars(select(Episode.id).where(Episode.dataset_id == dataset_id)).all()
+    )
+    stale_ids = list(existing_ids - scanned_ids)
+    for start in range(0, len(stale_ids), EPISODE_UPSERT_BATCH_SIZE):
+        batch_ids = stale_ids[start : start + EPISODE_UPSERT_BATCH_SIZE]
+        session.execute(delete(Episode).where(Episode.id.in_(batch_ids)))
+
+    # Preserve non-destructive logical deletion flags across rescans by omitting is_deleted from set_.
+    for start in range(0, len(episode_values), EPISODE_UPSERT_BATCH_SIZE):
+        batch = episode_values[start : start + EPISODE_UPSERT_BATCH_SIZE]
+        ep_stmt = pg_insert(Episode).values(batch)
+        ep_stmt = ep_stmt.on_conflict_do_update(
+            index_elements=[Episode.id],
+            set_={
+                key: getattr(ep_stmt.excluded, key)
+                for key in batch[0]
+                if key not in ("id", "is_deleted")
+            },
+        )
+        session.execute(ep_stmt)
 
     return dataset_id, len(episode_rows)
 
 
-def scan_datasets(
-    datasets_dir: Path | None = None,
-    db_path: Path | None = None,
-) -> ScanResult:
-    """Scan ``datasets_dir`` for LeRobot v3.0+ datasets and synchronize SQLite."""
-    target_dir = datasets_dir or get_datasets_dir()
-    target_db = db_path or get_db_path()
-    init_db(target_db)
-
-    if not target_dir.exists():
-        target_dir.mkdir(parents=True, exist_ok=True)
-        return ScanResult(datasets_scanned=0, episodes_indexed=0, dataset_ids=[], errors=[])
-
+def _sync_datasets_in_session(
+    session: Session,
+    target_dir: Path,
+) -> tuple[list[str], int, list[str]]:
+    """Scan ``target_dir`` inside an existing transaction using per-dataset savepoints."""
     candidate_dirs = sorted(
         p for p in target_dir.iterdir() if p.is_dir() and (p / INFO_REL_PATH).is_file()
     )
@@ -335,21 +316,44 @@ def scan_datasets(
     total_episodes = 0
     errors: list[str] = []
 
-    with get_connection(target_db) as conn:
-        for ds_dir in candidate_dirs:
-            try:
-                ds_id, ep_count = _upsert_dataset_and_episodes(conn, ds_dir, target_dir)
-                indexed_ids.append(ds_id)
-                total_episodes += ep_count
-            except Exception as exc:
-                logger.exception("Failed to scan dataset at %s", ds_dir)
-                errors.append(f"{ds_dir.name}: {exc}")
+    for ds_dir in candidate_dirs:
+        try:
+            # Isolate per-dataset failures via SAVEPOINT so PostgreSQL does not abort the outer transaction.
+            with session.begin_nested():
+                ds_id, ep_count = _upsert_dataset_and_episodes(session, ds_dir, target_dir)
+            indexed_ids.append(ds_id)
+            total_episodes += ep_count
+        except Exception as exc:
+            logger.exception("Failed to scan dataset at %s", ds_dir)
+            errors.append(f"{ds_dir.name}: {exc}")
 
-        if indexed_ids:
-            placeholders = ",".join("?" for _ in indexed_ids)
-            conn.execute(f"DELETE FROM datasets WHERE id NOT IN ({placeholders})", indexed_ids)
-        else:
-            conn.execute("DELETE FROM datasets")
+    if indexed_ids:
+        session.execute(delete(Dataset).where(Dataset.id.not_in(indexed_ids)))
+    else:
+        session.execute(delete(Dataset))
+
+    return indexed_ids, total_episodes, errors
+
+
+def scan_datasets(
+    datasets_dir: Path | None = None,
+    session: Session | None = None,
+) -> ScanResult:
+    """Scan ``datasets_dir`` for LeRobot v3.0+ datasets and synchronize PostgreSQL."""
+    target_dir = datasets_dir or get_datasets_dir()
+    if session is None:
+        init_db()
+
+    if not target_dir.exists():
+        target_dir.mkdir(parents=True, exist_ok=True)
+        return ScanResult(datasets_scanned=0, episodes_indexed=0, dataset_ids=[], errors=[])
+
+    if session is not None:
+        indexed_ids, total_episodes, errors = _sync_datasets_in_session(session, target_dir)
+        session.flush()
+    else:
+        with get_session() as db:
+            indexed_ids, total_episodes, errors = _sync_datasets_in_session(db, target_dir)
 
     return ScanResult(
         datasets_scanned=len(indexed_ids),
