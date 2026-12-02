@@ -1,15 +1,39 @@
-"""SQLite connection management, dynamic path resolution, and schema setup."""
+"""PostgreSQL connection management, SQLAlchemy ORM models, and dynamic path resolution."""
 
 from __future__ import annotations
 
 import os
-import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from dotenv import load_dotenv
+from sqlalchemy import (
+    Boolean,
+    Double,
+    Engine,
+    ForeignKey,
+    Index,
+    Integer,
+    Text,
+    UniqueConstraint,
+    create_engine,
+    false,
+)
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    Session,
+    mapped_column,
+    relationship,
+    sessionmaker,
+)
+
 DEFAULT_DATASETS_REL_PATH = Path("data") / "datasets"
-DEFAULT_DB_REL_PATH = Path("data") / "ticklab.db"
+
+_engine: Engine | None = None
+_engine_url: str | None = None
+_session_factory: sessionmaker[Session] | None = None
 
 
 def get_project_root() -> Path:
@@ -20,6 +44,15 @@ def get_project_root() -> Path:
     the repo is cloned or which directory the process is launched from.
     """
     return Path(__file__).resolve().parents[3]
+
+
+def load_env() -> None:
+    """Load environment variables from ``<repo>/.env`` without overriding shell variables."""
+    load_dotenv(get_project_root() / ".env", override=False)
+
+
+# Load .env eagerly at import time while letting shell environment variables take precedence.
+load_env()
 
 
 def _resolve_configured_path(env_var: str, default_relative: Path) -> Path:
@@ -39,17 +72,12 @@ def get_datasets_dir() -> Path:
     return _resolve_configured_path("TICKLAB_DATASETS_DIR", DEFAULT_DATASETS_REL_PATH)
 
 
-def get_db_path() -> Path:
-    """Return the runtime SQLite database file path."""
-    return _resolve_configured_path("TICKLAB_DB_PATH", DEFAULT_DB_REL_PATH)
-
-
 def resolve_dataset_root(stored_root_path: str, datasets_dir: Path | None = None) -> Path:
     """Resolve a stored dataset path relative to the active runtime datasets directory.
 
-    SQLite stores dataset locations relative to ``datasets_dir`` so the database file
-    remains portable if the repository is moved. Legacy absolute entries fall back to
-    resolving by dataset folder name inside ``datasets_dir`` when the old path is gone.
+    The database stores dataset locations relative to ``datasets_dir`` so entries remain
+    portable if the repository is moved. Legacy absolute entries fall back to resolving
+    by dataset folder name inside ``datasets_dir`` when the old path is gone.
     """
     base_dir = (datasets_dir or get_datasets_dir()).resolve()
     stored = Path(stored_root_path)
@@ -65,71 +93,155 @@ def resolve_dataset_root(stored_root_path: str, datasets_dir: Path | None = None
     return candidate
 
 
+def get_database_url() -> str:
+    """Read and validate the PostgreSQL connection URL from ``DATABASE_URL``."""
+    load_env()
+    url = os.getenv("DATABASE_URL", "").strip()
+    if not url:
+        raise RuntimeError(
+            "DATABASE_URL is not set. Configure it in '<repo>/.env' or the shell environment "
+            "using the format: postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>"
+        )
+    if url.startswith(("postgresql://", "postgres://")):
+        raise RuntimeError(
+            "DATABASE_URL must use the 'postgresql+psycopg://' dialect prefix so SQLAlchemy "
+            "uses psycopg (v3) instead of psycopg2."
+        )
+    if not url.startswith("postgresql+psycopg://"):
+        raise RuntimeError(
+            "Unsupported DATABASE_URL scheme. Only PostgreSQL with psycopg (v3) "
+            "('postgresql+psycopg://...') is supported."
+        )
+    return url
+
+
+class Base(DeclarativeBase):
+    """SQLAlchemy declarative base for TickLab PostgreSQL tables."""
+
+
+class Dataset(Base):
+    """Indexed LeRobot v3.0+ dataset metadata."""
+
+    __tablename__ = "datasets"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    root_path: Mapped[str] = mapped_column(Text, nullable=False)
+    codebase_version: Mapped[str] = mapped_column(Text, nullable=False)
+    robot_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fps: Mapped[int] = mapped_column(Integer, nullable=False)
+    total_episodes: Mapped[int] = mapped_column(Integer, nullable=False)
+    total_frames: Mapped[int] = mapped_column(Integer, nullable=False)
+    total_tasks: Mapped[int] = mapped_column(Integer, nullable=False)
+    chunks_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    data_path_template: Mapped[str] = mapped_column(Text, nullable=False)
+    video_path_template: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cameras_json: Mapped[str] = mapped_column(Text, nullable=False)
+    state_info_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    action_info_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+    episodes: Mapped[list[Episode]] = relationship(
+        "Episode",
+        back_populates="dataset",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class Episode(Base):
+    """Indexed episode metadata, shard pointers, and soft-deletion state."""
+
+    __tablename__ = "episodes"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "episode_index", name="uq_episodes_dataset_episode_index"),
+        Index("idx_episodes_dataset_order", "dataset_id", "episode_index"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    dataset_id: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey("datasets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    episode_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    length: Mapped[int] = mapped_column(Integer, nullable=False)
+    duration_s: Mapped[float] = mapped_column(Double, nullable=False)
+    tasks_json: Mapped[str] = mapped_column(Text, nullable=False)
+    task_summary: Mapped[str] = mapped_column(Text, nullable=False)
+    data_chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    data_file_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    data_relative_path: Mapped[str] = mapped_column(Text, nullable=False)
+    dataset_from_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    dataset_to_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    video_segments_json: Mapped[str] = mapped_column(Text, nullable=False)
+    is_deleted: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+
+    dataset: Mapped[Dataset] = relationship("Dataset", back_populates="episodes")
+
+
+def get_engine(database_url: str | None = None) -> Engine:
+    """Return a lazily initialized SQLAlchemy Engine for PostgreSQL."""
+    global _engine, _engine_url, _session_factory
+
+    target_url = database_url or get_database_url()
+    if _engine is None or _engine_url != target_url:
+        if _engine is not None:
+            _engine.dispose()
+        _engine = create_engine(target_url, pool_pre_ping=True)
+        _engine_url = target_url
+        _session_factory = sessionmaker(
+            bind=_engine,
+            autoflush=False,
+            autocommit=False,
+            expire_on_commit=False,
+        )
+    return _engine
+
+
+def get_session_factory(database_url: str | None = None) -> sessionmaker[Session]:
+    """Return the bound SQLAlchemy ``sessionmaker`` factory."""
+    get_engine(database_url)
+    assert _session_factory is not None
+    return _session_factory
+
+
+def dispose_engine() -> None:
+    """Dispose the cached SQLAlchemy Engine and reset session factory state."""
+    global _engine, _engine_url, _session_factory
+
+    if _engine is not None:
+        _engine.dispose()
+    _engine = None
+    _engine_url = None
+    _session_factory = None
+
+
 @contextmanager
-def get_connection(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
-    """Open a SQLite connection with row-factory access and foreign-key enforcement."""
-    target_path = db_path or get_db_path()
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(target_path), check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON;")
+def get_session(database_url: str | None = None) -> Iterator[Session]:
+    """Provide a transactional SQLAlchemy Session context."""
+    factory = get_session_factory(database_url)
+    session = factory()
     try:
-        yield conn
-        conn.commit()
+        yield session
+        session.commit()
     except Exception:
-        conn.rollback()
+        session.rollback()
         raise
     finally:
-        conn.close()
+        session.close()
 
 
-def init_db(db_path: Path | None = None) -> None:
-    """Create the Dataset and Episode tables if they do not already exist."""
-    with get_connection(db_path) as conn:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS datasets (
-                id TEXT PRIMARY KEY,
-                root_path TEXT NOT NULL,
-                codebase_version TEXT NOT NULL,
-                robot_type TEXT,
-                fps INTEGER NOT NULL,
-                total_episodes INTEGER NOT NULL,
-                total_frames INTEGER NOT NULL,
-                total_tasks INTEGER NOT NULL,
-                chunks_size INTEGER NOT NULL,
-                data_path_template TEXT NOT NULL,
-                video_path_template TEXT,
-                cameras_json TEXT NOT NULL,
-                state_info_json TEXT,
-                action_info_json TEXT,
-                updated_at TEXT NOT NULL
-            );
+def get_db() -> Iterator[Session]:
+    """FastAPI dependency yielding a transactional database session."""
+    with get_session() as session:
+        yield session
 
-            CREATE TABLE IF NOT EXISTS episodes (
-                id TEXT PRIMARY KEY,
-                dataset_id TEXT NOT NULL,
-                episode_index INTEGER NOT NULL,
-                length INTEGER NOT NULL,
-                duration_s REAL NOT NULL,
-                tasks_json TEXT NOT NULL,
-                task_summary TEXT NOT NULL,
-                data_chunk_index INTEGER NOT NULL,
-                data_file_index INTEGER NOT NULL,
-                data_relative_path TEXT NOT NULL,
-                dataset_from_index INTEGER NOT NULL,
-                dataset_to_index INTEGER NOT NULL,
-                video_segments_json TEXT NOT NULL,
-                is_deleted INTEGER NOT NULL DEFAULT 0,
-                FOREIGN KEY (dataset_id) REFERENCES datasets (id) ON DELETE CASCADE,
-                UNIQUE (dataset_id, episode_index)
-            );
 
-            CREATE INDEX IF NOT EXISTS idx_episodes_dataset_order
-                ON episodes (dataset_id, episode_index);
-            """
-        )
-        # Non-destructive migration for existing SQLite files created before logical delete.
-        columns = {str(r["name"]) for r in conn.execute("PRAGMA table_info(episodes)").fetchall()}
-        if "is_deleted" not in columns:
-            conn.execute("ALTER TABLE episodes ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;")
+def init_db(database_url: str | None = None) -> None:
+    """Create the ``datasets`` and ``episodes`` tables in PostgreSQL if they do not exist."""
+    Base.metadata.create_all(bind=get_engine(database_url))
