@@ -7,15 +7,18 @@ import json
 import os
 import tempfile
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import patch
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
-from ticklab_server.database import init_db
+from ticklab_server.database import Base, Dataset, Episode, get_db
 from ticklab_server.main import app
-from ticklab_server.scanner import scan_datasets
 from ticklab_server.services import MAX_RANGE_CHUNK_BYTES, InvalidRangeError, parse_byte_range
 
 
@@ -216,7 +219,6 @@ class TestVideoStreamingEndpoints(unittest.TestCase):
         self.tmp_dir = tempfile.TemporaryDirectory(prefix="ticklab_test_")
         self.root = Path(self.tmp_dir.name)
         self.datasets_dir = self.root / "datasets"
-        self.db_path = self.root / "ticklab.db"
         self.video_payload = bytes((i % 251 for i in range(5000)))
         _create_dummy_lerobot_dataset(self.datasets_dir, "sample_ds", self.video_payload)
 
@@ -224,14 +226,109 @@ class TestVideoStreamingEndpoints(unittest.TestCase):
             os.environ,
             {
                 "TICKLAB_DATASETS_DIR": str(self.datasets_dir),
-                "TICKLAB_DB_PATH": str(self.db_path),
             },
         )
         self.env_patch.start()
-        init_db(self.db_path)
-        scan_datasets(self.datasets_dir, self.db_path)
+
+        self.engine = create_engine(
+            "sqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(bind=self.engine)
+        self.session_factory = sessionmaker(
+            bind=self.engine,
+            autoflush=False,
+            autocommit=False,
+            expire_on_commit=False,
+        )
+
+        cameras_meta = [
+            {
+                "key": "observation.images.top",
+                "label": "top",
+                "width": 640,
+                "height": 480,
+                "fps": 30.0,
+                "codec": "h264",
+                "pix_fmt": "yuv420p",
+                "is_depth_map": False,
+            }
+        ]
+        with self.session_factory() as db:
+            db.add(
+                Dataset(
+                    id="sample_ds",
+                    root_path="sample_ds",
+                    codebase_version="v3.0",
+                    robot_type="so101",
+                    fps=30,
+                    total_episodes=2,
+                    total_frames=20,
+                    total_tasks=1,
+                    chunks_size=1000,
+                    data_path_template="data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet",
+                    video_path_template="videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4",
+                    cameras_json=json.dumps(cameras_meta),
+                    state_info_json=None,
+                    action_info_json=None,
+                    updated_at="2026-01-01T00:00:00+00:00",
+                )
+            )
+            for ep_idx, task_text, from_ts, to_ts in (
+                (0, "pick cube", 0.0, 10.0 / 30.0),
+                (1, "place cube", 10.0 / 30.0, 20.0 / 30.0),
+            ):
+                db.add(
+                    Episode(
+                        id=f"sample_ds__ep{ep_idx:06d}",
+                        dataset_id="sample_ds",
+                        episode_index=ep_idx,
+                        length=10,
+                        duration_s=10.0 / 30.0,
+                        tasks_json=json.dumps([task_text]),
+                        task_summary=task_text,
+                        data_chunk_index=0,
+                        data_file_index=0,
+                        data_relative_path="data/chunk-000/file-000.parquet",
+                        dataset_from_index=ep_idx * 10,
+                        dataset_to_index=(ep_idx + 1) * 10,
+                        video_segments_json=json.dumps(
+                            [
+                                {
+                                    "camera_key": "observation.images.top",
+                                    "label": "top",
+                                    "chunk_index": 0,
+                                    "file_index": 0,
+                                    "relative_path": "videos/observation.images.top/chunk-000/file-000.mp4",
+                                    "from_timestamp": from_ts,
+                                    "to_timestamp": to_ts,
+                                    "width": 640,
+                                    "height": 480,
+                                    "fps": 30.0,
+                                    "codec": "h264",
+                                }
+                            ]
+                        ),
+                        is_deleted=False,
+                    )
+                )
+            db.commit()
+
+        def _override_get_db() -> Iterator[Session]:
+            with self.session_factory() as session:
+                try:
+                    yield session
+                    session.commit()
+                except Exception:
+                    session.rollback()
+                    raise
+
+        app.dependency_overrides[get_db] = _override_get_db
 
     def tearDown(self) -> None:
+        app.dependency_overrides.pop(get_db, None)
+        self.engine.dispose()
         self.env_patch.stop()
         self.tmp_dir.cleanup()
 
