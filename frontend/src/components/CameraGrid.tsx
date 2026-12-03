@@ -1,41 +1,31 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import {
   applyAutoplayVideoAttributes,
   buildVersionedStreamUrl,
-  computeClipCameraTime,
+  SEEK_SYNC_TOLERANCE_S,
   VIDEO_READY_STATE_CURRENT_DATA,
 } from "@/lib/clipPlayback";
-import type { VideoPreloadPool } from "@/lib/videoPreloadPool";
-import type { ResolvedClipCamera } from "@/types/ticklab";
-
-const useIsomorphicLayoutEffect =
-  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+import type { PlaybackStore } from "@/lib/playbackStore";
+import type { CameraInfo, ResolvedClip } from "@/types/ticklab";
 
 interface CameraGridProps {
-  episodeId: string;
-  cameras: ResolvedClipCamera[];
-  clipFps: number;
+  datasetId: string;
+  datasetCameras: CameraInfo[];
+  activeClip: ResolvedClip | null;
   isLoadingMetadata: boolean;
   isWaitingForSyncBarrier: boolean;
   cacheVersion: number;
-  videoPool: VideoPreloadPool;
-  registerVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
-  unregisterVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
-  onVideoReady: (cameraKey: string, streamUrl: string) => void;
+  playbackStore: PlaybackStore;
 }
 
 interface CameraVideoTileProps {
-  episodeId: string;
-  camera: ResolvedClipCamera;
-  clipFps: number;
+  cameraInfo: CameraInfo;
   streamUrl: string;
-  videoPool: VideoPreloadPool;
-  registerVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
-  unregisterVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
-  onVideoReady: (cameraKey: string, streamUrl: string) => void;
+  cacheVersion: number;
+  playbackStore: PlaybackStore;
 }
 
 const SKELETON_PLACEHOLDER_COUNT = 2;
@@ -60,96 +50,117 @@ function formatResolution(width: number | null, height: number | null): string {
   return `${width}×${height}`;
 }
 
-function CameraVideoTile({
-  episodeId,
-  camera,
-  clipFps,
+const CameraVideoTile = memo(function CameraVideoTile({
+  cameraInfo,
   streamUrl,
-  videoPool,
-  registerVideoRef,
-  unregisterVideoRef,
-  onVideoReady,
+  cacheVersion,
+  playbackStore,
 }: CameraVideoTileProps) {
-  const slotRef = useRef<HTMLDivElement | null>(null);
-  const episodeIdRef = useRef<string>(episodeId);
-  episodeIdRef.current = episodeId;
-  const initialSeekTimeRef = useRef<number>(computeClipCameraTime(camera, 0, clipFps));
-  initialSeekTimeRef.current = computeClipCameraTime(camera, 0, clipFps);
-  const onVideoReadyRef = useRef(onVideoReady);
-  onVideoReadyRef.current = onVideoReady;
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const currentStreamUrlRef = useRef<string>(streamUrl);
+  currentStreamUrlRef.current = streamUrl;
 
-  // Acquire warm <video> from the LRU pool and move it into the visible slot without
-  // reloading when Trim edits change clip bounds on the same physical MP4 shard URL.
-  useIsomorphicLayoutEffect(() => {
-    const slot = slotRef.current;
-    if (!slot) {
+  // Register this fixed per-camera <video> element once for the lifetime of the dataset.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) {
+      return;
+    }
+    playbackStore.registerVideo(cameraInfo.key, video);
+    return () => {
+      playbackStore.unregisterVideo(cameraInfo.key, video);
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    };
+  }, [cameraInfo.key, playbackStore]);
+
+  // Only swap video.src and reload when crossing to a different physical MP4 shard;
+  // episodes inside the same shard reuse the live decoder via currentTime seek alone.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) {
+      return;
+    }
+    if (!streamUrl) {
+      if (video.hasAttribute("src")) {
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      }
       return;
     }
 
-    const video = videoPool.acquire(
-      streamUrl,
-      initialSeekTimeRef.current,
-      episodeIdRef.current || undefined,
-    );
-    applyAutoplayVideoAttributes(video);
-    video.className = "h-full w-full object-contain";
-    slot.appendChild(video);
-    registerVideoRef(camera.camera_key, video);
-
-    const handleReady = () => {
-      onVideoReadyRef.current(camera.camera_key, streamUrl);
-    };
-
-    video.addEventListener("loadeddata", handleReady);
-    video.addEventListener("canplay", handleReady);
-
-    if (video.readyState >= VIDEO_READY_STATE_CURRENT_DATA) {
-      handleReady();
+    if (video.getAttribute("src") !== streamUrl) {
+      video.setAttribute("src", streamUrl);
+      video.load();
+      return;
     }
 
-    return () => {
-      video.removeEventListener("loadeddata", handleReady);
-      video.removeEventListener("canplay", handleReady);
-      unregisterVideoRef(camera.camera_key, video);
-      // Park decoded <video> back into the offscreen LRU pool instead of destroying its buffer.
-      videoPool.release(streamUrl, video);
-    };
-  }, [camera.camera_key, streamUrl, videoPool, registerVideoRef, unregisterVideoRef]);
+    if (video.readyState >= VIDEO_READY_STATE_CURRENT_DATA) {
+      playbackStore.handleCameraReady(cameraInfo.key, streamUrl);
+    }
+  }, [cameraInfo.key, streamUrl, cacheVersion, playbackStore]);
+
+  const handleLoadedMetadata = () => {
+    const video = videoRef.current;
+    if (!video) {
+      return;
+    }
+    applyAutoplayVideoAttributes(video);
+    const expectedTime = playbackStore.getExpectedTimeForCamera(cameraInfo.key);
+    if (expectedTime !== null && Math.abs(video.currentTime - expectedTime) > SEEK_SYNC_TOLERANCE_S) {
+      video.currentTime = expectedTime;
+    }
+  };
+
+  const notifyReady = () => {
+    const url = currentStreamUrlRef.current;
+    if (url) {
+      playbackStore.handleCameraReady(cameraInfo.key, url);
+    }
+  };
 
   return (
     <div className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white">
       <div className="flex h-8 items-center justify-between border-b border-slate-100 bg-white px-3">
         <span
-          title={camera.camera_key}
+          title={cameraInfo.key}
           className="truncate text-xs font-medium text-slate-700"
         >
-          {camera.label || camera.camera_key}
+          {cameraInfo.label || cameraInfo.key}
         </span>
         <span className="shrink-0 font-mono text-xs tabular-nums text-slate-400">
-          {formatResolution(camera.width, camera.height)}
+          {formatResolution(cameraInfo.width, cameraInfo.height)}
         </span>
       </div>
 
       <div className="relative flex aspect-video items-center justify-center bg-slate-900">
-        <div ref={slotRef} className="h-full w-full" />
+        <video
+          ref={videoRef}
+          preload="auto"
+          playsInline
+          muted
+          onLoadedMetadata={handleLoadedMetadata}
+          onLoadedData={notifyReady}
+          onCanPlay={notifyReady}
+          onSeeked={notifyReady}
+          className="h-full w-full object-contain"
+        />
       </div>
     </div>
   );
-}
+});
 
-export function CameraGrid({
-  episodeId,
-  cameras,
-  clipFps,
+export const CameraGrid = memo(function CameraGrid({
+  datasetId,
+  datasetCameras,
+  activeClip,
   isLoadingMetadata,
   isWaitingForSyncBarrier,
   cacheVersion,
-  videoPool,
-  registerVideoRef,
-  unregisterVideoRef,
-  onVideoReady,
+  playbackStore,
 }: CameraGridProps) {
-  // Stage 1: Delay <video> mounting only on uncached episode metadata fetches.
   if (isLoadingMetadata) {
     return (
       <div className="flex flex-1 min-h-0 flex-col items-center overflow-y-auto bg-slate-50 p-2.5 sm:p-4 lg:p-6">
@@ -173,7 +184,7 @@ export function CameraGrid({
     );
   }
 
-  if (cameras.length === 0) {
+  if (datasetCameras.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center bg-slate-50 p-4 sm:p-6">
         <div className="rounded-lg border border-slate-200 bg-white px-6 py-4 text-xs text-slate-500">
@@ -182,6 +193,10 @@ export function CameraGrid({
       </div>
     );
   }
+
+  const activeByKey = new Map(
+    (activeClip?.cameras ?? []).map((cam) => [cam.camera_key, cam]),
+  );
 
   return (
     <div className="relative flex flex-1 min-h-0 flex-col items-center overflow-y-auto bg-slate-50 p-2.5 sm:p-4 lg:p-6">
@@ -192,24 +207,23 @@ export function CameraGrid({
         </div>
       )}
 
-      <div className={`${getGridContainerClass(cameras.length)} my-auto`}>
-        {cameras.map((cam) => {
-          const streamUrl = buildVersionedStreamUrl(cam.stream_url, cacheVersion);
+      <div className={`${getGridContainerClass(datasetCameras.length)} my-auto`}>
+        {datasetCameras.map((camInfo) => {
+          const activeCam = activeByKey.get(camInfo.key);
+          const streamUrl = activeCam
+            ? buildVersionedStreamUrl(activeCam.stream_url, cacheVersion)
+            : "";
           return (
             <CameraVideoTile
-              key={cam.camera_key}
-              episodeId={episodeId}
-              camera={cam}
-              clipFps={clipFps}
+              key={`${datasetId}:${camInfo.key}`}
+              cameraInfo={camInfo}
               streamUrl={streamUrl}
-              videoPool={videoPool}
-              registerVideoRef={registerVideoRef}
-              unregisterVideoRef={unregisterVideoRef}
-              onVideoReady={onVideoReady}
+              cacheVersion={cacheVersion}
+              playbackStore={playbackStore}
             />
           );
         })}
       </div>
     </div>
   );
-}
+});

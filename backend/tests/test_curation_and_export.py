@@ -304,7 +304,40 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
         self.assertTrue(m_det["is_merged"])
         self.assertEqual(m_det["clip_boundaries"], [7])
 
-        # 5. Reorder clips ([1, 0]) and test Unmerge -> then Undo both back to merged state.
+        # 5. Verify bulk resolved dataset metadata, on-demand Parquet preview, and telemetry endpoints.
+        st_bulk, _, body_bulk = self.request(
+            "GET", f"/api/datasets/{self.dataset_id}/episodes/resolved"
+        )
+        self.assertEqual(st_bulk, 200)
+        bulk_payload = json.loads(body_bulk)
+        self.assertEqual(bulk_payload["dataset_id"], self.dataset_id)
+        self.assertEqual(
+            bulk_payload["video_stream_url_template"],
+            f"/api/datasets/{self.dataset_id}/videos/{{camera_key}}/{{chunk_index}}/{{file_index}}",
+        )
+        self.assertEqual(len(bulk_payload["cameras"]), 2)
+        self.assertEqual([ep["length"] for ep in bulk_payload["episodes"]], [5, 32, 18])
+
+        st_prev, _, body_prev = self.request("GET", f"/api/episodes/{merged_id}/preview")
+        self.assertEqual(st_prev, 200)
+        prev_payload = json.loads(body_prev)
+        self.assertEqual(len(prev_payload["preview_rows"]), 10)
+        self.assertEqual(prev_payload["preview_rows"][0]["frame_index"], 0)
+        self.assertEqual(prev_payload["preview_rows"][0]["observation.state"], [0.0, 9.0])
+        self.assertEqual(prev_payload["preview_rows"][7]["observation.state"], [1.0, 0.0])
+
+        st_tel, _, body_tel = self.request("GET", f"/api/episodes/{merged_id}/telemetry")
+        self.assertEqual(st_tel, 200)
+        tel_payload = json.loads(body_tel)
+        self.assertEqual(tel_payload["total_frames"], 32)
+        self.assertEqual(tel_payload["clip_boundaries"], [7])
+        self.assertEqual(tel_payload["state_series"][0], [0.0] * 7 + [1.0] * 25)
+        self.assertEqual(
+            tel_payload["state_series"][1],
+            [float(f) for f in range(9, 16)] + [float(f) for f in range(0, 25)],
+        )
+
+        # 5b. Reorder clips ([1, 0]) and test Unmerge -> then Undo both back to merged state.
         self.assertEqual(
             self.request(
                 "PATCH", f"/api/episodes/{merged_id}/clips/reorder", json_body={"clip_indices": [1, 0]}

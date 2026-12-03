@@ -39,9 +39,12 @@ from .models import (
     EditMutationResult,
     EpisodeStatusResult,
     EpisodeSummary,
+    EpisodeTelemetryResponse,
     ImportDatasetResult,
     MergeEpisodesRequest,
+    ParquetPreviewResponse,
     ReorderClipsRequest,
+    ResolvedDatasetEpisodesResponse,
     ScanResult,
     SplitEpisodeRequest,
     TrimEpisodeRequest,
@@ -53,9 +56,12 @@ from .services import (
     MAX_RANGE_CHUNK_BYTES,
     InvalidRangeError,
     get_episode_detail,
+    get_episode_parquet_preview,
+    get_episode_telemetry,
     iter_file_range,
     list_datasets,
     list_episodes,
+    list_resolved_dataset_episodes,
     parse_byte_range,
     resolve_dataset_video_path,
     resolve_episode_video_path,
@@ -140,6 +146,21 @@ def get_dataset_episodes(
     return episodes
 
 
+@router.get(
+    "/datasets/{dataset_id}/episodes/resolved",
+    response_model=ResolvedDatasetEpisodesResponse,
+)
+def get_resolved_dataset_episodes(
+    dataset_id: str,
+    db: Session = Depends(get_db),
+) -> ResolvedDatasetEpisodesResponse:
+    """Fetch all curated episodes and clip coordinates for instant client switching."""
+    payload = list_resolved_dataset_episodes(dataset_id=dataset_id, session=db)
+    if payload is None:
+        raise HTTPException(status_code=404, detail=f"Dataset '{dataset_id}' not found")
+    return payload
+
+
 @router.get("/datasets/{dataset_id}/history", response_model=EditHistoryState)
 def get_dataset_history(
     dataset_id: str,
@@ -220,6 +241,30 @@ def get_episode(
     if detail is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
     return detail
+
+
+@router.get("/episodes/{episode_id}/preview", response_model=ParquetPreviewResponse)
+def get_episode_preview(
+    episode_id: str,
+    db: Session = Depends(get_db),
+) -> ParquetPreviewResponse:
+    """Fetch LRU-cached Parquet preview rows on demand when viewing the Data tab."""
+    preview = get_episode_parquet_preview(episode_id, session=db)
+    if preview is None:
+        raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
+    return preview
+
+
+@router.get("/episodes/{episode_id}/telemetry", response_model=EpisodeTelemetryResponse)
+def get_episode_telemetry_endpoint(
+    episode_id: str,
+    db: Session = Depends(get_db),
+) -> EpisodeTelemetryResponse:
+    """Fetch LRU-cached state/action telemetry waveforms across a curated episode's clips."""
+    telemetry = get_episode_telemetry(episode_id, session=db)
+    if telemetry is None:
+        raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
+    return telemetry
 
 
 @router.patch("/episodes/{episode_id}/trim", response_model=EditMutationResult)
