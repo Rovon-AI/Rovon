@@ -86,7 +86,61 @@ TickLab/
 
 Run all commands from inside the `TickLab/` directory unless noted otherwise.
 
-### 1. Configure PostgreSQL Connection (`DATABASE_URL`)
+### 1. Install PostgreSQL & Configure Connection (`DATABASE_URL`)
+
+#### 1-1. Install & Start PostgreSQL
+
+If PostgreSQL is not installed yet, install and start it for your platform:
+
+- **Ubuntu / Debian**:
+  ```bash
+  sudo apt update && sudo apt install -y postgresql postgresql-contrib
+  sudo systemctl enable --now postgresql
+  ```
+- **macOS (Homebrew)**:
+  ```bash
+  brew install postgresql@16
+  brew services start postgresql@16
+  ```
+  If `psql` is not on your `PATH`, add `$(brew --prefix postgresql@16)/bin` to your shell `PATH`.
+- **Windows**:
+  Install via the [official PostgreSQL installer](https://www.postgresql.org/download/windows/) or `winget`:
+  ```powershell
+  winget install PostgreSQL.PostgreSQL.16
+  ```
+- **Docker (alternative if you prefer not to install PostgreSQL directly)**:
+  ```bash
+  docker run -d --name ticklab-postgres \
+    -e POSTGRES_USER=ticklab \
+    -e POSTGRES_PASSWORD=your_password \
+    -e POSTGRES_DB=ticklab \
+    -p 5432:5432 \
+    -v ticklab_pgdata:/var/lib/postgresql/data \
+    postgres:16
+  ```
+  If you use Docker, the user and database are created automatically, so you can skip **1-2**.
+
+#### 1-2. Create Database User & Database
+
+When running PostgreSQL directly on your OS, open `psql` and create a user and database for TickLab (the `datasets`, `episodes`, `curated_episodes`, and `edit_histories` tables are created automatically on server startup via `init_db()`):
+
+```bash
+# Ubuntu / Debian
+sudo -u postgres psql
+
+# macOS (Homebrew) / Windows
+psql postgres
+```
+
+Run inside the `psql` prompt (replace `'your_password'` with your own password):
+
+```sql
+CREATE USER ticklab WITH PASSWORD 'your_password';
+CREATE DATABASE ticklab OWNER ticklab;
+\q
+```
+
+#### 1-3. Create `.env` & Set `DATABASE_URL`
 
 The backend automatically loads `<repo>/.env` at startup (without overriding variables already exported in your shell). Copy [`.env.example`](./.env.example) to `.env` (gitignored) and set `DATABASE_URL`:
 
@@ -94,7 +148,7 @@ The backend automatically loads `<repo>/.env` at startup (without overriding var
 cp .env.example .env
 ```
 
-#### `DATABASE_URL` Format
+##### `DATABASE_URL` Format
 
 ```text
 DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
@@ -108,7 +162,7 @@ DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
 | `<port>` | PostgreSQL port | `5432` |
 | `<dbname>` | Target database name | `ticklab` |
 
-#### Rules & Examples
+##### Rules & Examples
 
 - **Scheme must be `postgresql+psycopg://`**: SQLAlchemy requires `+psycopg` to use `psycopg` (v3). Using `postgresql://` or `postgres://` looks for `psycopg2` and raises an error.
 - **URL-encode special characters in passwords**: Characters such as `%`, `@`, `:`, `/`, `?`, `#`, `&`, and `+` break URL parsing unless percent-encoded:
@@ -127,11 +181,6 @@ DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
 - **Optional shell override** (takes precedence over `.env`):
   ```bash
   export DATABASE_URL="postgresql+psycopg://ticklab:your_password@localhost:5432/ticklab"
-  ```
-- **Minimal PostgreSQL setup** (tables `datasets` and `episodes` are created automatically on server startup via `init_db()`):
-  ```sql
-  CREATE USER ticklab WITH PASSWORD 'your_password';
-  CREATE DATABASE ticklab OWNER ticklab;
   ```
 
 ### 2. Install Backend Dependencies & Generate Dummy Datasets
