@@ -24,6 +24,8 @@ interface EpisodeSidebarProps {
   onMergeSelected: () => void;
   onOpenImport: () => void;
   onExportZip: () => void;
+  onClose?: () => void;
+  className?: string;
 }
 
 function formatEpisodeNumber(index: number): string {
@@ -54,6 +56,8 @@ export function EpisodeSidebar({
   onMergeSelected,
   onOpenImport,
   onExportZip,
+  onClose,
+  className = "",
 }: EpisodeSidebarProps) {
   const deletedCount = episodes.filter((ep) => ep.is_deleted).length;
   const activeCount = episodes.length - deletedCount;
@@ -62,7 +66,25 @@ export function EpisodeSidebar({
     : episodes.filter((ep) => !ep.is_deleted);
 
   return (
-    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
+    <aside
+      className={`flex h-full w-full flex-col border-r border-slate-200 bg-white lg:w-64 lg:shrink-0 ${className}`}
+    >
+      {onClose && (
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200 px-3">
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Episodes
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={onClose}
+            aria-label="Close episodes drawer"
+            className="text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
       {/* Top Import / Export actions */}
       <div className="grid grid-cols-2 gap-2 border-b border-slate-200 p-3">
         <Button
