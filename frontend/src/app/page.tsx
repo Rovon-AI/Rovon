@@ -49,6 +49,7 @@ import {
 import { LruCache } from "@/lib/lruCache";
 import { useTickLabSettings } from "@/lib/settings";
 import { useEpisodePrefetch } from "@/lib/useEpisodePrefetch";
+import { useIsDesktop } from "@/lib/useViewport";
 import { VideoPreloadPool } from "@/lib/videoPreloadPool";
 import type {
   DatasetSummary,
@@ -60,6 +61,8 @@ import type {
   PlaybackRate,
   ResolvedClip,
 } from "@/types/ticklab";
+
+type MobileDrawer = "none" | "episodes" | "inspector";
 
 const EPISODE_DETAIL_CACHE_CAPACITY = 100;
 
@@ -325,6 +328,27 @@ export default function TickLabWorkspacePage() {
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(1);
   const [showLeftPane, setShowLeftPane] = useState<boolean>(true);
   const [showRightPane, setShowRightPane] = useState<boolean>(true);
+  const [mobileDrawer, setMobileDrawer] = useState<MobileDrawer>("none");
+
+  const isDesktop = useIsDesktop();
+  useEffect(() => {
+    if (isDesktop) {
+      setMobileDrawer("none");
+    }
+  }, [isDesktop]);
+
+  useEffect(() => {
+    if (mobileDrawer === "none") {
+      return;
+    }
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileDrawer("none");
+      }
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [mobileDrawer]);
 
   const videoPool = useMemo(() => new VideoPreloadPool(), []);
   useEffect(() => () => videoPool.dispose(), [videoPool]);
@@ -1260,8 +1284,57 @@ export default function TickLabWorkspacePage() {
     },
   });
 
+  const sharedSidebarProps = {
+    episodes,
+    selectedEpisodeId,
+    selectedDatasetId,
+    selectedMergeIds,
+    searchQuery,
+    showDeleted: settings.showDeleted,
+    isLoadingEpisodes,
+    isExporting,
+    isMutating: isMutatingEpisode,
+    onSearchChange: setSearchQuery,
+    onSelectEpisode: setSelectedEpisodeId,
+    onToggleMergeId: handleToggleMergeId,
+    onClearMergeSelection: () => setSelectedMergeIds([]),
+    onMergeSelected: () => {
+      void handleMergeSelected();
+    },
+    onOpenImport: () => setIsImportModalOpen(true),
+    onExportZip: handleExportZip,
+  };
+
+  const sharedInspectorProps = {
+    episode: episodeDetail,
+    currentFrame,
+    isLoading: isLoadingDetail,
+    isMutating: isMutatingEpisode,
+    confirmBeforeDelete: settings.confirmBeforeDelete,
+    onDeleteEpisode: handleDeleteEpisode,
+    onRestoreEpisode: handleRestoreEpisode,
+    onTrimEpisode: (episodeId: string, startFrame: number, endFrame: number) => {
+      void handleTrimEpisode(episodeId, startFrame, endFrame);
+    },
+    onResetTrim: (episodeId: string) => {
+      void handleResetTrim(episodeId);
+    },
+    onUpdateTask: (episodeId: string, taskText: string) => {
+      void handleUpdateTask(episodeId, taskText);
+    },
+    onSplitEpisode: (episodeId: string, splitAtFrame: number) => {
+      void handleSplitEpisode(episodeId, splitAtFrame);
+    },
+    onReorderClips: (episodeId: string, clipIndices: number[]) => {
+      void handleReorderClips(episodeId, clipIndices);
+    },
+    onUnmergeClip: (episodeId: string, clipIndex: number) => {
+      void handleUnmergeClip(episodeId, clipIndex);
+    },
+  };
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-slate-50 text-slate-900">
       <HeaderBar
         datasets={datasets}
         selectedDatasetId={selectedDatasetId}
@@ -1273,12 +1346,15 @@ export default function TickLabWorkspacePage() {
         history={historyState}
         showLeftPane={showLeftPane}
         showRightPane={showRightPane}
+        isLeftDrawerOpen={mobileDrawer === "episodes"}
+        isRightDrawerOpen={mobileDrawer === "inspector"}
         showDeleted={settings.showDeleted}
         confirmBeforeDelete={settings.confirmBeforeDelete}
         autoPlay={settings.autoPlay}
         onSelectDataset={(datasetId) => {
           setSelectedDatasetId(datasetId);
           setSelectedEpisodeId("");
+          setMobileDrawer("none");
         }}
         onRescan={handleRescan}
         onUndo={() => {
@@ -1289,33 +1365,28 @@ export default function TickLabWorkspacePage() {
         }}
         onToggleLeftPane={() => setShowLeftPane((prev) => !prev)}
         onToggleRightPane={() => setShowRightPane((prev) => !prev)}
+        onToggleLeftDrawer={() =>
+          setMobileDrawer((prev) => (prev === "episodes" ? "none" : "episodes"))
+        }
+        onToggleRightDrawer={() =>
+          setMobileDrawer((prev) => (prev === "inspector" ? "none" : "inspector"))
+        }
         onToggleShowDeleted={setShowDeleted}
         onToggleConfirmBeforeDelete={setConfirmBeforeDelete}
         onToggleAutoPlay={setAutoPlay}
       />
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      {errorMessage && (
+        <div className="shrink-0 border-b border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700 md:hidden">
+          {errorMessage}
+        </div>
+      )}
+
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {showLeftPane && (
-          <EpisodeSidebar
-            episodes={episodes}
-            selectedEpisodeId={selectedEpisodeId}
-            selectedDatasetId={selectedDatasetId}
-            selectedMergeIds={selectedMergeIds}
-            searchQuery={searchQuery}
-            showDeleted={settings.showDeleted}
-            isLoadingEpisodes={isLoadingEpisodes}
-            isExporting={isExporting}
-            isMutating={isMutatingEpisode}
-            onSearchChange={setSearchQuery}
-            onSelectEpisode={setSelectedEpisodeId}
-            onToggleMergeId={handleToggleMergeId}
-            onClearMergeSelection={() => setSelectedMergeIds([])}
-            onMergeSelected={() => {
-              void handleMergeSelected();
-            }}
-            onOpenImport={() => setIsImportModalOpen(true)}
-            onExportZip={handleExportZip}
-          />
+          <div className="hidden lg:flex lg:shrink-0">
+            <EpisodeSidebar {...sharedSidebarProps} />
+          </div>
         )}
 
         <main className="flex min-w-0 flex-1 flex-col bg-slate-50">
@@ -1358,33 +1429,56 @@ export default function TickLabWorkspacePage() {
         </main>
 
         {showRightPane && (
-          <InspectorPane
-            episode={episodeDetail}
-            currentFrame={currentFrame}
-            isLoading={isLoadingDetail}
-            isMutating={isMutatingEpisode}
-            confirmBeforeDelete={settings.confirmBeforeDelete}
-            onDeleteEpisode={handleDeleteEpisode}
-            onRestoreEpisode={handleRestoreEpisode}
-            onTrimEpisode={(episodeId, startFrame, endFrame) => {
-              void handleTrimEpisode(episodeId, startFrame, endFrame);
-            }}
-            onResetTrim={(episodeId) => {
-              void handleResetTrim(episodeId);
-            }}
-            onUpdateTask={(episodeId, taskText) => {
-              void handleUpdateTask(episodeId, taskText);
-            }}
-            onSplitEpisode={(episodeId, splitAtFrame) => {
-              void handleSplitEpisode(episodeId, splitAtFrame);
-            }}
-            onReorderClips={(episodeId, clipIndices) => {
-              void handleReorderClips(episodeId, clipIndices);
-            }}
-            onUnmergeClip={(episodeId, clipIndex) => {
-              void handleUnmergeClip(episodeId, clipIndex);
-            }}
-          />
+          <div className="hidden lg:flex lg:shrink-0">
+            <InspectorPane {...sharedInspectorProps} />
+          </div>
+        )}
+
+        {/* Mobile & tablet slide-over drawers (hidden automatically at desktop lg breakpoint) */}
+        {mobileDrawer !== "none" && (
+          <div className="lg:hidden">
+            <div
+              aria-hidden="true"
+              onClick={() => setMobileDrawer("none")}
+              className="fixed inset-0 z-40 bg-slate-900/35 backdrop-blur-[1px]"
+            />
+
+            {mobileDrawer === "episodes" && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Episodes drawer"
+                className="fixed inset-y-0 left-0 z-50 flex w-[min(88vw,320px)] shadow-xl"
+              >
+                <EpisodeSidebar
+                  {...sharedSidebarProps}
+                  onSelectEpisode={(episodeId) => {
+                    setSelectedEpisodeId(episodeId);
+                    setMobileDrawer("none");
+                  }}
+                  onOpenImport={() => {
+                    setMobileDrawer("none");
+                    setIsImportModalOpen(true);
+                  }}
+                  onClose={() => setMobileDrawer("none")}
+                />
+              </div>
+            )}
+
+            {mobileDrawer === "inspector" && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Inspector drawer"
+                className="fixed inset-y-0 right-0 z-50 flex w-[min(92vw,360px)] shadow-xl"
+              >
+                <InspectorPane
+                  {...sharedInspectorProps}
+                  onClose={() => setMobileDrawer("none")}
+                />
+              </div>
+            )}
+          </div>
         )}
       </div>
 
