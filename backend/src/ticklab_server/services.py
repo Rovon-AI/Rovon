@@ -1,9 +1,10 @@
-"""Business logic for curated dataset queries, Parquet preview, and HTTP Range streaming."""
+"""Business logic for curated dataset queries, Parquet preview, telemetry shards, and video lookup."""
 
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
+from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
@@ -48,14 +49,23 @@ from .scanner import resolve_video_rel_path
 PREVIEW_ROW_LIMIT = 10
 PREVIEW_CACHE_CAPACITY = 128
 TELEMETRY_CACHE_CAPACITY = 128
+PARQUET_SHARD_TELEMETRY_CACHE_CAPACITY = 32
 TELEMETRY_ROUND_DECIMALS = 6
+EPISODE_INDEX_COLUMN = "episode_index"
 STATE_FEATURE_KEY = "observation.state"
 ACTION_FEATURE_KEY = "action"
-STREAM_CHUNK_BYTES = 262_144  # 256 KiB per streamed chunk
-MAX_RANGE_CHUNK_BYTES = 4 * 1024 * 1024  # 4 MiB cap per HTTP Range response
 
 _K = TypeVar("_K")
 _V = TypeVar("_V")
+
+
+@dataclass(frozen=True)
+class _CachedTelemetryShard:
+    """In-memory state/action sequences grouped by source ``episode_index`` for one Parquet shard."""
+
+    by_episode_index: dict[
+        int, tuple[list[list[float | None]], list[list[float | None]], int, int]
+    ]
 
 
 class _BoundedLruCache(Generic[_K, _V]):
@@ -89,10 +99,9 @@ _preview_cache: _BoundedLruCache[tuple[str, str, int], tuple[list[ParquetColumnI
 _telemetry_cache: _BoundedLruCache[tuple[str, str, int], EpisodeTelemetryResponse] = _BoundedLruCache(
     TELEMETRY_CACHE_CAPACITY
 )
-
-
-class InvalidRangeError(ValueError):
-    """Raised when an HTTP Range header cannot be satisfied for the target file size."""
+_shard_telemetry_cache: _BoundedLruCache[tuple[str, int, int], _CachedTelemetryShard] = _BoundedLruCache(
+    PARQUET_SHARD_TELEMETRY_CACHE_CAPACITY
+)
 
 
 def _parse_axis_info(raw_json: str | None) -> AxisGroupInfo | None:
@@ -498,6 +507,58 @@ def _build_axis_names(axis_info: AxisGroupInfo | None, dimension: int, prefix: s
     return names + [f"{prefix}_{idx}" for idx in range(len(names), dimension)]
 
 
+def _get_or_load_telemetry_shard(parquet_path: Path) -> _CachedTelemetryShard:
+    """Read and LRU-cache an entire Parquet shard's state/action columns grouped by episode."""
+    if not parquet_path.is_file():
+        return _CachedTelemetryShard(by_episode_index={})
+
+    stat_res = parquet_path.stat()
+    cache_key = (str(parquet_path), stat_res.st_mtime_ns, stat_res.st_size)
+    cached = _shard_telemetry_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    schema_names = set(pq.read_schema(parquet_path).names)
+    has_state = STATE_FEATURE_KEY in schema_names
+    has_action = ACTION_FEATURE_KEY in schema_names
+    if EPISODE_INDEX_COLUMN not in schema_names or (not has_state and not has_action):
+        empty_shard = _CachedTelemetryShard(by_episode_index={})
+        _shard_telemetry_cache.set(cache_key, empty_shard)
+        return empty_shard
+
+    read_cols = [EPISODE_INDEX_COLUMN]
+    if has_state:
+        read_cols.append(STATE_FEATURE_KEY)
+    if has_action:
+        read_cols.append(ACTION_FEATURE_KEY)
+
+    table = pq.read_table(parquet_path, columns=read_cols)
+    ep_indices = table.column(EPISODE_INDEX_COLUMN).to_pylist()
+    raw_states = table.column(STATE_FEATURE_KEY).to_pylist() if has_state else []
+    raw_actions = table.column(ACTION_FEATURE_KEY).to_pylist() if has_action else []
+
+    buckets: dict[int, tuple[list[list[float | None]], list[list[float | None]], int, int]] = {}
+    for idx, raw_ep_idx in enumerate(ep_indices):
+        if raw_ep_idx is None:
+            continue
+        ep_key = int(raw_ep_idx)
+        entry = buckets.get(ep_key)
+        if entry is None:
+            entry = ([], [], 0, 0)
+            buckets[ep_key] = entry
+        s_rows, a_rows, max_s, max_a = entry
+        s_vec = _extract_numeric_vector(raw_states[idx]) if idx < len(raw_states) else []
+        a_vec = _extract_numeric_vector(raw_actions[idx]) if idx < len(raw_actions) else []
+        s_rows.append(s_vec)
+        a_rows.append(a_vec)
+        if len(s_vec) > max_s or len(a_vec) > max_a:
+            buckets[ep_key] = (s_rows, a_rows, max(max_s, len(s_vec)), max(max_a, len(a_vec)))
+
+    shard = _CachedTelemetryShard(by_episode_index=buckets)
+    _shard_telemetry_cache.set(cache_key, shard)
+    return shard
+
+
 def _load_curated_telemetry(
     dataset_root: Path,
     episode_id: str,
@@ -507,11 +568,11 @@ def _load_curated_telemetry(
     state_info: AxisGroupInfo | None,
     action_info: AxisGroupInfo | None,
 ) -> EpisodeTelemetryResponse:
-    """Extract concatenated ``observation.state`` / ``action`` series across active clips."""
+    """Slice concatenated ``observation.state`` / ``action`` series from shard-level LRU caches."""
     state_rows: list[list[float | None]] = []
     action_rows: list[list[float | None]] = []
     clip_boundaries: list[int] = []
-    table_cache: dict[tuple[str, int], pa.Table] = {}
+    local_shards: dict[str, _CachedTelemetryShard] = {}
     max_state_dim = 0
     max_action_dim = 0
     cursor = 0
@@ -531,45 +592,32 @@ def _load_curated_telemetry(
             clip_boundaries.append(cursor)
 
         rel_path = src_ep.data_relative_path
-        parquet_path = dataset_root / rel_path
-        ep_table: pa.Table | None = None
-        if parquet_path.is_file():
-            cache_key = (rel_path, int(src_ep.episode_index))
-            ep_table = table_cache.get(cache_key)
-            if ep_table is None:
-                schema_names = set(pq.read_schema(parquet_path).names)
-                read_cols = [
-                    col for col in (STATE_FEATURE_KEY, ACTION_FEATURE_KEY) if col in schema_names
-                ]
-                if read_cols:
-                    ep_table = pq.read_table(
-                        parquet_path,
-                        columns=read_cols,
-                        filters=[("episode_index", "==", int(src_ep.episode_index))],
-                    )
-                else:
-                    ep_table = pa.table({})
-                table_cache[cache_key] = ep_table
+        shard = local_shards.get(rel_path)
+        if shard is None:
+            shard = _get_or_load_telemetry_shard(dataset_root / rel_path)
+            local_shards[rel_path] = shard
 
-        if ep_table is not None and ep_table.num_rows > start_frame:
-            take_count = min(clip_len, ep_table.num_rows - start_frame)
-            sliced = ep_table.slice(start_frame, take_count)
-            has_state = STATE_FEATURE_KEY in sliced.column_names
-            has_action = ACTION_FEATURE_KEY in sliced.column_names
-            state_col = sliced.column(STATE_FEATURE_KEY).to_pylist() if has_state else []
-            action_col = sliced.column(ACTION_FEATURE_KEY).to_pylist() if has_action else []
-
-            for row_idx in range(clip_len):
-                s_vec = _extract_numeric_vector(state_col[row_idx]) if row_idx < len(state_col) else []
-                a_vec = _extract_numeric_vector(action_col[row_idx]) if row_idx < len(action_col) else []
-                max_state_dim = max(max_state_dim, len(s_vec))
-                max_action_dim = max(max_action_dim, len(a_vec))
-                state_rows.append(s_vec)
-                action_rows.append(a_vec)
+        ep_bucket = shard.by_episode_index.get(int(src_ep.episode_index))
+        if ep_bucket is not None:
+            ep_states, ep_actions, _, _ = ep_bucket
+            stop_frame = min(len(ep_states), start_frame + clip_len)
+            if start_frame < stop_frame:
+                sliced_states = ep_states[start_frame:stop_frame]
+                sliced_actions = ep_actions[start_frame:stop_frame]
+                for s_vec, a_vec in zip(sliced_states, sliced_actions):
+                    max_state_dim = max(max_state_dim, len(s_vec))
+                    max_action_dim = max(max_action_dim, len(a_vec))
+                    state_rows.append(s_vec)
+                    action_rows.append(a_vec)
+                missing_tail = clip_len - len(sliced_states)
+            else:
+                missing_tail = clip_len
         else:
-            for _ in range(clip_len):
-                state_rows.append([])
-                action_rows.append([])
+            missing_tail = clip_len
+
+        for _ in range(missing_tail):
+            state_rows.append([])
+            action_rows.append([])
 
         cursor += clip_len
 
@@ -1006,73 +1054,3 @@ def resolve_dataset_video_path(
     if not candidate.is_relative_to(dataset_root) or not candidate.is_file():
         return None
     return candidate
-
-
-def parse_byte_range(
-    range_header: str,
-    file_size: int,
-    max_range_bytes: int | None = None,
-) -> tuple[int, int]:
-    """Parse an RFC 9110 single-range ``Range: bytes=...`` header into inclusive ``(start, end)``."""
-    if max_range_bytes is not None and max_range_bytes <= 0:
-        raise ValueError("max_range_bytes must be positive")
-    if file_size <= 0:
-        raise InvalidRangeError("Cannot serve byte range from an empty file")
-
-    header = range_header.strip()
-    if not header.lower().startswith("bytes="):
-        raise InvalidRangeError("Only 'bytes=' range unit is supported")
-
-    range_spec = header[6:].strip()
-    if "," in range_spec or "-" not in range_spec:
-        raise InvalidRangeError("Multipart or malformed byte range is not supported")
-
-    start_str, end_str = range_spec.split("-", 1)
-    start_str = start_str.strip()
-    end_str = end_str.strip()
-
-    if not start_str and not end_str:
-        raise InvalidRangeError("Empty byte range specification")
-
-    if not start_str:
-        try:
-            suffix_len = int(end_str)
-        except ValueError as exc:
-            raise InvalidRangeError("Invalid suffix byte range") from exc
-        if suffix_len <= 0:
-            raise InvalidRangeError("Suffix byte length must be positive")
-        effective_suffix = min(suffix_len, max_range_bytes) if max_range_bytes is not None else suffix_len
-        start = max(0, file_size - effective_suffix)
-        return start, file_size - 1
-
-    try:
-        start = int(start_str)
-        end = int(end_str) if end_str else file_size - 1
-    except ValueError as exc:
-        raise InvalidRangeError("Non-integer byte range bounds") from exc
-
-    if start < 0 or start >= file_size or end < start:
-        raise InvalidRangeError("Requested byte range is outside file bounds")
-
-    capped_end = min(end, file_size - 1)
-    if max_range_bytes is not None:
-        capped_end = min(capped_end, start + max_range_bytes - 1)
-    return start, capped_end
-
-
-def iter_file_range(
-    file_path: Path,
-    start: int,
-    end: int,
-    chunk_size: int = STREAM_CHUNK_BYTES,
-) -> Iterator[bytes]:
-    """Stream inclusive byte slice ``[start, end]`` from disk in fixed-size chunks."""
-    remaining = end - start + 1
-    with file_path.open("rb") as handle:
-        handle.seek(start)
-        while remaining > 0:
-            chunk = handle.read(min(chunk_size, remaining))
-            if not chunk:
-                break
-            remaining -= len(chunk)
-            yield chunk

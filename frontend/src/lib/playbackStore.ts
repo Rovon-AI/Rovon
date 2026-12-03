@@ -13,9 +13,7 @@ import {
   mapPhysicalTimeToClipsFrame,
   pauseAllVideos,
   playClipVideos,
-  SEEK_SYNC_TOLERANCE_S,
   SEGMENT_END_GUARD_S,
-  syncClipVideosToFrame,
   VIDEO_READY_STATE_METADATA,
 } from "@/lib/clipPlayback";
 import type { EpisodeDetail, PlaybackRate, ResolvedClip } from "@/types/ticklab";
@@ -31,6 +29,13 @@ export interface PlaybackStatusSnapshot {
 
 export type StatusListener = (snapshot: PlaybackStatusSnapshot) => void;
 
+export interface RegisteredVideoHandle {
+  video: HTMLVideoElement;
+  requestSeek: (targetTime: number) => void;
+  hasPendingSeek: () => boolean;
+  clearPendingSeek: () => void;
+}
+
 export interface SetEpisodeOptions {
   resetFrame?: boolean;
   preservePlayback?: boolean;
@@ -44,8 +49,7 @@ export interface SetEpisodeOptions {
  * External frame & playback state engine outside React's render tree.
  *
  * Why: Keeping 60fps `requestAnimationFrame` updates out of React `useState` eliminates
- * tree-wide re-renders during playback; TimelineControls and TelemetryGraph subscribe to
- * direct callbacks to mutate DOM/Canvas styles at native display refresh rates.
+ * tree-wide re-renders during playback while coalescing seeks prevents browser decoder stalls.
  */
 export class PlaybackStore {
   private episode: EpisodeDetail | null = null;
@@ -58,6 +62,7 @@ export class PlaybackStore {
   private autoPlayEnabled = true;
   private pendingAutoPlay = false;
 
+  private readonly videoHandles = new Map<string, RegisteredVideoHandle>();
   private readonly videoElements = new Map<string, HTMLVideoElement>();
   private readonly frameListeners = new Set<FrameListener>();
   private readonly statusListeners = new Set<StatusListener>();
@@ -124,14 +129,16 @@ export class PlaybackStore {
     return computeClipCameraTime(camSpec, match.localFrame, match.clip.fps);
   }
 
-  registerVideo = (cameraKey: string, video: HTMLVideoElement): void => {
-    this.videoElements.set(cameraKey, video);
-    applyAutoplayVideoAttributes(video);
-    video.playbackRate = this.playbackRate;
+  registerVideo = (cameraKey: string, handle: RegisteredVideoHandle): void => {
+    this.videoHandles.set(cameraKey, handle);
+    this.videoElements.set(cameraKey, handle.video);
+    applyAutoplayVideoAttributes(handle.video);
+    handle.video.playbackRate = this.playbackRate;
   };
 
   unregisterVideo = (cameraKey: string, video: HTMLVideoElement): void => {
     if (this.videoElements.get(cameraKey) === video) {
+      this.videoHandles.delete(cameraKey);
       this.videoElements.delete(cameraKey);
     }
   };
@@ -151,6 +158,23 @@ export class PlaybackStore {
     this.emitStatus();
   };
 
+  pauseForEpisodeSwitch = (): void => {
+    this.stopRaf();
+    pauseAllVideos(this.videoElements);
+    this.videoHandles.forEach((handle) => handle.clearPendingSeek());
+    this.pendingAutoPlay = false;
+    this.isWaitingForSyncBarrier = false;
+    this.isPlaying = false;
+    this.emitStatus();
+  };
+
+  previewEpisodeMeta(detail: EpisodeDetail | null): void {
+    this.episode = detail;
+    this.currentFrame = 0;
+    this.activeClipIndex = 0;
+    this.emitFrame();
+  }
+
   setEpisode(detail: EpisodeDetail | null, options?: SetEpisodeOptions): void {
     if (options?.cacheVersion !== undefined) {
       this.cacheVersion = options.cacheVersion;
@@ -159,6 +183,7 @@ export class PlaybackStore {
     if (!detail) {
       this.stopRaf();
       pauseAllVideos(this.videoElements);
+      this.videoHandles.forEach((handle) => handle.clearPendingSeek());
       this.episode = null;
       this.currentFrame = 0;
       this.activeClipIndex = 0;
@@ -177,6 +202,7 @@ export class PlaybackStore {
 
     this.stopRaf();
     pauseAllVideos(this.videoElements);
+    this.videoHandles.forEach((handle) => handle.clearPendingSeek());
     this.episode = detail;
     this.currentFrame = 0;
     this.activeClipIndex = 0;
@@ -192,6 +218,18 @@ export class PlaybackStore {
 
     this.emitStatus();
     this.emitFrame();
+  }
+
+  private requestClipVideosSeek(clip: ResolvedClip, localFrame: number): void {
+    const clampedLocal = clampNumber(localFrame, 0, Math.max(0, clip.frame_count - 1));
+    clip.cameras.forEach((cam) => {
+      const handle = this.videoHandles.get(cam.camera_key);
+      if (!handle || handle.video.readyState < VIDEO_READY_STATE_METADATA) {
+        return;
+      }
+      const targetTime = computeClipCameraTime(cam, clampedLocal, clip.fps);
+      handle.requestSeek(targetTime);
+    });
   }
 
   private applyInPlaceEpisodeUpdate(detail: EpisodeDetail, options: SetEpisodeOptions): void {
@@ -214,7 +252,7 @@ export class PlaybackStore {
       if (masterVideo && masterVideo.currentTime >= lastEndGuard) {
         this.stopRaf();
         pauseAllVideos(this.videoElements);
-        syncClipVideosToFrame(this.videoElements, lastClip, Math.max(0, lastClip.frame_count - 1));
+        this.requestClipVideosSeek(lastClip, Math.max(0, lastClip.frame_count - 1));
         this.currentFrame = newMaxFrame;
         this.activeClipIndex = Math.max(0, detail.clips.length - 1);
         this.isPlaying = false;
@@ -228,7 +266,7 @@ export class PlaybackStore {
         const firstCam = firstClip.cameras[0];
         const firstVideo = firstCam ? this.videoElements.get(firstCam.camera_key) : undefined;
         if (firstVideo && firstCam && firstVideo.currentTime < firstCam.from_timestamp) {
-          syncClipVideosToFrame(this.videoElements, firstClip, 0);
+          this.requestClipVideosSeek(firstClip, 0);
         }
         const match = findActiveClip(detail.clips, mappedFrame);
         this.currentFrame = mappedFrame;
@@ -255,18 +293,16 @@ export class PlaybackStore {
   private seekMatchingShardCameras(clip: ResolvedClip, localFrame: number): void {
     const clampedLocal = clampNumber(localFrame, 0, Math.max(0, clip.frame_count - 1));
     clip.cameras.forEach((cam) => {
-      const video = this.videoElements.get(cam.camera_key);
-      if (!video || video.readyState < VIDEO_READY_STATE_METADATA) {
+      const handle = this.videoHandles.get(cam.camera_key);
+      if (!handle) {
         return;
       }
       const expectedSrc = buildVersionedStreamUrl(cam.stream_url, this.cacheVersion);
-      if (video.getAttribute("src") !== expectedSrc) {
+      if (handle.video.getAttribute("src") !== expectedSrc) {
         return;
       }
       const targetTime = computeClipCameraTime(cam, clampedLocal, clip.fps);
-      if (Math.abs(video.currentTime - targetTime) > SEEK_SYNC_TOLERANCE_S) {
-        video.currentTime = targetTime;
-      }
+      handle.requestSeek(targetTime);
     });
   }
 
@@ -275,8 +311,8 @@ export class PlaybackStore {
       return false;
     }
     return clip.cameras.every((cam) => {
-      const video = this.videoElements.get(cam.camera_key);
-      return Boolean(video && !video.seeking);
+      const handle = this.videoHandles.get(cam.camera_key);
+      return Boolean(handle && !handle.video.seeking && !handle.hasPendingSeek());
     });
   }
 
@@ -290,7 +326,6 @@ export class PlaybackStore {
     }
 
     const startLocalFrame = this.isWaitingForSyncBarrier ? match.localFrame : 0;
-    syncClipVideosToFrame(this.videoElements, match.clip, startLocalFrame);
     this.isWaitingForSyncBarrier = false;
     this.pendingAutoPlay = false;
     this.activeClipIndex = match.clipIndex;
@@ -312,8 +347,8 @@ export class PlaybackStore {
       return;
     }
     const camSpec = match.clip.cameras.find((c) => c.camera_key === cameraKey);
-    const video = this.videoElements.get(cameraKey);
-    if (!camSpec || !video) {
+    const handle = this.videoHandles.get(cameraKey);
+    if (!camSpec || !handle) {
       return;
     }
 
@@ -322,18 +357,11 @@ export class PlaybackStore {
       return;
     }
 
-    applyAutoplayVideoAttributes(video);
-    video.playbackRate = this.playbackRate;
+    applyAutoplayVideoAttributes(handle.video);
+    handle.video.playbackRate = this.playbackRate;
 
-    if (
-      (!this.isPlaying || this.isWaitingForSyncBarrier || this.pendingAutoPlay) &&
-      !video.seeking
-    ) {
-      const targetTime = computeClipCameraTime(camSpec, match.localFrame, match.clip.fps);
-      if (Math.abs(video.currentTime - targetTime) > SEEK_SYNC_TOLERANCE_S) {
-        video.currentTime = targetTime;
-        return;
-      }
+    if (handle.video.seeking || handle.hasPendingSeek()) {
+      return;
     }
 
     this.tryCompletePendingPlaybackStart();
@@ -388,14 +416,14 @@ export class PlaybackStore {
       const firstClip = this.episode.clips[0];
       this.currentFrame = 0;
       this.activeClipIndex = 0;
-      if (!areClipCamerasReady(this.videoElements, firstClip, this.cacheVersion)) {
+      this.requestClipVideosSeek(firstClip, 0);
+      if (!this.areCamerasSettled(firstClip)) {
         this.isWaitingForSyncBarrier = true;
         this.isPlaying = false;
         this.emitStatus();
         this.emitFrame();
         return;
       }
-      syncClipVideosToFrame(this.videoElements, firstClip, 0);
       this.isPlaying = true;
       this.isWaitingForSyncBarrier = false;
       playClipVideos(this.videoElements, firstClip, this.playbackRate);
@@ -405,7 +433,7 @@ export class PlaybackStore {
       return;
     }
 
-    if (!areClipCamerasReady(this.videoElements, currentMatch.clip, this.cacheVersion)) {
+    if (!this.areCamerasSettled(currentMatch.clip)) {
       this.isWaitingForSyncBarrier = true;
       this.isPlaying = false;
       this.emitStatus();
@@ -448,6 +476,7 @@ export class PlaybackStore {
     pauseAllVideos(this.videoElements);
     this.frameListeners.clear();
     this.statusListeners.clear();
+    this.videoHandles.clear();
     this.videoElements.clear();
   }
 
@@ -514,8 +543,8 @@ export class PlaybackStore {
           this.currentFrame = nextClip.timeline_start_frame;
 
           if (allSameStreams) {
-            // Same physical MP4 shard: seek directly at 0ms without interrupting play state.
-            syncClipVideosToFrame(this.videoElements, nextClip, 0);
+            // Same physical MP4 shard: seek directly via coalesced handle without stopping playback.
+            this.requestClipVideosSeek(nextClip, 0);
             this.emitStatus();
             this.emitFrame();
             this.rafId = window.requestAnimationFrame(tick);
@@ -533,11 +562,7 @@ export class PlaybackStore {
 
         this.stopRaf();
         pauseAllVideos(this.videoElements);
-        syncClipVideosToFrame(
-          this.videoElements,
-          activeClip,
-          Math.max(0, activeClip.frame_count - 1),
-        );
+        this.requestClipVideosSeek(activeClip, Math.max(0, activeClip.frame_count - 1));
         this.currentFrame = totalMaxFrame;
         this.isPlaying = false;
         this.emitStatus();
@@ -546,8 +571,8 @@ export class PlaybackStore {
       }
 
       activeClip.cameras.slice(1).forEach((cam) => {
-        const secondary = this.videoElements.get(cam.camera_key);
-        if (!secondary || secondary.readyState < VIDEO_READY_STATE_METADATA) {
+        const secondaryHandle = this.videoHandles.get(cam.camera_key);
+        if (!secondaryHandle || secondaryHandle.video.readyState < VIDEO_READY_STATE_METADATA) {
           return;
         }
         const expected = clampNumber(
@@ -555,8 +580,8 @@ export class PlaybackStore {
           cam.from_timestamp,
           Math.max(cam.from_timestamp, cam.to_timestamp - SEGMENT_END_GUARD_S),
         );
-        if (Math.abs(secondary.currentTime - expected) > driftToleranceS) {
-          secondary.currentTime = expected;
+        if (Math.abs(secondaryHandle.video.currentTime - expected) > driftToleranceS) {
+          secondaryHandle.requestSeek(expected);
         }
       });
 

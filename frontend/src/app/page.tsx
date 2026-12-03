@@ -49,6 +49,9 @@ import type {
 
 type MobileDrawer = "none" | "episodes" | "inspector";
 
+// Delay heavy <video> seeks, shard switches, and telemetry fetches during arrow-key long-press repeats.
+const EPISODE_NAV_DEBOUNCE_MS = 80;
+
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;
@@ -58,10 +61,10 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 interface KeyboardShortcutHandlers {
-  episodes: EpisodeSummary[];
-  selectedEpisodeId: string;
+  visibleEpisodesRef: React.RefObject<EpisodeSummary[]>;
+  selectedEpisodeIdRef: React.RefObject<string>;
   modalOpen: boolean;
-  onSelectEpisode: (episodeId: string) => void;
+  onSelectEpisode: (episodeId: string, options?: { debounceMedia?: boolean }) => void;
   onTogglePlay: () => void;
   onStepFrame: (delta: number) => void;
   onTrimIn: () => void;
@@ -109,14 +112,21 @@ function useKeyboardNavigation(handlers: KeyboardShortcutHandlers): void {
         event.preventDefault();
         h.onStepFrame(1);
       } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-        if (h.episodes.length === 0) {
+        const list = h.visibleEpisodesRef.current;
+        if (list.length === 0) {
           return;
         }
         event.preventDefault();
-        const currentIdx = h.episodes.findIndex((ep) => ep.id === h.selectedEpisodeId);
+        const currentId = h.selectedEpisodeIdRef.current;
+        const currentIdx = list.findIndex((ep) => ep.id === currentId);
         const offset = event.key === "ArrowUp" ? -1 : 1;
-        const nextIdx = clampNumber(currentIdx + offset, 0, h.episodes.length - 1);
-        h.onSelectEpisode(h.episodes[nextIdx].id);
+        const nextIdx =
+          currentIdx < 0 ? 0 : clampNumber(currentIdx + offset, 0, list.length - 1);
+        const nextId = list[nextIdx]?.id;
+        if (!nextId || nextId === currentId) {
+          return;
+        }
+        h.onSelectEpisode(nextId, { debounceMedia: true });
       } else if (lowerKey === "i") {
         event.preventDefault();
         h.onTrimIn();
@@ -146,6 +156,7 @@ export default function TickLabWorkspacePage() {
   const [allEpisodes, setAllEpisodes] = useState<EpisodeSummary[]>([]);
   const [selectedEpisodeId, setSelectedEpisodeId] = useState<string>("");
   const [episodeDetail, setEpisodeDetail] = useState<EpisodeDetail | null>(null);
+  const [committedMediaDetail, setCommittedMediaDetail] = useState<EpisodeDetail | null>(null);
   const [historyState, setHistoryState] = useState<EditHistoryState | null>(null);
   const [selectedMergeIds, setSelectedMergeIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -167,7 +178,29 @@ export default function TickLabWorkspacePage() {
   const [isWaitingForSyncBarrier, setIsWaitingForSyncBarrier] = useState<boolean>(false);
 
   const playbackStore = useMemo(() => new PlaybackStore(), []);
-  useEffect(() => () => playbackStore.destroy(), [playbackStore]);
+  const playbackStoreRef = useRef<PlaybackStore>(playbackStore);
+  playbackStoreRef.current = playbackStore;
+
+  const pendingMediaTimerRef = useRef<number | null>(null);
+  const pendingFallbackAbortRef = useRef<AbortController | null>(null);
+
+  const clearPendingNavigation = useCallback(() => {
+    if (pendingMediaTimerRef.current !== null) {
+      window.clearTimeout(pendingMediaTimerRef.current);
+      pendingMediaTimerRef.current = null;
+    }
+    if (pendingFallbackAbortRef.current !== null) {
+      pendingFallbackAbortRef.current.abort();
+      pendingFallbackAbortRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearPendingNavigation();
+      playbackStore.destroy();
+    };
+  }, [clearPendingNavigation, playbackStore]);
 
   useEffect(() => {
     playbackStore.setAutoPlayEnabled(settings.autoPlay);
@@ -231,17 +264,19 @@ export default function TickLabWorkspacePage() {
     () => (settings.showDeleted ? filteredEpisodes : filteredEpisodes.filter((ep) => !ep.is_deleted)),
     [filteredEpisodes, settings.showDeleted],
   );
+  const visibleEpisodesRef = useRef<EpisodeSummary[]>([]);
+  visibleEpisodesRef.current = visibleEpisodes;
 
-  const activeClip = useMemo(() => {
-    if (!episodeDetail || episodeDetail.clips.length === 0) {
+  const committedActiveClip = useMemo(() => {
+    if (!committedMediaDetail || committedMediaDetail.clips.length === 0) {
       return null;
     }
-    return episodeDetail.clips[activeClipIndex] ?? episodeDetail.clips[0] ?? null;
-  }, [episodeDetail, activeClipIndex]);
+    return committedMediaDetail.clips[activeClipIndex] ?? committedMediaDetail.clips[0] ?? null;
+  }, [committedMediaDetail, activeClipIndex]);
 
-  const clipsSignature = useMemo(
-    () => (episodeDetail ? getClipsSignature(episodeDetail.clips) : ""),
-    [episodeDetail],
+  const committedClipsSignature = useMemo(
+    () => (committedMediaDetail ? getClipsSignature(committedMediaDetail.clips) : ""),
+    [committedMediaDetail],
   );
 
   const selectedEpisodeSummary = useMemo(
@@ -277,71 +312,121 @@ export default function TickLabWorkspacePage() {
     void refreshDatasets();
   }, [refreshDatasets]);
 
-  // Zero-latency episode selection backed strictly by browser-memory metadata.
+  // Ref-driven zero-dependency selector: immune to effect loops and safe during arrow-key holds.
   const selectEpisodeImmediate = useCallback(
-    (episodeId: string, options?: { suppressAutoPlay?: boolean }) => {
-      setSelectedEpisodeId(episodeId);
-      if (!episodeId) {
-        episodeDetailRef.current = null;
-        setEpisodeDetail(null);
-        playbackStore.setEpisode(null);
+    (episodeId: string, options?: { suppressAutoPlay?: boolean; debounceMedia?: boolean }) => {
+      const alreadySettled =
+        episodeId === selectedEpisodeIdRef.current &&
+        episodeDetailRef.current?.id === episodeId &&
+        pendingMediaTimerRef.current === null;
+      if (alreadySettled) {
         return;
       }
 
-      const cached = resolvedEpisodesMapRef.current.get(episodeId);
-      if (cached) {
-        episodeDetailRef.current = cached;
-        setEpisodeDetail(cached);
-        setHistoryState(cached.history);
-        playbackStore.setEpisode(cached, {
+      clearPendingNavigation();
+      const store = playbackStoreRef.current;
+      store.pauseForEpisodeSwitch();
+
+      selectedEpisodeIdRef.current = episodeId;
+      setSelectedEpisodeId(episodeId);
+
+      if (!episodeId) {
+        episodeDetailRef.current = null;
+        setEpisodeDetail(null);
+        setCommittedMediaDetail(null);
+        store.setEpisode(null);
+        return;
+      }
+
+      const commitResolvedDetail = (detail: EpisodeDetail) => {
+        if (selectedEpisodeIdRef.current !== detail.id) {
+          return;
+        }
+        episodeDetailRef.current = detail;
+        setEpisodeDetail(detail);
+        setHistoryState(detail.history);
+        setCommittedMediaDetail(detail);
+        playbackStoreRef.current.setEpisode(detail, {
           resetFrame: true,
           suppressAutoPlay: options?.suppressAutoPlay,
           cacheVersion: scanRevisionRef.current,
         });
+      };
+
+      const cached = resolvedEpisodesMapRef.current.get(episodeId);
+      if (cached) {
+        if (options?.debounceMedia) {
+          // Highlight + metadata + counter update at 0ms; heavy <video> seek & telemetry wait 80ms.
+          episodeDetailRef.current = cached;
+          setEpisodeDetail(cached);
+          setHistoryState(cached.history);
+          store.previewEpisodeMeta(cached);
+          pendingMediaTimerRef.current = window.setTimeout(() => {
+            pendingMediaTimerRef.current = null;
+            commitResolvedDetail(cached);
+          }, EPISODE_NAV_DEBOUNCE_MS);
+          return;
+        }
+        commitResolvedDetail(cached);
         return;
       }
 
-      void fetchEpisodeDetail(episodeId)
-        .then((detail) => {
-          resolvedEpisodesMapRef.current.set(detail.id, detail);
-          if (selectedEpisodeIdRef.current !== detail.id) {
-            return;
-          }
-          episodeDetailRef.current = detail;
-          setEpisodeDetail(detail);
-          setHistoryState(detail.history);
-          playbackStore.setEpisode(detail, {
-            resetFrame: true,
-            suppressAutoPlay: options?.suppressAutoPlay,
-            cacheVersion: scanRevisionRef.current,
+      const controller = new AbortController();
+      pendingFallbackAbortRef.current = controller;
+      const loadFallback = () => {
+        fetchEpisodeDetail(episodeId, controller.signal)
+          .then((detail) => {
+            resolvedEpisodesMapRef.current.set(detail.id, detail);
+            if (!controller.signal.aborted) {
+              commitResolvedDetail(detail);
+            }
+          })
+          .catch((err) => {
+            if (!controller.signal.aborted && !isAbortError(err)) {
+              setErrorMessage(err instanceof Error ? err.message : "Failed to load episode");
+            }
           });
-        })
-        .catch((err) => {
-          if (!isAbortError(err)) {
-            setErrorMessage(err instanceof Error ? err.message : "Failed to load episode");
+      };
+
+      if (options?.debounceMedia) {
+        store.previewEpisodeMeta(null);
+        pendingMediaTimerRef.current = window.setTimeout(() => {
+          pendingMediaTimerRef.current = null;
+          if (!controller.signal.aborted && selectedEpisodeIdRef.current === episodeId) {
+            loadFallback();
           }
-        });
+        }, EPISODE_NAV_DEBOUNCE_MS);
+      } else {
+        loadFallback();
+      }
     },
-    [playbackStore],
+    [],
   );
 
   // Bulk load all curated episodes & resolved clip shard coordinates once on dataset select / rescan.
   useEffect(() => {
+    clearPendingNavigation();
     setSelectedMergeIds([]);
     if (!selectedDatasetId) {
       resolvedEpisodesMapRef.current.clear();
+      selectedEpisodeIdRef.current = "";
+      episodeDetailRef.current = null;
       setDatasetCameras([]);
       setAllEpisodes([]);
+      setSelectedEpisodeId("");
+      setEpisodeDetail(null);
+      setCommittedMediaDetail(null);
       setHistoryState(null);
-      selectEpisodeImmediate("");
+      playbackStoreRef.current.setEpisode(null);
       return;
     }
 
     const controller = new AbortController();
     setIsLoadingDataset(true);
-    playbackStore.setEpisode(null);
+    playbackStoreRef.current.setEpisode(null);
     episodeDetailRef.current = null;
     setEpisodeDetail(null);
+    setCommittedMediaDetail(null);
 
     fetchResolvedDatasetEpisodes(selectedDatasetId, controller.signal)
       .then((payload) => {
@@ -360,17 +445,22 @@ export default function TickLabWorkspacePage() {
             : (summaries[0]?.id ?? "");
         if (initialId) {
           const initialDetail = detailsById.get(initialId) ?? null;
-          setSelectedEpisodeId(initialId);
+          selectedEpisodeIdRef.current = initialId;
           episodeDetailRef.current = initialDetail;
+          setSelectedEpisodeId(initialId);
           setEpisodeDetail(initialDetail);
-          playbackStore.setEpisode(initialDetail, {
+          setCommittedMediaDetail(initialDetail);
+          playbackStoreRef.current.setEpisode(initialDetail, {
             resetFrame: true,
             cacheVersion: scanRevision,
           });
         } else {
+          selectedEpisodeIdRef.current = "";
+          episodeDetailRef.current = null;
           setSelectedEpisodeId("");
           setEpisodeDetail(null);
-          playbackStore.setEpisode(null);
+          setCommittedMediaDetail(null);
+          playbackStoreRef.current.setEpisode(null);
         }
       })
       .catch((err) => {
@@ -386,8 +476,9 @@ export default function TickLabWorkspacePage() {
 
     return () => {
       controller.abort();
+      clearPendingNavigation();
     };
-  }, [selectedDatasetId, scanRevision, playbackStore, selectEpisodeImmediate]);
+  }, [clearPendingNavigation, selectedDatasetId, scanRevision]);
 
   const silentlySyncResolvedDataset = useCallback(
     async (datasetId: string, preferredEpisodeId?: string) => {
@@ -409,6 +500,7 @@ export default function TickLabWorkspacePage() {
           if (updated && episodeDetailRef.current?.id === currentSelected) {
             episodeDetailRef.current = updated;
             setEpisodeDetail(updated);
+            setCommittedMediaDetail(updated);
           }
         } else if (summaries[0]) {
           selectEpisodeImmediate(summaries[0].id, { suppressAutoPlay: true });
@@ -448,6 +540,7 @@ export default function TickLabWorkspacePage() {
         resetFrameToZero?: boolean;
       },
     ) => {
+      clearPendingNavigation();
       const targetId = result.selected_episode_id ?? episodeDetailRef.current?.id ?? "";
       const detail =
         result.episode_detail ?? (targetId ? await fetchEpisodeDetail(targetId) : null);
@@ -462,6 +555,7 @@ export default function TickLabWorkspacePage() {
       );
       episodeDetailRef.current = detail;
       setEpisodeDetail(detail);
+      setCommittedMediaDetail(detail);
       playbackStore.setEpisode(detail, {
         preservePlayback: options.preservePlayback,
         frameBeforeEdit: options.frameBeforeEdit,
@@ -472,11 +566,12 @@ export default function TickLabWorkspacePage() {
 
       void refreshDatasets(result.dataset_id);
     },
-    [playbackStore, refreshDatasets],
+    [clearPendingNavigation, playbackStore, refreshDatasets],
   );
 
   const applyStructuralEditResult = useCallback(
     async (result: EditMutationResult, options: { pauseAtStart: boolean }) => {
+      clearPendingNavigation();
       setHistoryState(result.history);
       const nextId = result.selected_episode_id ?? "";
       const resolvedDetail =
@@ -484,9 +579,11 @@ export default function TickLabWorkspacePage() {
 
       if (resolvedDetail) {
         resolvedEpisodesMapRef.current.set(resolvedDetail.id, resolvedDetail);
-        setSelectedEpisodeId(resolvedDetail.id);
+        selectedEpisodeIdRef.current = resolvedDetail.id;
         episodeDetailRef.current = resolvedDetail;
+        setSelectedEpisodeId(resolvedDetail.id);
         setEpisodeDetail(resolvedDetail);
+        setCommittedMediaDetail(resolvedDetail);
         playbackStore.setEpisode(resolvedDetail, {
           resetFrame: true,
           suppressAutoPlay: options.pauseAtStart,
@@ -496,7 +593,7 @@ export default function TickLabWorkspacePage() {
 
       void silentlySyncResolvedDataset(result.dataset_id, nextId || undefined);
     },
-    [playbackStore, silentlySyncResolvedDataset],
+    [clearPendingNavigation, playbackStore, silentlySyncResolvedDataset],
   );
 
   const handleTrimEpisode = useCallback(
@@ -827,12 +924,14 @@ export default function TickLabWorkspacePage() {
 
   const handleImported = useCallback(
     async (result: ImportDatasetResult) => {
+      clearPendingNavigation();
       resolvedEpisodesMapRef.current.clear();
       await refreshDatasets(result.dataset_id);
+      selectedEpisodeIdRef.current = "";
       setSelectedEpisodeId("");
       setScanRevision((prev) => prev + 1);
     },
-    [refreshDatasets],
+    [clearPendingNavigation, refreshDatasets],
   );
 
   const handleExportZip = useCallback(async () => {
@@ -918,18 +1017,19 @@ export default function TickLabWorkspacePage() {
   );
 
   useKeyboardNavigation({
-    episodes: visibleEpisodes,
-    selectedEpisodeId,
+    visibleEpisodesRef,
+    selectedEpisodeIdRef,
     modalOpen: isImportModalOpen,
-    onSelectEpisode: handleSelectEpisodeDesktop,
+    onSelectEpisode: selectEpisodeImmediate,
     onTogglePlay: playbackStore.togglePlay,
     onStepFrame: playbackStore.stepFrame,
     onTrimIn: handleTrimStartAtLiveFrame,
     onTrimOut: handleTrimEndAtLiveFrame,
     onSplitCurrent: handleSplitAtLiveFrame,
     onDeleteSelected: () => {
-      if (selectedEpisodeId && !selectedEpisodeDeleted && !isMutatingEpisode) {
-        void handleDeleteEpisode(selectedEpisodeId);
+      const targetId = selectedEpisodeIdRef.current;
+      if (targetId && !selectedEpisodeDeleted && !isMutatingEpisode) {
+        void handleDeleteEpisode(targetId);
       }
     },
     onUndo: () => {
@@ -993,6 +1093,7 @@ export default function TickLabWorkspacePage() {
         autoPlay={settings.autoPlay}
         onSelectDataset={(datasetId) => {
           setSelectedDatasetId(datasetId);
+          selectedEpisodeIdRef.current = "";
           setSelectedEpisodeId("");
           setMobileDrawer("none");
         }}
@@ -1037,7 +1138,7 @@ export default function TickLabWorkspacePage() {
           <CameraGrid
             datasetId={selectedDatasetId}
             datasetCameras={datasetCameras}
-            activeClip={activeClip}
+            activeClip={committedActiveClip}
             isLoadingMetadata={isLoadingDataset}
             isWaitingForSyncBarrier={isWaitingForSyncBarrier}
             cacheVersion={scanRevision}
@@ -1045,10 +1146,10 @@ export default function TickLabWorkspacePage() {
           />
 
           <TelemetryGraph
-            episodeId={episodeDetail?.id ?? ""}
-            clipsSignature={clipsSignature}
-            totalFrames={episodeDetail?.length ?? 0}
-            clipBoundaries={episodeDetail?.clip_boundaries ?? []}
+            episodeId={committedMediaDetail?.id ?? ""}
+            clipsSignature={committedClipsSignature}
+            totalFrames={committedMediaDetail?.length ?? 0}
+            clipBoundaries={committedMediaDetail?.clip_boundaries ?? []}
             playbackStore={playbackStore}
             visible={showTelemetryGraph}
           />
