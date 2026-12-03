@@ -348,7 +348,6 @@ def _upsert_dataset_and_episodes(
     ).all()
     existing_source_ids = {str(r[0]) for r in existing_source_rows}
     existing_deleted_by_source = {str(r[0]): bool(r[1]) for r in existing_source_rows}
-
     episode_values: list[dict[str, Any]] = []
     for row in episode_rows:
         ep_idx = int(row["episode_index"])
