@@ -49,9 +49,8 @@ export const TelemetryGraph = memo(function TelemetryGraph({
   boundariesRef.current = clipBoundaries;
 
   const cacheKey = episodeId ? `${episodeId}:${clipsSignature}` : "";
-  const [telemetry, setTelemetry] = useState<EpisodeTelemetryResponse | null>(() =>
-    cacheKey ? (telemetryCache.get(cacheKey) ?? null) : null,
-  );
+  // Why: Start strictly null so SSR and initial client hydration match before LRU cache sync.
+  const [telemetry, setTelemetry] = useState<EpisodeTelemetryResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [selectedDim, setSelectedDim] = useState<number>(0);

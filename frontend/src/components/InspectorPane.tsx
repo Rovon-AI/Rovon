@@ -355,9 +355,8 @@ function DataTab({
   isActive: boolean;
 }) {
   const cacheKey = episodeId ? `${episodeId}:${clipsSignature}` : "";
-  const [preview, setPreview] = useState<ParquetPreviewResponse | null>(() =>
-    cacheKey ? (previewCache.get(cacheKey) ?? null) : null,
-  );
+  // Why: Initialize null so SSR and initial client hydration match before post-mount cache read.
+  const [preview, setPreview] = useState<ParquetPreviewResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>("");
 
@@ -594,7 +593,7 @@ function EditTab({
       >
         <AccordionItem value="trim">
           <AccordionTrigger>
-            <div className="flex items-center gap-2">
+            <span className="flex items-center gap-2">
               <span>Trim</span>
               {episode.is_trimmed && (
                 <Badge
@@ -604,7 +603,7 @@ function EditTab({
                   Trimmed
                 </Badge>
               )}
-            </div>
+            </span>
           </AccordionTrigger>
           <AccordionContent className="space-y-3">
             <div className="grid grid-cols-2 gap-2">
@@ -733,7 +732,7 @@ function EditTab({
 
         <AccordionItem value="clips">
           <AccordionTrigger>
-            <div className="flex items-center gap-2">
+            <span className="flex items-center gap-2">
               <span>Clips / Merge</span>
               <Badge
                 variant="outline"
@@ -741,7 +740,7 @@ function EditTab({
               >
                 {episode.clips.length}
               </Badge>
-            </div>
+            </span>
           </AccordionTrigger>
           <AccordionContent className="space-y-2">
             {episode.clips.map((clip, idx) => (
