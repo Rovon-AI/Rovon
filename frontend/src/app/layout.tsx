@@ -19,8 +19,12 @@ interface RootLayoutProps {
 
 export default function RootLayout({ children }: RootLayoutProps) {
   return (
-    <html lang="ja">
-      <body className="overflow-x-hidden bg-slate-50 text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900">
+    // Why: Prevent browser extensions from triggering root attribute hydration mismatches.
+    <html lang="ja" suppressHydrationWarning>
+      <body
+        suppressHydrationWarning
+        className="overflow-x-hidden bg-slate-50 text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900"
+      >
         {children}
       </body>
     </html>

@@ -1,26 +1,39 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 // Matches Tailwind's `lg` breakpoint (1024px) where sidebars switch between drawers and docked panes.
 const DESKTOP_BREAKPOINT_QUERY = "(min-width: 1024px)";
+const DEFAULT_IS_DESKTOP = true;
+
+function getServerDesktopSnapshot(): boolean {
+  // Why: Deterministic SSR fallback guarantees server HTML matches initial client hydration.
+  return DEFAULT_IS_DESKTOP;
+}
+
+function getClientDesktopSnapshot(): boolean {
+  if (typeof window === "undefined") {
+    return DEFAULT_IS_DESKTOP;
+  }
+  return window.matchMedia(DESKTOP_BREAKPOINT_QUERY).matches;
+}
+
+function subscribeDesktopQuery(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+  const mediaQuery = window.matchMedia(DESKTOP_BREAKPOINT_QUERY);
+  mediaQuery.addEventListener("change", onStoreChange);
+  return () => mediaQuery.removeEventListener("change", onStoreChange);
+}
 
 /**
- * Tracks whether the viewport meets the desktop (`lg`) breakpoint.
- * Defaults to `true` during SSR to avoid hydration mismatches; CSS `lg:` utilities
- * handle initial visual visibility before hydration completes.
+ * Tracks whether the viewport meets the desktop (`lg`) breakpoint via `useSyncExternalStore`.
  */
 export function useIsDesktop(): boolean {
-  const [isDesktop, setIsDesktop] = useState<boolean>(true);
-
-  useEffect(() => {
-    const mediaQuery = window.matchMedia(DESKTOP_BREAKPOINT_QUERY);
-    const updateMatch = () => setIsDesktop(mediaQuery.matches);
-    updateMatch();
-
-    mediaQuery.addEventListener("change", updateMatch);
-    return () => mediaQuery.removeEventListener("change", updateMatch);
-  }, []);
-
-  return isDesktop;
+  return useSyncExternalStore(
+    subscribeDesktopQuery,
+    getClientDesktopSnapshot,
+    getServerDesktopSnapshot,
+  );
 }

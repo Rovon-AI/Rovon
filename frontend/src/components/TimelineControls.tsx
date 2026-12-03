@@ -79,7 +79,7 @@ export const TimelineControls = memo(function TimelineControls({
   const status = useSyncExternalStore(
     playbackStore.subscribeStatus,
     playbackStore.getStatusSnapshot,
-    playbackStore.getStatusSnapshot,
+    playbackStore.getServerStatusSnapshot,
   );
   const { isPlaying, playbackRate } = status;
 
