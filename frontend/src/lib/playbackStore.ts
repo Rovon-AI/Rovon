@@ -29,6 +29,13 @@ export interface PlaybackStatusSnapshot {
 
 export type StatusListener = (snapshot: PlaybackStatusSnapshot) => void;
 
+const SERVER_STATUS_SNAPSHOT: PlaybackStatusSnapshot = Object.freeze({
+  isPlaying: false,
+  activeClipIndex: 0,
+  isWaitingForSyncBarrier: false,
+  playbackRate: 1,
+});
+
 export interface RegisteredVideoHandle {
   video: HTMLVideoElement;
   requestSeek: (targetTime: number) => void;
@@ -91,6 +98,8 @@ export class PlaybackStore {
   };
 
   getStatusSnapshot = (): PlaybackStatusSnapshot => this.statusSnapshot;
+
+  getServerStatusSnapshot = (): PlaybackStatusSnapshot => SERVER_STATUS_SNAPSHOT;
 
   getEpisode(): EpisodeDetail | null {
     return this.episode;

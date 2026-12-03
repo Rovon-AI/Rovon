@@ -175,8 +175,8 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
                   onClick={() => onSelectEpisode(ep.id)}
                   className="min-w-0 flex-1 cursor-pointer text-left"
                 >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex flex-wrap items-center gap-1">
+                  <span className="flex items-center justify-between gap-1.5">
+                    <span className="flex flex-wrap items-center gap-1">
                       <span
                         className={`font-mono text-xs font-semibold tabular-nums ${
                           ep.is_deleted ? "line-through" : ""
@@ -208,7 +208,7 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
                           Deleted
                         </Badge>
                       )}
-                    </div>
+                    </span>
                     <span
                       className={`shrink-0 font-mono text-xs tabular-nums ${
                         isSelected ? "text-blue-700" : "text-slate-400"
@@ -216,9 +216,9 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
                     >
                       {ep.duration_s.toFixed(1)}s
                     </span>
-                  </div>
-                  <p
-                    className={`mt-1 truncate text-xs ${
+                  </span>
+                  <span
+                    className={`mt-1 block truncate text-xs ${
                       ep.is_deleted
                         ? "text-slate-400 line-through"
                         : isSelected
@@ -227,7 +227,7 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
                     }`}
                   >
                     {ep.task_summary}
-                  </p>
+                  </span>
                 </button>
               </div>
             );
