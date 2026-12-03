@@ -189,3 +189,76 @@ export interface ScanResult {
   dataset_ids: string[];
   errors: string[];
 }
+
+export interface CompactResolvedClipCamera {
+  camera_key: string;
+  chunk_index: number;
+  file_index: number;
+  from_timestamp: number;
+  to_timestamp: number;
+  source_from_timestamp: number;
+  source_to_timestamp: number;
+}
+
+export interface CompactResolvedClip {
+  clip_index: number;
+  source_episode_id: string;
+  source_episode_index: number;
+  source_total_frames: number;
+  start_frame: number;
+  end_frame: number;
+  frame_count: number;
+  timeline_start_frame: number;
+  timeline_end_frame: number;
+  fps: number;
+  chunk_index: number;
+  file_index: number;
+  from_timestamp: number;
+  to_timestamp: number;
+  cameras: CompactResolvedClipCamera[];
+}
+
+export interface ResolvedDatasetEpisodeItem {
+  id: string;
+  display_order: number;
+  episode_index: number;
+  length: number;
+  duration_s: number;
+  task_summary: string;
+  is_deleted: boolean;
+  clip_count: number;
+  is_trimmed: boolean;
+  is_merged: boolean;
+  is_edited: boolean;
+  clip_boundaries: number[];
+  clips: CompactResolvedClip[];
+}
+
+export interface ResolvedDatasetEpisodesResponse {
+  dataset_id: string;
+  robot_type: string | null;
+  fps: number;
+  video_stream_url_template: string;
+  cameras: CameraInfo[];
+  state_info: AxisGroupInfo | null;
+  action_info: AxisGroupInfo | null;
+  history: EditHistoryState;
+  episodes: ResolvedDatasetEpisodeItem[];
+}
+
+export interface ParquetPreviewResponse {
+  episode_id: string;
+  parquet_columns: ParquetColumnInfo[];
+  preview_rows: ParquetPreviewRow[];
+}
+
+export interface EpisodeTelemetryResponse {
+  episode_id: string;
+  fps: number;
+  total_frames: number;
+  clip_boundaries: number[];
+  state_axis_names: string[];
+  action_axis_names: string[];
+  state_series: Array<Array<number | null>>;
+  action_series: Array<Array<number | null>>;
+}

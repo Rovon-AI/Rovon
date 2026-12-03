@@ -148,6 +148,91 @@ class ParquetColumnInfo(BaseModel):
     arrow_type: str
 
 
+class CompactResolvedClipCamera(BaseModel):
+    """Lightweight camera shard coordinates inside bulk dataset metadata responses."""
+
+    camera_key: str
+    chunk_index: int
+    file_index: int
+    from_timestamp: float
+    to_timestamp: float
+    source_from_timestamp: float
+    source_to_timestamp: float
+
+
+class CompactResolvedClip(BaseModel):
+    """Curated clip timeline segment using top-level camera metadata & URL template."""
+
+    clip_index: int
+    source_episode_id: str
+    source_episode_index: int
+    source_total_frames: int
+    start_frame: int
+    end_frame: int
+    frame_count: int
+    timeline_start_frame: int
+    timeline_end_frame: int
+    fps: int
+    chunk_index: int
+    file_index: int
+    from_timestamp: float
+    to_timestamp: float
+    cameras: list[CompactResolvedClipCamera] = Field(default_factory=list)
+
+
+class ResolvedDatasetEpisodeItem(BaseModel):
+    """Pre-resolved curated episode entry returned in bulk for instant UI switching."""
+
+    id: str
+    display_order: int
+    episode_index: int
+    length: int
+    duration_s: float
+    task_summary: str
+    is_deleted: bool = False
+    clip_count: int = 1
+    is_trimmed: bool = False
+    is_merged: bool = False
+    is_edited: bool = False
+    clip_boundaries: list[int] = Field(default_factory=list)
+    clips: list[CompactResolvedClip] = Field(default_factory=list)
+
+
+class ResolvedDatasetEpisodesResponse(BaseModel):
+    """Bulk dataset payload eliminating per-episode detail fetches during navigation."""
+
+    dataset_id: str
+    robot_type: str | None = None
+    fps: int
+    video_stream_url_template: str
+    cameras: list[CameraInfo] = Field(default_factory=list)
+    state_info: AxisGroupInfo | None = None
+    action_info: AxisGroupInfo | None = None
+    history: EditHistoryState = Field(default_factory=EditHistoryState)
+    episodes: list[ResolvedDatasetEpisodeItem] = Field(default_factory=list)
+
+
+class ParquetPreviewResponse(BaseModel):
+    """On-demand Parquet table preview returned when inspecting the Data tab."""
+
+    episode_id: str
+    parquet_columns: list[ParquetColumnInfo] = Field(default_factory=list)
+    preview_rows: list[dict[str, object]] = Field(default_factory=list)
+
+
+class EpisodeTelemetryResponse(BaseModel):
+    """Concatenated observation.state / action timeseries for uPlot canvas waveforms."""
+
+    episode_id: str
+    fps: int
+    total_frames: int
+    clip_boundaries: list[int] = Field(default_factory=list)
+    state_axis_names: list[str] = Field(default_factory=list)
+    action_axis_names: list[str] = Field(default_factory=list)
+    state_series: list[list[float | None]] = Field(default_factory=list)
+    action_series: list[list[float | None]] = Field(default_factory=list)
+
+
 class CuratedEpisodeDetail(BaseModel):
     """Full curated episode payload: resolved clips, camera segments, Parquet preview & history."""
 

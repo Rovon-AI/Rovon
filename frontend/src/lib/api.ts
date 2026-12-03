@@ -5,7 +5,10 @@ import type {
   EpisodeDetail,
   EpisodeStatusResult,
   EpisodeSummary,
+  EpisodeTelemetryResponse,
   ImportDatasetResult,
+  ParquetPreviewResponse,
+  ResolvedDatasetEpisodesResponse,
   ScanResult,
 } from "@/types/ticklab";
 
@@ -88,6 +91,36 @@ export async function fetchEpisodeDetail(
   return requestJson<EpisodeDetail>(`/api/episodes/${encodeURIComponent(episodeId)}`, {
     signal,
   });
+}
+
+export async function fetchResolvedDatasetEpisodes(
+  datasetId: string,
+  signal?: AbortSignal,
+): Promise<ResolvedDatasetEpisodesResponse> {
+  return requestJson<ResolvedDatasetEpisodesResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/episodes/resolved`,
+    { signal },
+  );
+}
+
+export async function fetchEpisodePreview(
+  episodeId: string,
+  signal?: AbortSignal,
+): Promise<ParquetPreviewResponse> {
+  return requestJson<ParquetPreviewResponse>(
+    `/api/episodes/${encodeURIComponent(episodeId)}/preview`,
+    { signal },
+  );
+}
+
+export async function fetchEpisodeTelemetry(
+  episodeId: string,
+  signal?: AbortSignal,
+): Promise<EpisodeTelemetryResponse> {
+  return requestJson<EpisodeTelemetryResponse>(
+    `/api/episodes/${encodeURIComponent(episodeId)}/telemetry`,
+    { signal },
+  );
 }
 
 export async function fetchHistoryState(datasetId: string): Promise<EditHistoryState> {
