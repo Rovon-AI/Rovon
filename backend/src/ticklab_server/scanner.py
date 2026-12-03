@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -304,7 +305,8 @@ def _upsert_dataset_and_episodes(
 ) -> tuple[str, int]:
     """Parse one dataset directory and upsert its source + initial curated records."""
     dataset_id = dataset_root.name
-    relative_root = dataset_root.resolve().relative_to(datasets_dir.resolve()).as_posix()
+    # Preserve lexical path under datasets_dir so top-level symlink imports resolve cleanly.
+    relative_root = Path(os.path.abspath(dataset_root)).relative_to(Path(os.path.abspath(datasets_dir))).as_posix()
     info_raw = json.loads((dataset_root / INFO_REL_PATH).read_text(encoding="utf-8"))
 
     fps = int(info_raw.get("fps", 30))
@@ -414,7 +416,9 @@ def _sync_datasets_in_session(
 ) -> tuple[list[str], int, list[str]]:
     """Scan ``target_dir`` inside an existing transaction using per-dataset savepoints."""
     candidate_dirs = sorted(
-        p for p in target_dir.iterdir() if p.is_dir() and (p / INFO_REL_PATH).is_file()
+        p
+        for p in target_dir.iterdir()
+        if p.is_dir() and not p.name.startswith(".") and (p / INFO_REL_PATH).is_file()
     )
 
     indexed_ids: list[str] = []

@@ -7,7 +7,6 @@ export rebuilding, and HTTP Range calculations live in dedicated service modules
 from __future__ import annotations
 
 import shutil
-import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
@@ -31,7 +30,12 @@ from .editor import (
     update_episode_task,
 )
 from .exporter import ExportNotFoundError, ExportValidationError, export_dataset_zip
-from .importer import DatasetConflictError, ImportValidationError, import_dataset_zip
+from .importer import (
+    DatasetConflictError,
+    ImportValidationError,
+    import_dataset_zip_stream,
+    import_local_dataset,
+)
 from .models import (
     CuratedEpisodeDetail,
     DatasetSummary,
@@ -41,6 +45,7 @@ from .models import (
     EpisodeSummary,
     EpisodeTelemetryResponse,
     ImportDatasetResult,
+    LocalImportRequest,
     MergeEpisodesRequest,
     ParquetPreviewResponse,
     ReorderClipsRequest,
@@ -64,8 +69,6 @@ from .services import (
     set_episode_deleted,
 )
 
-UPLOAD_CHUNK_BYTES = 1_048_576  # 1 MiB streaming buffer for ZIP uploads
-
 router = APIRouter(prefix="/api", tags=["ticklab"])
 
 
@@ -87,15 +90,10 @@ def post_import_dataset(
     dataset_name: str | None = Form(default=None),
     db: Session = Depends(get_db),
 ) -> ImportDatasetResult:
-    """Upload a LeRobot v3.0+ ZIP archive, validate it, and index it into TickLab."""
-    with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp_file:
-        tmp_path = Path(tmp_file.name)
-        while chunk := file.file.read(UPLOAD_CHUNK_BYTES):
-            tmp_file.write(chunk)
-
+    """Stream-unpack a LeRobot v3.0+ ZIP directly onto the dataset volume and index it."""
     try:
-        return import_dataset_zip(
-            zip_path=tmp_path,
+        return import_dataset_zip_stream(
+            file_stream=file.file,
             original_filename=file.filename or "dataset.zip",
             dataset_name=dataset_name,
             session=db,
@@ -104,8 +102,25 @@ def post_import_dataset(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ImportValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    finally:
-        tmp_path.unlink(missing_ok=True)
+
+
+@router.post("/datasets/import-local", response_model=ImportDatasetResult)
+def post_import_local_dataset(
+    payload: LocalImportRequest,
+    db: Session = Depends(get_db),
+) -> ImportDatasetResult:
+    """Register a local LeRobot v3.0+ dataset directory via symlink or staged copy."""
+    try:
+        return import_local_dataset(
+            source_path=payload.source_path,
+            mode=payload.mode,
+            dataset_name=payload.dataset_name,
+            session=db,
+        )
+    except DatasetConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ImportValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/datasets/{dataset_id}/export")

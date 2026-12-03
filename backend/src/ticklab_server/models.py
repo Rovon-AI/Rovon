@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+LocalImportMode = Literal["link", "copy"]
 
 ParquetCellValue = str | int | float | bool | None | list[object]
 
@@ -318,6 +322,14 @@ class EditMutationResult(BaseModel):
     selected_episode_id: str | None = None
     history: EditHistoryState
     episode_detail: CuratedEpisodeDetail | None = None
+
+
+class LocalImportRequest(BaseModel):
+    """Request payload for importing a local LeRobot v3.0+ dataset directory."""
+
+    source_path: str = Field(min_length=1)
+    mode: LocalImportMode = "link"
+    dataset_name: str | None = None
 
 
 class ImportDatasetResult(BaseModel):
