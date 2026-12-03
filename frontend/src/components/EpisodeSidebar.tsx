@@ -1,6 +1,7 @@
 "use client";
 
 import { Download, GitMerge, Loader2, Search, Upload, X } from "lucide-react";
+import { memo } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -39,7 +40,7 @@ function formatEpisodeStatsLabel(total: number, deleted: number): string {
   return `${total} episodes (${deleted} deleted)`;
 }
 
-export function EpisodeSidebar({
+export const EpisodeSidebar = memo(function EpisodeSidebar({
   episodes,
   selectedEpisodeId,
   selectedDatasetId,
@@ -261,4 +262,4 @@ export function EpisodeSidebar({
       )}
     </aside>
   );
-}
+});
