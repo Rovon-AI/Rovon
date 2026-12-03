@@ -1,21 +1,22 @@
-"""ZIP dataset importer with security checks and LeRobot v3.0+ validation."""
+"""Streaming same-volume ZIP & local directory dataset importer with LeRobot v3.0+ validation."""
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import stat
-import tempfile
+import uuid
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import pyarrow.parquet as pq
 from sqlalchemy.orm import Session
 
 from .database import get_datasets_dir
-from .models import ImportDatasetResult
+from .models import ImportDatasetResult, LocalImportMode
 from .scanner import (
     DEFAULT_DATA_PATH,
     DEFAULT_VIDEO_PATH,
@@ -26,6 +27,11 @@ from .scanner import (
 
 SUPPORTED_VERSION_PREFIX = "v3"
 MACOS_METADATA_DIR = "__MACOSX"
+STAGING_DIR_PREFIX = ".staging_"
+UPLOAD_STREAM_CHUNK_BYTES = 1_048_576  # 1 MiB streaming buffer onto destination volume
+ZIP_UPLOAD_FILENAME = "upload.zip"
+EXTRACT_SUBDIR_NAME = "extracted"
+COPY_SUBDIR_NAME = "copied"
 ZIP_SYMLINK_MODE = stat.S_IFLNK
 DATASET_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 REQUIRED_INFO_KEYS = ("codebase_version", "fps", "features")
@@ -40,7 +46,7 @@ REQUIRED_EPISODE_COLUMNS = (
 
 
 class ImportValidationError(ValueError):
-    """Raised when an uploaded archive is malformed or violates LeRobot v3.0+ schema."""
+    """Raised when an uploaded archive or local path violates LeRobot v3.0+ schema."""
 
 
 class DatasetConflictError(ValueError):
@@ -63,22 +69,29 @@ def _validate_and_extract_zip(zip_path: Path, extract_dir: Path) -> None:
         raise ImportValidationError("Uploaded file is not a valid ZIP archive.")
 
     resolved_root = extract_dir.resolve()
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        members = zf.infolist()
-        if not members:
-            raise ImportValidationError("ZIP archive is empty.")
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            members = zf.infolist()
+            if not members:
+                raise ImportValidationError("ZIP archive is empty.")
 
-        for member in members:
-            if _is_symlink_member(member):
-                raise ImportValidationError(f"Symlink entries are not permitted: {member.filename}")
-            member_path = Path(member.filename)
-            if member_path.is_absolute() or ".." in member_path.parts:
-                raise ImportValidationError(f"Unsafe archive entry path: {member.filename}")
-            target_path = (resolved_root / member_path).resolve()
-            if not target_path.is_relative_to(resolved_root):
-                raise ImportValidationError(f"Archive path escapes staging directory: {member.filename}")
+            for member in members:
+                if _is_symlink_member(member):
+                    raise ImportValidationError(
+                        f"Symlink entries are not permitted: {member.filename}"
+                    )
+                member_path = Path(member.filename)
+                if member_path.is_absolute() or ".." in member_path.parts:
+                    raise ImportValidationError(f"Unsafe archive entry path: {member.filename}")
+                target_path = (resolved_root / member_path).resolve()
+                if not target_path.is_relative_to(resolved_root):
+                    raise ImportValidationError(
+                        f"Archive path escapes staging directory: {member.filename}"
+                    )
 
-        zf.extractall(resolved_root)
+            zf.extractall(resolved_root)
+    except (zipfile.BadZipFile, EOFError) as exc:
+        raise ImportValidationError(f"Corrupted or incomplete ZIP archive: {exc}") from exc
 
 
 def _locate_dataset_root(extract_dir: Path, fallback_name: str) -> tuple[Path, str]:
@@ -108,12 +121,16 @@ def _sanitize_dataset_name(raw_name: str) -> str:
         raise ImportValidationError(
             "Dataset name must contain only letters, numbers, '.', '_', or '-'."
         )
+    if cleaned.startswith("."):
+        raise ImportValidationError("Dataset name cannot start with '.'.")
     return cleaned
 
 
 def _validate_info_json(dataset_root: Path) -> dict[str, Any]:
     """Parse and validate ``meta/info.json`` for LeRobot v3.0+ compatibility."""
     info_path = dataset_root / INFO_REL_PATH
+    if not info_path.is_file():
+        raise ImportValidationError("Missing required file: meta/info.json.")
     try:
         info = json.loads(info_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -201,41 +218,48 @@ def _validate_episodes_and_media(dataset_root: Path, info: dict[str, Any]) -> No
                 checked_paths.add(vid_file)
 
 
-def import_dataset_zip(
-    zip_path: Path,
-    original_filename: str,
-    dataset_name: str | None = None,
-    datasets_dir: Path | None = None,
-    session: Session | None = None,
+def _create_staging_dir(target_datasets_dir: Path) -> Path:
+    """Create a hidden ``.staging_<uuid>`` directory on the destination filesystem.
+
+    Why same-volume staging: extracting directly onto ``datasets_dir`` avoids slow cross-disk
+    copies from ``/tmp`` and lets final placement use an atomic ``os.replace()`` rename.
+    """
+    staging_dir = target_datasets_dir / f"{STAGING_DIR_PREFIX}{uuid.uuid4().hex}"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    return staging_dir
+
+
+def _check_destination_available(target_datasets_dir: Path, final_id: str) -> Path:
+    """Resolve and verify the destination path does not collide with an existing dataset."""
+    lexical_dest = Path(os.path.normpath(target_datasets_dir / final_id))
+    if not lexical_dest.is_relative_to(target_datasets_dir):
+        raise ImportValidationError("Invalid target dataset directory.")
+    if lexical_dest.exists() or lexical_dest.is_symlink():
+        raise DatasetConflictError(
+            f"Dataset '{final_id}' already exists. Provide a different dataset name."
+        )
+    return lexical_dest
+
+
+def _rollback_destination(destination: Path) -> None:
+    """Remove a newly placed destination directory or symlink if DB registration fails."""
+    if destination.is_symlink():
+        destination.unlink(missing_ok=True)
+    elif destination.exists():
+        shutil.rmtree(destination, ignore_errors=True)
+
+
+def _finalize_imported_dataset(
+    target_datasets_dir: Path,
+    destination: Path,
+    final_id: str,
+    info: dict[str, Any],
+    session: Session | None,
 ) -> ImportDatasetResult:
-    """Validate an uploaded LeRobot v3.0+ ZIP, place it in datasets_dir, and index PostgreSQL."""
-    target_datasets_dir = (datasets_dir or get_datasets_dir()).resolve()
-    target_datasets_dir.mkdir(parents=True, exist_ok=True)
-
-    with tempfile.TemporaryDirectory(prefix="ticklab_import_") as tmp_str:
-        staging_dir = Path(tmp_str) / "extracted"
-        staging_dir.mkdir(parents=True, exist_ok=True)
-        _validate_and_extract_zip(zip_path, staging_dir)
-
-        fallback_id = Path(original_filename or "imported_dataset").stem
-        source_root, detected_name = _locate_dataset_root(staging_dir, fallback_id)
-        final_id = _sanitize_dataset_name(dataset_name if dataset_name and dataset_name.strip() else detected_name)
-
-        destination = (target_datasets_dir / final_id).resolve()
-        if not destination.is_relative_to(target_datasets_dir):
-            raise ImportValidationError("Invalid target dataset directory.")
-        if destination.exists():
-            raise DatasetConflictError(
-                f"Dataset '{final_id}' already exists. Provide a different dataset name."
-            )
-
-        info = _validate_info_json(source_root)
-        _validate_episodes_and_media(source_root, info)
-
-        shutil.move(str(source_root), str(destination))
-
+    """Index the newly imported dataset in PostgreSQL and return summary metadata."""
     scan_result = scan_datasets(datasets_dir=target_datasets_dir, session=session)
     if final_id not in scan_result.dataset_ids:
+        _rollback_destination(destination)
         err_detail = "; ".join(scan_result.errors) or "Dataset failed database indexing."
         raise ImportValidationError(err_detail)
 
@@ -246,3 +270,153 @@ def import_dataset_zip(
         robot_type=str(info["robot_type"]) if info.get("robot_type") else None,
         message=f"Successfully imported '{final_id}'.",
     )
+
+
+def _atomic_promote_from_staging(source_root: Path, destination: Path, final_id: str) -> None:
+    """Promote validated staged dataset into ``datasets_dir`` via atomic ``os.replace``."""
+    try:
+        os.replace(source_root, destination)
+    except OSError as exc:
+        if destination.exists() or destination.is_symlink():
+            raise DatasetConflictError(
+                f"Dataset '{final_id}' already exists. Provide a different dataset name."
+            ) from exc
+        raise ImportValidationError(f"Failed to finalize staged dataset: {exc}") from exc
+
+
+def import_dataset_zip(
+    zip_path: Path,
+    original_filename: str,
+    dataset_name: str | None = None,
+    datasets_dir: Path | None = None,
+    session: Session | None = None,
+) -> ImportDatasetResult:
+    """Validate an on-disk LeRobot v3.0+ ZIP via same-volume staging and index PostgreSQL."""
+    target_datasets_dir = (datasets_dir or get_datasets_dir()).resolve()
+    target_datasets_dir.mkdir(parents=True, exist_ok=True)
+
+    staging_dir = _create_staging_dir(target_datasets_dir)
+    try:
+        extract_dir = staging_dir / EXTRACT_SUBDIR_NAME
+        extract_dir.mkdir(parents=True, exist_ok=True)
+        _validate_and_extract_zip(zip_path, extract_dir)
+
+        fallback_id = Path(original_filename or "imported_dataset").stem
+        source_root, detected_name = _locate_dataset_root(extract_dir, fallback_id)
+        final_id = _sanitize_dataset_name(
+            dataset_name if dataset_name and dataset_name.strip() else detected_name
+        )
+
+        destination = _check_destination_available(target_datasets_dir, final_id)
+        info = _validate_info_json(source_root)
+        _validate_episodes_and_media(source_root, info)
+
+        _atomic_promote_from_staging(source_root, destination, final_id)
+    finally:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+
+    return _finalize_imported_dataset(target_datasets_dir, destination, final_id, info, session)
+
+
+def import_dataset_zip_stream(
+    file_stream: BinaryIO,
+    original_filename: str,
+    dataset_name: str | None = None,
+    datasets_dir: Path | None = None,
+    session: Session | None = None,
+) -> ImportDatasetResult:
+    """Stream an uploaded ZIP directly onto the target volume, unpack, validate, and index.
+
+    Why single-volume streaming: writing directly into ``<datasets_dir>/.staging_<uuid>``
+    eliminates ``/tmp`` buffering and allows ``os.replace()`` to publish the validated dataset
+    atomically with guaranteed ``finally`` cleanup if the client aborts mid-transfer.
+    """
+    target_datasets_dir = (datasets_dir or get_datasets_dir()).resolve()
+    target_datasets_dir.mkdir(parents=True, exist_ok=True)
+
+    staging_dir = _create_staging_dir(target_datasets_dir)
+    try:
+        zip_path = staging_dir / ZIP_UPLOAD_FILENAME
+        with zip_path.open("wb") as dst_file:
+            while chunk := file_stream.read(UPLOAD_STREAM_CHUNK_BYTES):
+                dst_file.write(chunk)
+
+        extract_dir = staging_dir / EXTRACT_SUBDIR_NAME
+        extract_dir.mkdir(parents=True, exist_ok=True)
+        _validate_and_extract_zip(zip_path, extract_dir)
+
+        fallback_id = Path(original_filename or "imported_dataset").stem
+        source_root, detected_name = _locate_dataset_root(extract_dir, fallback_id)
+        final_id = _sanitize_dataset_name(
+            dataset_name if dataset_name and dataset_name.strip() else detected_name
+        )
+
+        destination = _check_destination_available(target_datasets_dir, final_id)
+        info = _validate_info_json(source_root)
+        _validate_episodes_and_media(source_root, info)
+
+        _atomic_promote_from_staging(source_root, destination, final_id)
+    finally:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+
+    return _finalize_imported_dataset(target_datasets_dir, destination, final_id, info, session)
+
+
+def import_local_dataset(
+    source_path: str,
+    mode: LocalImportMode = "link",
+    dataset_name: str | None = None,
+    datasets_dir: Path | None = None,
+    session: Session | None = None,
+) -> ImportDatasetResult:
+    """Import an existing local LeRobot v3.0+ folder via symlink (``link``) or copy (``copy``)."""
+    raw_source = source_path.strip()
+    if not raw_source:
+        raise ImportValidationError("Source path is required.")
+
+    candidate_source = Path(raw_source).expanduser()
+    if not candidate_source.exists():
+        raise ImportValidationError(f"Source directory does not exist: {raw_source}")
+    if not candidate_source.is_dir():
+        raise ImportValidationError(f"Source path must be a directory: {raw_source}")
+
+    resolved_source = candidate_source.resolve()
+    target_datasets_dir = (datasets_dir or get_datasets_dir()).resolve()
+    target_datasets_dir.mkdir(parents=True, exist_ok=True)
+
+    if (
+        resolved_source == target_datasets_dir
+        or resolved_source.is_relative_to(target_datasets_dir)
+        or target_datasets_dir.is_relative_to(resolved_source)
+    ):
+        raise ImportValidationError(
+            "Source directory cannot be inside or an ancestor of the TickLab datasets directory."
+        )
+
+    info = _validate_info_json(resolved_source)
+    _validate_episodes_and_media(resolved_source, info)
+
+    final_id = _sanitize_dataset_name(
+        dataset_name if dataset_name and dataset_name.strip() else resolved_source.name
+    )
+    destination = _check_destination_available(target_datasets_dir, final_id)
+
+    if mode == "link":
+        try:
+            os.symlink(resolved_source, destination, target_is_directory=True)
+        except OSError as exc:
+            if destination.exists() or destination.is_symlink():
+                raise DatasetConflictError(
+                    f"Dataset '{final_id}' already exists. Provide a different dataset name."
+                ) from exc
+            raise ImportValidationError(f"Failed to create symlink: {exc}") from exc
+    else:
+        staging_dir = _create_staging_dir(target_datasets_dir)
+        try:
+            staged_copy = staging_dir / COPY_SUBDIR_NAME
+            shutil.copytree(resolved_source, staged_copy, symlinks=False)
+            _atomic_promote_from_staging(staged_copy, destination, final_id)
+        finally:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+
+    return _finalize_imported_dataset(target_datasets_dir, destination, final_id, info, session)
