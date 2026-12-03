@@ -1,8 +1,9 @@
 "use client";
 
-import { Download, Loader2, Search, Upload } from "lucide-react";
+import { Download, GitMerge, Loader2, Search, Upload, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import type { EpisodeSummary } from "@/types/ticklab";
 
@@ -10,12 +11,17 @@ interface EpisodeSidebarProps {
   episodes: EpisodeSummary[];
   selectedEpisodeId: string;
   selectedDatasetId: string;
+  selectedMergeIds: string[];
   searchQuery: string;
   showDeleted: boolean;
   isLoadingEpisodes: boolean;
   isExporting: boolean;
+  isMutating: boolean;
   onSearchChange: (query: string) => void;
   onSelectEpisode: (episodeId: string) => void;
+  onToggleMergeId: (episodeId: string) => void;
+  onClearMergeSelection: () => void;
+  onMergeSelected: () => void;
   onOpenImport: () => void;
   onExportZip: () => void;
 }
@@ -35,12 +41,17 @@ export function EpisodeSidebar({
   episodes,
   selectedEpisodeId,
   selectedDatasetId,
+  selectedMergeIds,
   searchQuery,
   showDeleted,
   isLoadingEpisodes,
   isExporting,
+  isMutating,
   onSearchChange,
   onSelectEpisode,
+  onToggleMergeId,
+  onClearMergeSelection,
+  onMergeSelected,
   onOpenImport,
   onExportZip,
 }: EpisodeSidebarProps) {
@@ -51,7 +62,7 @@ export function EpisodeSidebar({
     : episodes.filter((ep) => !ep.is_deleted);
 
   return (
-    <aside className="flex h-full w-60 shrink-0 flex-col border-r border-slate-200 bg-white">
+    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
       {/* Top Import / Export actions */}
       <div className="grid grid-cols-2 gap-2 border-b border-slate-200 p-3">
         <Button
@@ -72,7 +83,7 @@ export function EpisodeSidebar({
           title={
             activeCount === 0
               ? "No active episodes to export"
-              : "Export non-deleted episodes as a clean LeRobot ZIP"
+              : "Export curated active episodes as a clean LeRobot ZIP"
           }
           className="h-8 border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100"
         >
@@ -103,7 +114,7 @@ export function EpisodeSidebar({
       </div>
 
       {/* Episode list */}
-      <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+      <div className="flex-1 divide-y divide-slate-100 overflow-y-auto">
         {isLoadingEpisodes ? (
           <div className="px-4 py-6 text-center text-xs text-slate-500">
             Loading...
@@ -115,6 +126,7 @@ export function EpisodeSidebar({
         ) : (
           visibleEpisodes.map((ep) => {
             const isSelected = ep.id === selectedEpisodeId;
+            const isCheckedForMerge = selectedMergeIds.includes(ep.id);
             const rowStyle = isSelected
               ? "border-l-blue-600 bg-blue-50/80 text-blue-700"
               : ep.is_deleted
@@ -122,54 +134,109 @@ export function EpisodeSidebar({
                 : "border-l-transparent bg-white text-slate-900 hover:bg-slate-100";
 
             return (
-              <button
+              <div
                 key={ep.id}
-                type="button"
-                onClick={() => onSelectEpisode(ep.id)}
-                className={`w-full cursor-pointer border-l-2 px-4 py-3 text-left transition-colors ${rowStyle}`}
+                className={`flex items-start gap-2.5 border-l-2 px-3 py-2.5 transition-colors ${rowStyle}`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                <div className="pt-0.5">
+                  <Checkbox
+                    checked={isCheckedForMerge}
+                    disabled={isMutating}
+                    aria-label={`Select episode ${ep.episode_index} for merge`}
+                    onCheckedChange={() => onToggleMergeId(ep.id)}
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onSelectEpisode(ep.id)}
+                  className="min-w-0 flex-1 cursor-pointer text-left"
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span
+                        className={`font-mono text-xs font-semibold tabular-nums ${
+                          ep.is_deleted ? "line-through" : ""
+                        }`}
+                      >
+                        {formatEpisodeNumber(ep.episode_index)}
+                      </span>
+                      {ep.is_merged && (
+                        <Badge
+                          variant="outline"
+                          className="border-amber-200 bg-amber-50 px-1 py-0 text-[10px] text-amber-700"
+                        >
+                          Merged ×{ep.clip_count}
+                        </Badge>
+                      )}
+                      {ep.is_trimmed && (
+                        <Badge
+                          variant="outline"
+                          className="border-blue-200 bg-blue-50 px-1 py-0 text-[10px] text-blue-700"
+                        >
+                          Trimmed
+                        </Badge>
+                      )}
+                      {ep.is_deleted && (
+                        <Badge
+                          variant="outline"
+                          className="border-slate-300 bg-white px-1 py-0 text-[10px] text-slate-500"
+                        >
+                          Deleted
+                        </Badge>
+                      )}
+                    </div>
                     <span
-                      className={`font-mono text-xs font-semibold tabular-nums ${
-                        ep.is_deleted ? "line-through" : ""
+                      className={`shrink-0 font-mono text-xs tabular-nums ${
+                        isSelected ? "text-blue-700" : "text-slate-400"
                       }`}
                     >
-                      {formatEpisodeNumber(ep.episode_index)}
+                      {ep.duration_s.toFixed(1)}s
                     </span>
-                    {ep.is_deleted && (
-                      <Badge
-                        variant="outline"
-                        className="border-slate-300 bg-white px-1.5 py-0 text-xs text-slate-500"
-                      >
-                        Deleted
-                      </Badge>
-                    )}
                   </div>
-                  <span
-                    className={`font-mono text-xs tabular-nums ${
-                      isSelected ? "text-blue-700" : "text-slate-400"
+                  <p
+                    className={`mt-1 truncate text-xs ${
+                      ep.is_deleted
+                        ? "text-slate-400 line-through"
+                        : isSelected
+                          ? "text-blue-700"
+                          : "text-slate-600"
                     }`}
                   >
-                    {ep.duration_s.toFixed(1)}s
-                  </span>
-                </div>
-                <p
-                  className={`mt-1 truncate text-xs ${
-                    ep.is_deleted
-                      ? "text-slate-400 line-through"
-                      : isSelected
-                        ? "text-blue-700"
-                        : "text-slate-600"
-                  }`}
-                >
-                  {ep.task_summary}
-                </p>
-              </button>
+                    {ep.task_summary}
+                  </p>
+                </button>
+              </div>
             );
           })
         )}
       </div>
+
+      {/* Compact Merge bar when 2+ episodes are checked */}
+      {selectedMergeIds.length >= 2 && (
+        <div className="flex items-center gap-1.5 border-t border-slate-200 bg-slate-50 p-2.5">
+          <Button
+            size="sm"
+            disabled={isMutating}
+            onClick={onMergeSelected}
+            className="h-8 flex-1 bg-blue-600 text-xs font-medium text-white hover:bg-blue-700"
+          >
+            <GitMerge className="h-3.5 w-3.5" />
+            <span>Merge Selected ({selectedMergeIds.length})</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            disabled={isMutating}
+            onClick={onClearMergeSelection}
+            title="Clear selection"
+            aria-label="Clear merge selection"
+            className="h-8 w-8 border-slate-200 bg-white text-slate-500 hover:bg-slate-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
     </aside>
   );
 }
