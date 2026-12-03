@@ -5,13 +5,14 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  Loader2,
   RotateCcw,
   Scissors,
   Trash2,
   Unlink,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   Accordion,
   AccordionContent,
@@ -33,20 +34,27 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { fetchEpisodePreview, isAbortError } from "@/lib/api";
+import { clampNumber, getClipsSignature } from "@/lib/clipPlayback";
+import { LruCache } from "@/lib/lruCache";
+import type { PlaybackStore } from "@/lib/playbackStore";
 import type {
   AxisGroupInfo,
   EpisodeDetail,
   ParquetCellValue,
-  ParquetColumnInfo,
+  ParquetPreviewResponse,
 } from "@/types/ticklab";
 
 type InspectorTab = "overview" | "data" | "edit";
 
 const MAX_ARRAY_PREVIEW_ITEMS = 4;
+const PREVIEW_CACHE_CAPACITY = 64;
+
+const previewCache = new LruCache<string, ParquetPreviewResponse>(PREVIEW_CACHE_CAPACITY);
 
 interface InspectorPaneProps {
   episode: EpisodeDetail | null;
-  currentFrame: number;
+  playbackStore: PlaybackStore;
   isLoading: boolean;
   isMutating: boolean;
   confirmBeforeDelete: boolean;
@@ -338,12 +346,82 @@ function OverviewTab({
 }
 
 function DataTab({
-  columns,
-  rows,
+  episodeId,
+  clipsSignature,
+  isActive,
 }: {
-  columns: ParquetColumnInfo[];
-  rows: Record<string, ParquetCellValue>[];
+  episodeId: string;
+  clipsSignature: string;
+  isActive: boolean;
 }) {
+  const cacheKey = episodeId ? `${episodeId}:${clipsSignature}` : "";
+  const [preview, setPreview] = useState<ParquetPreviewResponse | null>(() =>
+    cacheKey ? (previewCache.get(cacheKey) ?? null) : null,
+  );
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string>("");
+
+  // Fetch heavy Parquet preview rows only when the user actually opens the Data tab.
+  useEffect(() => {
+    if (!isActive || !episodeId || !cacheKey) {
+      return;
+    }
+    const cached = previewCache.get(cacheKey);
+    if (cached) {
+      setPreview(cached);
+      setIsLoading(false);
+      setErrorMessage("");
+      return;
+    }
+
+    const controller = new AbortController();
+    setIsLoading(true);
+    setErrorMessage("");
+    fetchEpisodePreview(episodeId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          previewCache.set(cacheKey, res);
+          setPreview(res);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted && !isAbortError(err)) {
+          setErrorMessage(err instanceof Error ? err.message : "Failed to load Parquet preview");
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [isActive, episodeId, cacheKey]);
+
+  if (isLoading) {
+    return (
+      <div className="flex flex-1 items-center justify-center gap-2 text-xs text-slate-500">
+        <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
+        <span>Loading Parquet preview...</span>
+      </div>
+    );
+  }
+
+  if (errorMessage) {
+    return (
+      <div className="p-4">
+        <div className="rounded-md border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+          {errorMessage}
+        </div>
+      </div>
+    );
+  }
+
+  const columns = preview?.parquet_columns ?? [];
+  const rows = preview?.preview_rows ?? [];
+
   return (
     <div className="flex-1 space-y-5 overflow-y-auto p-4">
       <section>
@@ -410,7 +488,7 @@ function DataTab({
 
 function EditTab({
   episode,
-  currentFrame,
+  playbackStore,
   isMutating,
   onTrimEpisode,
   onResetTrim,
@@ -420,7 +498,7 @@ function EditTab({
   onUnmergeClip,
 }: {
   episode: EpisodeDetail;
-  currentFrame: number;
+  playbackStore: PlaybackStore;
   isMutating: boolean;
   onTrimEpisode: (episodeId: string, startFrame: number, endFrame: number) => void;
   onResetTrim: (episodeId: string) => void;
@@ -437,6 +515,13 @@ function EditTab({
     episode.clips.length >= 2 ? ["trim", "task", "clips"] : ["trim", "task"],
   );
 
+  const setInLabelRef = useRef<HTMLSpanElement | null>(null);
+  const setOutLabelRef = useRef<HTMLSpanElement | null>(null);
+  const splitLine1Ref = useRef<HTMLDivElement | null>(null);
+  const splitLine2Ref = useRef<HTMLDivElement | null>(null);
+  const splitBtnLabelRef = useRef<HTMLSpanElement | null>(null);
+  const splitBtnRef = useRef<HTMLButtonElement | null>(null);
+
   useEffect(() => {
     setInFrame(0);
     setOutFrame(Math.max(0, episode.length - 1));
@@ -449,9 +534,45 @@ function EditTab({
     });
   }, [episode.id, episode.length, episode.task_summary, episode.clips.length]);
 
+  const syncFrameLabels = useCallback(
+    (frameIndex: number) => {
+      const clamped = clampNumber(frameIndex, 0, maxFrame);
+      const validSplit = clamped >= 1 && clamped < episode.length;
+      if (setInLabelRef.current) {
+        setInLabelRef.current.textContent = `Set In (#${clamped})`;
+      }
+      if (setOutLabelRef.current) {
+        setOutLabelRef.current.textContent = `Set Out (#${clamped})`;
+      }
+      if (splitBtnLabelRef.current) {
+        splitBtnLabelRef.current.textContent = `Split at Frame #${clamped} (S)`;
+      }
+      if (splitBtnRef.current) {
+        splitBtnRef.current.disabled = isMutating || !validSplit;
+      }
+      if (splitLine1Ref.current && splitLine2Ref.current) {
+        if (validSplit) {
+          splitLine1Ref.current.textContent = `Part 1: 0 .. ${clamped - 1} (${clamped}f)`;
+          splitLine2Ref.current.textContent = `Part 2: ${clamped} .. ${maxFrame} (${episode.length - clamped}f)`;
+          splitLine2Ref.current.style.display = "block";
+        } else {
+          splitLine1Ref.current.textContent = `Move playhead to frame 1..${maxFrame} to split.`;
+          splitLine2Ref.current.style.display = "none";
+        }
+      }
+    },
+    [episode.length, isMutating, maxFrame],
+  );
+
+  useEffect(() => {
+    syncFrameLabels(playbackStore.getCurrentFrame());
+    return playbackStore.subscribeFrame((frame) => {
+      syncFrameLabels(frame);
+    });
+  }, [playbackStore, syncFrameLabels]);
+
   const canApplyTrim =
     !isMutating && inFrame >= 0 && outFrame >= inFrame && outFrame <= maxFrame;
-  const canSplit = !isMutating && currentFrame >= 1 && currentFrame <= maxFrame;
   const canSaveTask = !isMutating && taskDraft.trim().length > 0;
 
   const moveClip = (index: number, delta: number) => {
@@ -503,10 +624,10 @@ function EditTab({
                   variant="outline"
                   size="xs"
                   disabled={isMutating}
-                  onClick={() => setInFrame(currentFrame)}
+                  onClick={() => setInFrame(playbackStore.getLiveFrame())}
                   className="w-full border-slate-200 bg-white text-[11px] text-slate-600"
                 >
-                  Set In (#{currentFrame})
+                  <span ref={setInLabelRef}>Set In (#0)</span>
                 </Button>
               </div>
 
@@ -526,10 +647,10 @@ function EditTab({
                   variant="outline"
                   size="xs"
                   disabled={isMutating}
-                  onClick={() => setOutFrame(currentFrame)}
+                  onClick={() => setOutFrame(playbackStore.getLiveFrame())}
                   className="w-full border-slate-200 bg-white text-[11px] text-slate-600"
                 >
-                  Set Out (#{currentFrame})
+                  <span ref={setOutLabelRef}>Set Out (#{maxFrame})</span>
                 </Button>
               </div>
             </div>
@@ -586,28 +707,26 @@ function EditTab({
         <AccordionItem value="split">
           <AccordionTrigger>Split</AccordionTrigger>
           <AccordionContent className="space-y-2.5">
-            <div className="rounded-md border border-slate-200 bg-slate-50 p-2.5 font-mono text-[11px] text-slate-600">
-              {canSplit ? (
-                <div className="space-y-1">
-                  <div>Part 1: 0 .. {currentFrame - 1} ({currentFrame}f)</div>
-                  <div>
-                    Part 2: {currentFrame} .. {maxFrame} ({episode.length - currentFrame}f)
-                  </div>
-                </div>
-              ) : (
-                <div>Move playhead to frame 1..{maxFrame} to split.</div>
-              )}
+            <div className="space-y-1 rounded-md border border-slate-200 bg-slate-50 p-2.5 font-mono text-[11px] text-slate-600">
+              <div ref={splitLine1Ref}>Move playhead to frame 1..{maxFrame} to split.</div>
+              <div ref={splitLine2Ref} className="hidden" />
             </div>
             <Button
+              ref={splitBtnRef}
               type="button"
               variant="outline"
               size="sm"
-              disabled={!canSplit}
-              onClick={() => onSplitEpisode(episode.id, currentFrame)}
+              disabled={isMutating}
+              onClick={() => {
+                const target = playbackStore.getLiveFrame();
+                if (target >= 1 && target < episode.length) {
+                  onSplitEpisode(episode.id, target);
+                }
+              }}
               className="h-8 w-full border-slate-200 bg-white text-xs font-medium text-slate-800 hover:bg-slate-100"
             >
               <Scissors className="h-3.5 w-3.5" />
-              <span>Split at Frame #{currentFrame} (S)</span>
+              <span ref={splitBtnLabelRef}>Split at Frame #0 (S)</span>
             </Button>
           </AccordionContent>
         </AccordionItem>
@@ -688,9 +807,9 @@ function EditTab({
   );
 }
 
-export function InspectorPane({
+export const InspectorPane = memo(function InspectorPane({
   episode,
-  currentFrame,
+  playbackStore,
   isLoading,
   isMutating,
   confirmBeforeDelete,
@@ -706,6 +825,7 @@ export function InspectorPane({
   className = "",
 }: InspectorPaneProps) {
   const [activeTab, setActiveTab] = useState<InspectorTab>("overview");
+  const clipsSignature = episode ? getClipsSignature(episode.clips) : "";
 
   return (
     <aside
@@ -758,13 +878,17 @@ export function InspectorPane({
             </TabsContent>
 
             <TabsContent value="data">
-              <DataTab columns={episode.parquet_columns} rows={episode.preview_rows} />
+              <DataTab
+                episodeId={episode.id}
+                clipsSignature={clipsSignature}
+                isActive={activeTab === "data"}
+              />
             </TabsContent>
 
             <TabsContent value="edit">
               <EditTab
                 episode={episode}
-                currentFrame={currentFrame}
+                playbackStore={playbackStore}
                 isMutating={isMutating}
                 onTrimEpisode={onTrimEpisode}
                 onResetTrim={onResetTrim}
@@ -779,4 +903,4 @@ export function InspectorPane({
       </Tabs>
     </aside>
   );
-}
+});

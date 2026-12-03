@@ -1,10 +1,13 @@
 import { getVideoStreamUrl } from "@/lib/api";
 import type {
+  CameraInfo,
   EpisodeDetail,
   EpisodeSummary,
+  EpisodeVideoSegment,
   PlaybackRate,
   ResolvedClip,
   ResolvedClipCamera,
+  ResolvedDatasetEpisodesResponse,
 } from "@/types/ticklab";
 
 export const DEFAULT_FPS = 30;
@@ -248,4 +251,125 @@ export function detailToEpisodeSummary(detail: EpisodeDetail): EpisodeSummary {
     is_merged: detail.is_merged,
     is_edited: detail.is_trimmed || detail.is_merged || detail.clips.length > 1,
   };
+}
+
+export function getClipsSignature(clips: ResolvedClip[]): string {
+  return clips
+    .map((clip) => `${clip.source_episode_id}:${clip.start_frame}-${clip.end_frame}`)
+    .join(",");
+}
+
+export function expandStreamTemplate(
+  template: string,
+  cameraKey: string,
+  chunkIndex: number,
+  fileIndex: number,
+): string {
+  return template
+    .replace("{camera_key}", encodeURIComponent(cameraKey))
+    .replace("{chunk_index}", String(chunkIndex))
+    .replace("{file_index}", String(fileIndex));
+}
+
+export function hydrateResolvedDataset(payload: ResolvedDatasetEpisodesResponse): {
+  summaries: EpisodeSummary[];
+  detailsById: Map<string, EpisodeDetail>;
+  cameras: CameraInfo[];
+} {
+  const cameraInfoByKey = new Map<string, CameraInfo>(
+    payload.cameras.map((cam) => [cam.key, cam]),
+  );
+  const detailsById = new Map<string, EpisodeDetail>();
+  const summaries: EpisodeSummary[] = [];
+
+  for (const ep of payload.episodes) {
+    const hydratedClips: ResolvedClip[] = ep.clips.map((clip) => {
+      const resolvedCams: ResolvedClipCamera[] = clip.cameras.map((cam) => {
+        const meta = cameraInfoByKey.get(cam.camera_key);
+        return {
+          camera_key: cam.camera_key,
+          label: meta?.label ?? cam.camera_key,
+          chunk_index: cam.chunk_index,
+          file_index: cam.file_index,
+          relative_path: "",
+          from_timestamp: cam.from_timestamp,
+          to_timestamp: cam.to_timestamp,
+          source_from_timestamp: cam.source_from_timestamp,
+          source_to_timestamp: cam.source_to_timestamp,
+          width: meta?.width ?? null,
+          height: meta?.height ?? null,
+          fps: meta?.fps ?? payload.fps,
+          codec: meta?.codec ?? null,
+          stream_url: expandStreamTemplate(
+            payload.video_stream_url_template,
+            cam.camera_key,
+            cam.chunk_index,
+            cam.file_index,
+          ),
+        };
+      });
+      return {
+        ...clip,
+        cameras: resolvedCams,
+      };
+    });
+
+    const firstClipCams: EpisodeVideoSegment[] = (hydratedClips[0]?.cameras ?? []).map((cam) => ({
+      camera_key: cam.camera_key,
+      label: cam.label,
+      chunk_index: cam.chunk_index,
+      file_index: cam.file_index,
+      relative_path: cam.relative_path,
+      from_timestamp: cam.from_timestamp,
+      to_timestamp: cam.to_timestamp,
+      width: cam.width,
+      height: cam.height,
+      fps: cam.fps,
+      codec: cam.codec,
+      stream_url: cam.stream_url,
+    }));
+
+    const detail: EpisodeDetail = {
+      id: ep.id,
+      dataset_id: payload.dataset_id,
+      display_order: ep.display_order,
+      episode_index: ep.episode_index,
+      robot_type: payload.robot_type,
+      fps: payload.fps,
+      length: ep.length,
+      duration_s: ep.duration_s,
+      tasks: [ep.task_summary],
+      task_summary: ep.task_summary,
+      is_deleted: ep.is_deleted,
+      clips: hydratedClips,
+      clip_boundaries: ep.clip_boundaries,
+      is_trimmed: ep.is_trimmed,
+      is_merged: ep.is_merged,
+      cameras: firstClipCams,
+      state_info: payload.state_info,
+      action_info: payload.action_info,
+      parquet_columns: [],
+      preview_rows: [],
+      history: payload.history,
+    };
+
+    detailsById.set(detail.id, detail);
+    summaries.push({
+      id: ep.id,
+      dataset_id: payload.dataset_id,
+      display_order: ep.display_order,
+      episode_index: ep.episode_index,
+      length: ep.length,
+      duration_s: ep.duration_s,
+      tasks: [ep.task_summary],
+      task_summary: ep.task_summary,
+      is_deleted: ep.is_deleted,
+      clip_count: ep.clip_count,
+      is_trimmed: ep.is_trimmed,
+      is_merged: ep.is_merged,
+      is_edited: ep.is_edited,
+    });
+  }
+
+  return { summaries, detailsById, cameras: payload.cameras };
 }
