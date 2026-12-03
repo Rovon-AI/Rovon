@@ -53,6 +53,7 @@ body {
   border-radius: 9999px;
   outline: none;
   cursor: pointer;
+  touch-action: none;
 }
 
 .ticklab-scrubber::-webkit-slider-thumb {
@@ -78,6 +79,22 @@ body {
 .ticklab-scrubber:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+@media (pointer: coarse) {
+  .ticklab-scrubber {
+    height: 6px;
+  }
+
+  .ticklab-scrubber::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
+  }
+
+  .ticklab-scrubber::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+  }
 }
 
 @theme inline {

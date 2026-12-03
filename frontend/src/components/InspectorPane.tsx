@@ -9,6 +9,7 @@ import {
   Scissors,
   Trash2,
   Unlink,
+  X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
@@ -57,6 +58,8 @@ interface InspectorPaneProps {
   onSplitEpisode: (episodeId: string, splitAtFrame: number) => void;
   onReorderClips: (episodeId: string, clipIndices: number[]) => void;
   onUnmergeClip: (episodeId: string, clipIndex: number) => void;
+  onClose?: () => void;
+  className?: string;
 }
 
 function formatCellValue(value: ParquetCellValue): string {
@@ -699,11 +702,31 @@ export function InspectorPane({
   onSplitEpisode,
   onReorderClips,
   onUnmergeClip,
+  onClose,
+  className = "",
 }: InspectorPaneProps) {
   const [activeTab, setActiveTab] = useState<InspectorTab>("overview");
 
   return (
-    <aside className="flex h-full w-80 shrink-0 flex-col border-l border-slate-200 bg-white">
+    <aside
+      className={`flex h-full w-full flex-col border-l border-slate-200 bg-white lg:w-80 lg:shrink-0 ${className}`}
+    >
+      {onClose && (
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200 px-3">
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Inspector
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={onClose}
+            aria-label="Close inspector drawer"
+            className="text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
       <Tabs
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as InspectorTab)}
