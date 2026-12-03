@@ -45,12 +45,12 @@ function getGridContainerClass(cameraCount: number): string {
     return "grid w-full max-w-4xl grid-cols-1";
   }
   if (cameraCount === 2) {
-    return "grid w-full max-w-6xl grid-cols-2 gap-6";
+    return "grid w-full max-w-6xl grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:gap-6";
   }
   if (cameraCount <= 4) {
-    return "grid w-full max-w-5xl grid-cols-2 gap-4";
+    return "grid w-full max-w-5xl grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4";
   }
-  return "grid w-full max-w-6xl grid-cols-3 gap-4";
+  return "grid w-full max-w-6xl grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3";
 }
 
 function formatResolution(width: number | null, height: number | null): string {
@@ -152,8 +152,8 @@ export function CameraGrid({
   // Stage 1: Delay <video> mounting only on uncached episode metadata fetches.
   if (isLoadingMetadata) {
     return (
-      <div className="flex flex-1 min-h-0 items-center justify-center overflow-y-auto bg-slate-50 p-6">
-        <div className={getGridContainerClass(SKELETON_PLACEHOLDER_COUNT)}>
+      <div className="flex flex-1 min-h-0 flex-col items-center overflow-y-auto bg-slate-50 p-2.5 sm:p-4 lg:p-6">
+        <div className={`${getGridContainerClass(SKELETON_PLACEHOLDER_COUNT)} my-auto`}>
           {Array.from({ length: SKELETON_PLACEHOLDER_COUNT }).map((_, idx) => (
             <div
               key={idx}
@@ -175,7 +175,7 @@ export function CameraGrid({
 
   if (cameras.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center bg-slate-50 p-6">
+      <div className="flex flex-1 items-center justify-center bg-slate-50 p-4 sm:p-6">
         <div className="rounded-lg border border-slate-200 bg-white px-6 py-4 text-xs text-slate-500">
           No camera streams available for this episode
         </div>
@@ -184,15 +184,15 @@ export function CameraGrid({
   }
 
   return (
-    <div className="relative flex flex-1 min-h-0 items-center justify-center overflow-y-auto bg-slate-50 p-6">
+    <div className="relative flex flex-1 min-h-0 flex-col items-center overflow-y-auto bg-slate-50 p-2.5 sm:p-4 lg:p-6">
       {isWaitingForSyncBarrier && (
-        <div className="absolute right-4 top-4 z-10 flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-3 py-1 text-xs font-medium text-slate-700 shadow-sm">
+        <div className="absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-3 py-1 text-xs font-medium text-slate-700 shadow-sm sm:right-4 sm:top-4">
           <Loader2 className="h-3 w-3 animate-spin text-blue-600" />
           <span>Syncing clip...</span>
         </div>
       )}
 
-      <div className={getGridContainerClass(cameras.length)}>
+      <div className={`${getGridContainerClass(cameras.length)} my-auto`}>
         {cameras.map((cam) => {
           const streamUrl = buildVersionedStreamUrl(cam.stream_url, cacheVersion);
           return (
