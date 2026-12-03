@@ -1,6 +1,6 @@
 """HTTP API route handlers for TickLab.
 
-Kept intentionally thin: all Parquet parsing, database queries, import validation,
+Kept intentionally thin: all Parquet parsing, database queries, curation mutations,
 export rebuilding, and HTTP Range calculations live in dedicated service modules.
 """
 
@@ -16,15 +16,37 @@ from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
 from .database import get_db
+from .editor import (
+    EditNotFoundError,
+    EditValidationError,
+    get_history_state,
+    merge_episodes,
+    redo_edit,
+    reorder_episode_clips,
+    reset_episode_trim,
+    split_episode,
+    trim_episode,
+    undo_edit,
+    unmerge_clip,
+    update_episode_task,
+)
 from .exporter import ExportNotFoundError, ExportValidationError, export_dataset_zip
 from .importer import DatasetConflictError, ImportValidationError, import_dataset_zip
 from .models import (
+    CuratedEpisodeDetail,
     DatasetSummary,
-    EpisodeDetail,
+    EditHistoryState,
+    EditMutationResult,
     EpisodeStatusResult,
     EpisodeSummary,
     ImportDatasetResult,
+    MergeEpisodesRequest,
+    ReorderClipsRequest,
     ScanResult,
+    SplitEpisodeRequest,
+    TrimEpisodeRequest,
+    UnmergeClipRequest,
+    UpdateTaskRequest,
 )
 from .scanner import scan_datasets
 from .services import (
@@ -89,7 +111,7 @@ def get_export_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
 ) -> FileResponse:
-    """Rebuild a clean LeRobot v3.0+ ZIP excluding deleted episodes and stream it."""
+    """Rebuild a clean LeRobot v3.0+ ZIP reflecting curated edits and stream it."""
     try:
         temp_dir, zip_path, download_filename = export_dataset_zip(dataset_id, session=db)
     except ExportNotFoundError as exc:
@@ -111,23 +133,169 @@ def get_dataset_episodes(
     q: str | None = Query(default=None, description="Optional filter on task text or episode index"),
     db: Session = Depends(get_db),
 ) -> list[EpisodeSummary]:
-    """List episodes for a dataset with optional search filtering."""
+    """List curated episodes for a dataset with optional search filtering."""
     episodes = list_episodes(dataset_id=dataset_id, query=q, session=db)
     if episodes is None:
         raise HTTPException(status_code=404, detail=f"Dataset '{dataset_id}' not found")
     return episodes
 
 
-@router.get("/episodes/{episode_id}", response_model=EpisodeDetail)
+@router.get("/datasets/{dataset_id}/history", response_model=EditHistoryState)
+def get_dataset_history(
+    dataset_id: str,
+    db: Session = Depends(get_db),
+) -> EditHistoryState:
+    """Fetch Undo/Redo history availability for ``dataset_id``."""
+    try:
+        return get_history_state(dataset_id, session=db)
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/datasets/{dataset_id}/episodes/merge", response_model=EditMutationResult)
+def post_merge_episodes(
+    dataset_id: str,
+    payload: MergeEpisodesRequest,
+    db: Session = Depends(get_db),
+) -> EditMutationResult:
+    """Concatenate 2+ curated episodes into a single unified episode."""
+    try:
+        return merge_episodes(dataset_id, payload.episode_ids, session=db)
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/datasets/{dataset_id}/undo", response_model=EditMutationResult)
+def post_undo_edit(
+    dataset_id: str,
+    episode_id: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> EditMutationResult:
+    """Undo the most recent curation operation for ``dataset_id``."""
+    try:
+        return undo_edit(dataset_id, preferred_episode_id=episode_id, session=db)
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/datasets/{dataset_id}/redo", response_model=EditMutationResult)
+def post_redo_edit(
+    dataset_id: str,
+    episode_id: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> EditMutationResult:
+    """Redo the next curation operation for ``dataset_id``."""
+    try:
+        return redo_edit(dataset_id, preferred_episode_id=episode_id, session=db)
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/episodes/{episode_id}", response_model=CuratedEpisodeDetail)
 def get_episode(
     episode_id: str,
     db: Session = Depends(get_db),
-) -> EpisodeDetail:
-    """Fetch full episode metadata, camera video segments, and Parquet preview rows."""
+) -> CuratedEpisodeDetail:
+    """Fetch curated episode metadata, resolved clips, Parquet preview, and history."""
     detail = get_episode_detail(episode_id, session=db)
     if detail is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
     return detail
+
+
+@router.patch("/episodes/{episode_id}/trim", response_model=EditMutationResult)
+def patch_trim_episode(
+    episode_id: str,
+    payload: TrimEpisodeRequest,
+    db: Session = Depends(get_db),
+) -> EditMutationResult:
+    """Trim a curated episode to inclusive ``[start_frame, end_frame]``."""
+    try:
+        return trim_episode(episode_id, payload.start_frame, payload.end_frame, session=db)
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/episodes/{episode_id}/trim/reset", response_model=EditMutationResult)
+def post_reset_trim_episode(
+    episode_id: str,
+    db: Session = Depends(get_db),
+) -> EditMutationResult:
+    """Restore each clip in a curated episode to its full underlying source length."""
+    try:
+        return reset_episode_trim(episode_id, session=db)
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/episodes/{episode_id}/task", response_model=EditMutationResult)
+def patch_update_episode_task(
+    episode_id: str,
+    payload: UpdateTaskRequest,
+    db: Session = Depends(get_db),
+) -> EditMutationResult:
+    """Update the natural-language task instruction for a curated episode."""
+    try:
+        return update_episode_task(episode_id, payload.task_text, session=db)
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/episodes/{episode_id}/split", response_model=EditMutationResult)
+def post_split_episode(
+    episode_id: str,
+    payload: SplitEpisodeRequest,
+    db: Session = Depends(get_db),
+) -> EditMutationResult:
+    """Split a curated episode into two consecutive curated episodes at ``split_at_frame``."""
+    try:
+        return split_episode(episode_id, payload.split_at_frame, session=db)
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/episodes/{episode_id}/clips/reorder", response_model=EditMutationResult)
+def patch_reorder_episode_clips(
+    episode_id: str,
+    payload: ReorderClipsRequest,
+    db: Session = Depends(get_db),
+) -> EditMutationResult:
+    """Reorder clips inside a multi-clip curated episode."""
+    try:
+        return reorder_episode_clips(episode_id, payload.clip_indices, session=db)
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/episodes/{episode_id}/clips/unmerge", response_model=EditMutationResult)
+def post_unmerge_clip(
+    episode_id: str,
+    payload: UnmergeClipRequest,
+    db: Session = Depends(get_db),
+) -> EditMutationResult:
+    """Extract one clip from a merged episode into a standalone curated episode."""
+    try:
+        return unmerge_clip(episode_id, payload.clip_index, session=db)
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete("/episodes/{episode_id}", response_model=EpisodeStatusResult)
@@ -135,7 +303,7 @@ def delete_episode(
     episode_id: str,
     db: Session = Depends(get_db),
 ) -> EpisodeStatusResult:
-    """Logically mark an episode as deleted (non-destructive; reversible via restore)."""
+    """Logically mark a curated episode as deleted (non-destructive; reversible via restore)."""
     result = set_episode_deleted(episode_id, is_deleted=True, session=db)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
@@ -147,7 +315,7 @@ def restore_episode(
     episode_id: str,
     db: Session = Depends(get_db),
 ) -> EpisodeStatusResult:
-    """Restore a logically deleted episode (Undo)."""
+    """Restore a logically deleted curated episode (Undo)."""
     result = set_episode_deleted(episode_id, is_deleted=False, session=db)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")

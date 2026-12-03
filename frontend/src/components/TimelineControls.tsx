@@ -13,6 +13,8 @@ interface TimelineControlsProps {
   isPlaying: boolean;
   playbackRate: PlaybackRate;
   disabled: boolean;
+  clipBoundaries?: number[];
+  isTrimmed?: boolean;
   onTogglePlay: () => void;
   onStepFrame: (delta: number) => void;
   onSeekFrame: (frameIndex: number) => void;
@@ -44,6 +46,8 @@ export function TimelineControls({
   isPlaying,
   playbackRate,
   disabled,
+  clipBoundaries = [],
+  isTrimmed = false,
   onTogglePlay,
   onStepFrame,
   onSeekFrame,
@@ -52,23 +56,39 @@ export function TimelineControls({
   const maxFrame = Math.max(0, totalFrames - 1);
   const clampedFrame = Math.min(Math.max(0, currentFrame), maxFrame);
   const progressPct = maxFrame > 0 ? (clampedFrame / maxFrame) * 100 : 0;
+  const trackColor = isTrimmed ? "#1d4ed8" : "#2563eb";
 
   return (
     <div className="flex h-16 shrink-0 flex-col justify-center gap-1.5 border-t border-slate-200 bg-white px-6">
-      <input
-        type="range"
-        aria-label="Episode frame scrubber"
-        min={0}
-        max={maxFrame}
-        step={1}
-        value={clampedFrame}
-        disabled={disabled || totalFrames <= 0}
-        onChange={(event) => onSeekFrame(Number(event.target.value))}
-        style={{
-          background: `linear-gradient(to right, #2563eb ${progressPct}%, #e2e8f0 ${progressPct}%)`,
-        }}
-        className="ticklab-scrubber w-full"
-      />
+      <div className="relative flex w-full items-center">
+        <input
+          type="range"
+          aria-label="Episode frame scrubber"
+          min={0}
+          max={maxFrame}
+          step={1}
+          value={clampedFrame}
+          disabled={disabled || totalFrames <= 0}
+          onChange={(event) => onSeekFrame(Number(event.target.value))}
+          style={{
+            background: `linear-gradient(to right, ${trackColor} ${progressPct}%, #e2e8f0 ${progressPct}%)`,
+          }}
+          className="ticklab-scrubber w-full"
+        />
+
+        {maxFrame > 0 &&
+          clipBoundaries
+            .filter((boundary) => boundary > 0 && boundary <= maxFrame)
+            .map((boundary) => (
+              <span
+                key={boundary}
+                aria-hidden="true"
+                title={`Clip boundary at frame #${boundary}`}
+                style={{ left: `${(boundary / maxFrame) * 100}%` }}
+                className="pointer-events-none absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-500"
+              />
+            ))}
+      </div>
 
       <div className="grid grid-cols-3 items-center">
         {/* Left: Playback transport */}

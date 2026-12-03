@@ -10,16 +10,16 @@ This MVP provides local **LeRobot v3.0+** dataset indexing, HTTP Range-enabled m
 ## Key Features (MVP)
 
 - **LeRobot v3.0+ Reference-Separated Loader**: Reads `meta/info.json`, `meta/tasks.parquet`, `meta/episodes/*/*.parquet`, `data/*/*.parquet`, and concatenated `videos/<camera_key>/*/*.mp4` directly via `pyarrow`, `pandas`, and `av` (PyAV) — without depending on `lerobot` or `torch`.
-- **PostgreSQL + SQLAlchemy ORM Indexer**: Automatically creates tables if missing and scans `./data/datasets/` on server startup, plus supports manual rescanning via `POST /api/scan`.
-- **HTTP Range Video Streaming**: Streams concatenated MP4 camera files with `206 Partial Content`, `Accept-Ranges: bytes`, and `Content-Range` headers for instant browser seeking.
+- **PostgreSQL + SQLAlchemy ORM Indexer (2-Layer Clip-Array Model)**: Automatically creates tables (`datasets`, read-only source `episodes`, curated `curated_episodes`, and `edit_histories` using native PostgreSQL `JSONB`/`UUID`) and scans `./data/datasets/` on startup while preserving existing Trim/Split/Merge/Delete edits across `POST /api/scan`.
+- **HTTP Range Video Streaming & 2-Stage Metadata-First Loading**: Fetches episode metadata before mounting `<video>` elements, supports configurable `Autoplay on select`, and streams concatenated MP4 shards with `206 Partial Content`, `Accept-Ranges: bytes`, and multi-camera sync barriers across merged clips.
 - **3-Pane Robotics Inspector UI** (`shadcn/ui` + `lucide-react`):
-  - **Header (`HeaderBar`)**: Breadcrumb dataset switcher, Rescan button, Settings popover (`Show deleted episodes`, `Confirm before deleting`), and left/right pane toggles.
-  - **Left Pane (`EpisodeSidebar` + `ImportDatasetModal`)**: ZIP dataset import, clean ZIP export, episode search filter, and episode list with deleted-state badges.
-  - **Center Pane (`CameraGrid` + `TimelineControls`)**: Dynamic multi-camera grid, segment-clamped `[from_timestamp, to_timestamp]` synchronized playback, `0.5x / 1x / 2x` playback rate, ±1 frame stepping, seek bar, and keyboard shortcuts (`Space`, `←`/`→`, `↑`/`↓`).
-  - **Right Pane (`InspectorPane`)**: `Overview` (logical Delete / Undo Restore with confirmation dialog, task, metadata, cameras, collapsible `State & Action` accordions) & `Data` (Parquet schema & top-10 row preview table).
-- **Non-Destructive Curation & Clean ZIP Export**:
-  - Episodes are soft-deleted (`is_deleted`) in PostgreSQL (preserved across rescans via `ON CONFLICT DO UPDATE`) and can be restored anytime via Undo.
-  - Exporting generates a clean, re-indexed LeRobot v3.0+ ZIP containing only active episodes (rebuilding Parquet shards, contiguous indices/timestamps, and trimmed MP4 segments).
+  - **Header (`HeaderBar`)**: Breadcrumb dataset switcher, Undo/Redo buttons, Rescan button, Keyboard Shortcuts `?` popover, Settings popover (`Autoplay on select`, `Show deleted episodes`, `Confirm before deleting`), and left/right pane toggles.
+  - **Left Pane (`EpisodeSidebar` + `ImportDatasetModal`)**: ZIP dataset import, clean ZIP export, episode search filter, merge selection checkboxes (`Merge Selected`), and curated status badges (`Merged`, `Trimmed`, `Deleted`).
+  - **Center Pane (`CameraGrid` + `TimelineControls`)**: Dynamic multi-camera grid, seamless multi-clip playback with sync barriers, `0.5x / 1x / 2x` playback rate, ±1 frame stepping, clip boundary tick markers on the seek bar, and keyboard shortcuts.
+  - **Right Pane (`InspectorPane`)**: `Overview` (logical Delete / Undo Restore with confirmation dialog, task, metadata, cameras, collapsible `State & Action` accordions), `Data` (curated Parquet schema & top-10 row preview), & `Edit` (collapsible `Accordion` panels for Trim In/Out, Task editing, Split, and Clip reordering/unmerging).
+- **Non-Destructive Curation (Trim / Split / Merge / Undo-Redo) & Frame-Exact ZIP Export**:
+  - Edits operate on inclusive `[start_frame, end_frame]` clip arrays in PostgreSQL with up to 30 Undo/Redo history snapshots.
+  - Exporting rebuilds a clean, re-indexed LeRobot v3.0+ ZIP from active `curated_episodes` (slicing exact Parquet rows and PyAV-decoded MP4 frames, renumbering `episode_index`, `frame_index`, `timestamp`, and `meta/tasks.parquet`).
 
 ---
 
@@ -35,14 +35,17 @@ TickLab/
 │   ├── src/ticklab_server/
 │   │   ├── __init__.py
 │   │   ├── main.py         # FastAPI entrypoint, CORS, startup scan
-│   │   ├── database.py     # PostgreSQL connection, SQLAlchemy ORM models & path resolution
-│   │   ├── models.py       # Pydantic API models
-│   │   ├── scanner.py      # LeRobot v3.0+ metadata scanner & PostgreSQL upserter
+│   │   ├── database.py     # PostgreSQL connection, SQLAlchemy ORM (Dataset, Episode, CuratedEpisode, EditHistory)
+│   │   ├── models.py       # Pydantic API models & curation schemas
+│   │   ├── scanner.py      # LeRobot v3.0+ metadata scanner & initial curated sync
+│   │   ├── editor.py       # Clip-array slicing, Trim/Split/Merge/Unmerge & Undo/Redo engine
 │   │   ├── importer.py     # ZIP validation & LeRobot v3.0+ dataset import
-│   │   ├── exporter.py     # Clean LeRobot v3.0+ rebuild & ZIP export
-│   │   ├── services.py     # Query logic, Parquet preview, Range streaming
-│   │   └── routers.py      # REST API & Range video endpoints
+│   │   ├── exporter.py     # Curated LeRobot v3.0+ rebuild & frame-exact ZIP export
+│   │   ├── services.py     # Curated query logic, Parquet preview, Range streaming
+│   │   └── routers.py      # REST API, curation & Range video endpoints
 │   └── tests/
+│       ├── pg_test_base.py
+│       ├── test_curation_and_export.py
 │       └── test_video_streaming.py
 ├── frontend/
 │   ├── next.config.ts      # /api/* reverse proxy to local Backend
@@ -59,7 +62,9 @@ TickLab/
 │       │   └── InspectorPane.tsx
 │       ├── lib/
 │       │   ├── api.ts
-│       │   └── lruCache.ts
+│       │   ├── clipPlayback.ts
+│       │   ├── lruCache.ts
+│       │   └── settings.ts
 │       └── types/ticklab.ts
 ├── scripts/
 │   └── generate_dummy_dataset.py
@@ -196,14 +201,24 @@ Anyone on your local network can open `http://<server-ip>:3000` directly without
 
 | Method | Path | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/scan` | Scan `./data/datasets` and update PostgreSQL (preserves `is_deleted`) |
-| `GET` | `/api/datasets` | List indexed datasets with active/deleted counts |
+| `POST` | `/api/scan` | Scan `./data/datasets` and update PostgreSQL (preserves existing curations) |
+| `GET` | `/api/datasets` | List indexed datasets with curated active/deleted counts |
 | `POST` | `/api/datasets/import` | Upload, validate, and index a LeRobot v3.0+ ZIP archive |
-| `GET` | `/api/datasets/{dataset_id}/export` | Rebuild and download a clean ZIP of non-deleted episodes |
-| `GET` | `/api/datasets/{dataset_id}/episodes?q=` | List episodes (optional task/index filter) |
-| `GET` | `/api/episodes/{episode_id}` | Episode metadata, video segments, schema & 10-row preview |
-| `DELETE` | `/api/episodes/{episode_id}` | Logically mark an episode as deleted |
-| `POST` | `/api/episodes/{episode_id}/restore` | Restore a logically deleted episode (Undo) |
+| `GET` | `/api/datasets/{dataset_id}/export` | Rebuild and download a clean ZIP reflecting curated edits |
+| `GET` | `/api/datasets/{dataset_id}/episodes?q=` | List curated episodes (optional task/index filter) |
+| `GET` | `/api/datasets/{dataset_id}/history` | Fetch Undo/Redo availability and step metadata |
+| `POST` | `/api/datasets/{dataset_id}/episodes/merge` | Concatenate 2+ curated episodes into one |
+| `POST` | `/api/datasets/{dataset_id}/undo` | Undo the most recent curation edit |
+| `POST` | `/api/datasets/{dataset_id}/redo` | Redo the next curation edit |
+| `GET` | `/api/episodes/{episode_id}` | Curated episode metadata, resolved clips, schema & 10-row preview |
+| `PATCH` | `/api/episodes/{episode_id}/trim` | Trim curated episode to `[start_frame, end_frame]` |
+| `POST` | `/api/episodes/{episode_id}/trim/reset` | Reset all clips in curated episode to full source range |
+| `PATCH` | `/api/episodes/{episode_id}/task` | Update curated episode task description |
+| `POST` | `/api/episodes/{episode_id}/split` | Split curated episode at `split_at_frame` |
+| `PATCH` | `/api/episodes/{episode_id}/clips/reorder` | Reorder clips in a merged episode |
+| `POST` | `/api/episodes/{episode_id}/clips/unmerge` | Extract one clip into a standalone curated episode |
+| `DELETE` | `/api/episodes/{episode_id}` | Logically mark a curated episode as deleted |
+| `POST` | `/api/episodes/{episode_id}/restore` | Restore a logically deleted curated episode |
 | `GET` | `/api/datasets/{dataset_id}/videos/{camera_key}/{chunk_index}/{file_index}` | Stream physical camera MP4 shard (bounded 4 MiB HTTP `Range` requests, enables `<video>` reuse across episodes) |
 | `GET` | `/api/episodes/{episode_id}/videos/{camera_key}` | Legacy per-episode camera MP4 stream (supports bounded HTTP `Range` requests) |
 
@@ -212,6 +227,11 @@ Anyone on your local network can open `http://<server-ip>:3000` directly without
 - `Space`: Play / Pause
 - `←` / `→`: Step backward / forward by 1 frame
 - `↑` / `↓`: Switch to previous / next episode
+- `I` / `O`: Trim In / Out at current frame
+- `S`: Split episode at current frame
+- `Delete` / `Backspace`: Mark selected episode as deleted
+- `Ctrl+Z` / `Cmd+Z`: Undo curation edit
+- `Ctrl+Y` / `Cmd+Shift+Z`: Redo curation edit
 
 ---
 
@@ -221,7 +241,7 @@ Anyone on your local network can open `http://<server-ip>:3000` directly without
 uv run --project backend python -m unittest discover -s backend/tests
 ```
 
-The test suite overrides `get_db` with an isolated in-memory database session, so it can run without a live PostgreSQL server.
+The test suite runs against PostgreSQL (`DATABASE_URL` in `<repo>/.env` or shell environment) and wraps each test case in a rolled-back outer transaction so test data is never persisted.
 
 ---
 
@@ -231,6 +251,6 @@ TickLab's application codebase (the FastAPI backend, PostgreSQL/SQLAlchemy index
 
 The following third-party UI primitive components are vendored in the repository:
 
-- **`frontend/src/components/ui/`** (`alert-dialog.tsx`, `badge.tsx`, `button.tsx`, `dialog.tsx`, `input.tsx`, `popover.tsx`, `switch.tsx`) and base theme CSS variables in **`frontend/src/app/globals.css`**:
+- **`frontend/src/components/ui/`** (`accordion.tsx`, `alert-dialog.tsx`, `badge.tsx`, `button.tsx`, `checkbox.tsx`, `dialog.tsx`, `input.tsx`, `popover.tsx`, `switch.tsx`, `tabs.tsx`) and base theme CSS variables in **`frontend/src/app/globals.css`**:
   - Generated via **[shadcn/ui](https://ui.shadcn.com/)** (MIT License).
   - Built on **[@base-ui/react](https://base-ui.com/)** (MIT License), **[Tailwind CSS](https://tailwindcss.com/)** (MIT License), **[class-variance-authority](https://cva.style/)** (Apache-2.0 License), and **[lucide-react](https://lucide.dev/)** (ISC License).
