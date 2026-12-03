@@ -1,5 +1,7 @@
 import type {
   DatasetSummary,
+  EditHistoryState,
+  EditMutationResult,
   EpisodeDetail,
   EpisodeStatusResult,
   EpisodeSummary,
@@ -49,6 +51,14 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+function jsonRequestInit(method: string, body?: unknown): RequestInit {
+  return {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  };
+}
+
 export async function fetchDatasets(): Promise<DatasetSummary[]> {
   return requestJson<DatasetSummary[]>("/api/datasets");
 }
@@ -80,6 +90,12 @@ export async function fetchEpisodeDetail(
   });
 }
 
+export async function fetchHistoryState(datasetId: string): Promise<EditHistoryState> {
+  return requestJson<EditHistoryState>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/history`,
+  );
+}
+
 export async function importDataset(
   file: File,
   datasetName?: string,
@@ -106,6 +122,100 @@ export async function deleteEpisode(episodeId: string): Promise<EpisodeStatusRes
 export async function restoreEpisode(episodeId: string): Promise<EpisodeStatusResult> {
   return requestJson<EpisodeStatusResult>(
     `/api/episodes/${encodeURIComponent(episodeId)}/restore`,
+    { method: "POST" },
+  );
+}
+
+export async function trimEpisode(
+  episodeId: string,
+  startFrame: number,
+  endFrame: number,
+): Promise<EditMutationResult> {
+  return requestJson<EditMutationResult>(
+    `/api/episodes/${encodeURIComponent(episodeId)}/trim`,
+    jsonRequestInit("PATCH", { start_frame: startFrame, end_frame: endFrame }),
+  );
+}
+
+export async function resetEpisodeTrim(episodeId: string): Promise<EditMutationResult> {
+  return requestJson<EditMutationResult>(
+    `/api/episodes/${encodeURIComponent(episodeId)}/trim/reset`,
+    { method: "POST" },
+  );
+}
+
+export async function updateEpisodeTask(
+  episodeId: string,
+  taskText: string,
+): Promise<EditMutationResult> {
+  return requestJson<EditMutationResult>(
+    `/api/episodes/${encodeURIComponent(episodeId)}/task`,
+    jsonRequestInit("PATCH", { task_text: taskText }),
+  );
+}
+
+export async function splitEpisode(
+  episodeId: string,
+  splitAtFrame: number,
+): Promise<EditMutationResult> {
+  return requestJson<EditMutationResult>(
+    `/api/episodes/${encodeURIComponent(episodeId)}/split`,
+    jsonRequestInit("POST", { split_at_frame: splitAtFrame }),
+  );
+}
+
+export async function mergeEpisodes(
+  datasetId: string,
+  episodeIds: string[],
+): Promise<EditMutationResult> {
+  return requestJson<EditMutationResult>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/episodes/merge`,
+    jsonRequestInit("POST", { episode_ids: episodeIds }),
+  );
+}
+
+export async function reorderEpisodeClips(
+  episodeId: string,
+  clipIndices: number[],
+): Promise<EditMutationResult> {
+  return requestJson<EditMutationResult>(
+    `/api/episodes/${encodeURIComponent(episodeId)}/clips/reorder`,
+    jsonRequestInit("PATCH", { clip_indices: clipIndices }),
+  );
+}
+
+export async function unmergeClip(
+  episodeId: string,
+  clipIndex: number,
+): Promise<EditMutationResult> {
+  return requestJson<EditMutationResult>(
+    `/api/episodes/${encodeURIComponent(episodeId)}/clips/unmerge`,
+    jsonRequestInit("POST", { clip_index: clipIndex }),
+  );
+}
+
+export async function undoEdit(
+  datasetId: string,
+  preferredEpisodeId?: string,
+): Promise<EditMutationResult> {
+  const query = preferredEpisodeId
+    ? `?episode_id=${encodeURIComponent(preferredEpisodeId)}`
+    : "";
+  return requestJson<EditMutationResult>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/undo${query}`,
+    { method: "POST" },
+  );
+}
+
+export async function redoEdit(
+  datasetId: string,
+  preferredEpisodeId?: string,
+): Promise<EditMutationResult> {
+  const query = preferredEpisodeId
+    ? `?episode_id=${encodeURIComponent(preferredEpisodeId)}`
+    : "";
+  return requestJson<EditMutationResult>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/redo${query}`,
     { method: "POST" },
   );
 }

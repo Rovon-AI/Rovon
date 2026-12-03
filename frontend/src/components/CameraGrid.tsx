@@ -1,33 +1,29 @@
 "use client";
 
+import { Loader2 } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { getVideoStreamUrl } from "@/lib/api";
-import type { EpisodeVideoSegment } from "@/types/ticklab";
+import { buildVersionedStreamUrl } from "@/lib/clipPlayback";
+import type { ResolvedClipCamera } from "@/types/ticklab";
 
 interface CameraGridProps {
-  cameras: EpisodeVideoSegment[];
+  cameras: ResolvedClipCamera[];
+  isLoadingMetadata: boolean;
+  isWaitingForSyncBarrier: boolean;
   cacheVersion: number;
   registerVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
   unregisterVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
-  onVideoLoaded: (cameraKey: string) => void;
+  onVideoReady: (cameraKey: string, streamUrl: string) => void;
 }
 
 interface CameraVideoTileProps {
-  camera: EpisodeVideoSegment;
+  camera: ResolvedClipCamera;
   streamUrl: string;
   registerVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
   unregisterVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
-  onVideoLoaded: (cameraKey: string) => void;
+  onVideoReady: (cameraKey: string, streamUrl: string) => void;
 }
 
-function buildStreamUrl(streamPath: string, cacheVersion: number): string {
-  const baseUrl = getVideoStreamUrl(streamPath);
-  if (cacheVersion <= 0) {
-    return baseUrl;
-  }
-  const separator = baseUrl.includes("?") ? "&" : "?";
-  return `${baseUrl}${separator}v=${cacheVersion}`;
-}
+const SKELETON_PLACEHOLDER_COUNT = 2;
 
 function getGridContainerClass(cameraCount: number): string {
   if (cameraCount <= 1) {
@@ -54,9 +50,11 @@ function CameraVideoTile({
   streamUrl,
   registerVideoRef,
   unregisterVideoRef,
-  onVideoLoaded,
+  onVideoReady,
 }: CameraVideoTileProps) {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const currentStreamUrlRef = useRef<string>(streamUrl);
+  currentStreamUrlRef.current = streamUrl;
 
   useEffect(() => {
     const video = localVideoRef.current;
@@ -66,6 +64,9 @@ function CameraVideoTile({
     registerVideoRef(camera.camera_key, video);
     return () => {
       unregisterVideoRef(camera.camera_key, video);
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
     };
   }, [camera.camera_key, registerVideoRef, unregisterVideoRef]);
 
@@ -74,16 +75,14 @@ function CameraVideoTile({
     if (!video) {
       return;
     }
+    // Only reload when switching physical MP4 shards; clips in the same MP4 seek in place.
     if (video.getAttribute("src") !== streamUrl) {
       video.setAttribute("src", streamUrl);
       video.load();
+    } else if (video.readyState >= 2) {
+      onVideoReady(camera.camera_key, streamUrl);
     }
-    return () => {
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
-    };
-  }, [streamUrl]);
+  }, [camera.camera_key, streamUrl, onVideoReady]);
 
   return (
     <div className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white">
@@ -102,10 +101,10 @@ function CameraVideoTile({
       <div className="relative flex aspect-video items-center justify-center bg-slate-900">
         <video
           ref={localVideoRef}
-          preload="metadata"
+          preload="auto"
           playsInline
           muted
-          onLoadedMetadata={() => onVideoLoaded(camera.camera_key)}
+          onLoadedData={() => onVideoReady(camera.camera_key, currentStreamUrlRef.current)}
           className="h-full w-full object-contain"
         />
       </div>
@@ -115,11 +114,37 @@ function CameraVideoTile({
 
 export function CameraGrid({
   cameras,
+  isLoadingMetadata,
+  isWaitingForSyncBarrier,
   cacheVersion,
   registerVideoRef,
   unregisterVideoRef,
-  onVideoLoaded,
+  onVideoReady,
 }: CameraGridProps) {
+  // Stage 1: Delay <video> mounting until episode metadata resolves to avoid aborting stale streams.
+  if (isLoadingMetadata) {
+    return (
+      <div className="flex flex-1 min-h-0 items-center justify-center overflow-y-auto bg-slate-50 p-6">
+        <div className={getGridContainerClass(SKELETON_PLACEHOLDER_COUNT)}>
+          {Array.from({ length: SKELETON_PLACEHOLDER_COUNT }).map((_, idx) => (
+            <div
+              key={idx}
+              className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white"
+            >
+              <div className="flex h-8 items-center justify-between border-b border-slate-100 px-3">
+                <div className="h-3 w-24 animate-pulse rounded bg-slate-200" />
+                <div className="h-3 w-14 animate-pulse rounded bg-slate-100" />
+              </div>
+              <div className="flex aspect-video items-center justify-center bg-slate-100">
+                <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   if (cameras.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center bg-slate-50 p-6">
@@ -131,18 +156,25 @@ export function CameraGrid({
   }
 
   return (
-    <div className="flex flex-1 min-h-0 items-center justify-center overflow-y-auto bg-slate-50 p-6">
+    <div className="relative flex flex-1 min-h-0 items-center justify-center overflow-y-auto bg-slate-50 p-6">
+      {isWaitingForSyncBarrier && (
+        <div className="absolute right-4 top-4 z-10 flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-3 py-1 text-xs font-medium text-slate-700 shadow-sm">
+          <Loader2 className="h-3 w-3 animate-spin text-blue-600" />
+          <span>Syncing clip...</span>
+        </div>
+      )}
+
       <div className={getGridContainerClass(cameras.length)}>
         {cameras.map((cam) => {
-          const streamUrl = buildStreamUrl(cam.stream_url, cacheVersion);
+          const streamUrl = buildVersionedStreamUrl(cam.stream_url, cacheVersion);
           return (
             <CameraVideoTile
-              key={`${cam.camera_key}:${streamUrl}`}
+              key={cam.camera_key}
               camera={cam}
               streamUrl={streamUrl}
               registerVideoRef={registerVideoRef}
               unregisterVideoRef={unregisterVideoRef}
-              onVideoLoaded={onVideoLoaded}
+              onVideoReady={onVideoReady}
             />
           );
         })}

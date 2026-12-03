@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import os
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 from sqlalchemy import (
     Boolean,
+    DateTime,
     Double,
     Engine,
     ForeignKey,
@@ -20,6 +24,8 @@ from sqlalchemy import (
     create_engine,
     false,
 )
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
@@ -146,6 +152,18 @@ class Dataset(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    curated_episodes: Mapped[list[CuratedEpisode]] = relationship(
+        "CuratedEpisode",
+        back_populates="dataset",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    edit_histories: Mapped[list[EditHistory]] = relationship(
+        "EditHistory",
+        back_populates="dataset",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
 
 class Episode(Base):
@@ -182,6 +200,76 @@ class Episode(Base):
     )
 
     dataset: Mapped[Dataset] = relationship("Dataset", back_populates="episodes")
+
+
+class CuratedEpisode(Base):
+    """Layer-2 curated episode referencing ordered inclusive clips of source episodes.
+
+    Why 2-layer separation: ``episodes`` stays an immutable mirror of on-disk Parquet/MP4
+    shards during rescans, while ``curated_episodes`` stores non-destructive Trim, Split,
+    Merge, Task, and Delete edits with 1:1 correspondence to the sidebar and exported ZIP.
+    """
+
+    __tablename__ = "curated_episodes"
+    __table_args__ = (
+        Index("idx_curated_episodes_dataset_order", "dataset_id", "display_order"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    dataset_id: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey("datasets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    task_text: Mapped[str] = mapped_column(Text, nullable=False)
+    clips: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    is_deleted: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+
+    dataset: Mapped[Dataset] = relationship("Dataset", back_populates="curated_episodes")
+
+
+class EditHistory(Base):
+    """Dataset-level snapshot stack enabling bounded Undo/Redo across curation edits."""
+
+    __tablename__ = "edit_histories"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "step_index", name="uq_edit_histories_dataset_step"),
+        Index("idx_edit_histories_dataset_current", "dataset_id", "is_current"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    dataset_id: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey("datasets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    step_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    action_label: Mapped[str] = mapped_column(Text, nullable=False)
+    snapshot: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    is_current: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+
+    dataset: Mapped[Dataset] = relationship("Dataset", back_populates="edit_histories")
 
 
 def get_engine(database_url: str | None = None) -> Engine:
@@ -234,6 +322,16 @@ def get_session(database_url: str | None = None) -> Iterator[Session]:
         raise
     finally:
         session.close()
+
+
+@contextmanager
+def session_scope(session: Session | None = None) -> Iterator[Session]:
+    """Reuse an injected SQLAlchemy Session or open a short-lived transactional session."""
+    if session is not None:
+        yield session
+        return
+    with get_session() as db:
+        yield db
 
 
 def get_db() -> Iterator[Session]:
