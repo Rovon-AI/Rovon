@@ -251,6 +251,6 @@ TickLab's application codebase (the FastAPI backend, PostgreSQL/SQLAlchemy index
 
 The following third-party UI primitive components are vendored in the repository:
 
-- **`frontend/src/components/ui/`** (`accordion.tsx`, `alert-dialog.tsx`, `badge.tsx`, `button.tsx`, `checkbox.tsx`, `dialog.tsx`, `input.tsx`, `popover.tsx`, `switch.tsx`, `tabs.tsx`) and base theme CSS variables in **`frontend/src/app/globals.css`**:
+- **`frontend/src/components/ui/`** (`accordion.tsx`, `alert-dialog.tsx`, `badge.tsx`, `button.tsx`, `checkbox.tsx`, `dialog.tsx`, `input.tsx`, `popover.tsx`, `switch.tsx`, `tabs.tsx`, `tooltip.tsx`) and base theme CSS variables in **`frontend/src/app/globals.css`**:
   - Generated via **[shadcn/ui](https://ui.shadcn.com/)** (MIT License).
   - Built on **[@base-ui/react](https://base-ui.com/)** (MIT License), **[Tailwind CSS](https://tailwindcss.com/)** (MIT License), **[class-variance-authority](https://cva.style/)** (Apache-2.0 License), and **[lucide-react](https://lucide.dev/)** (ISC License).

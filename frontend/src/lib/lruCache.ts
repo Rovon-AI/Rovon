@@ -14,6 +14,14 @@ export class LruCache<K, V> {
     return this.entries.size;
   }
 
+  has(key: K): boolean {
+    return this.entries.has(key);
+  }
+
+  keys(): K[] {
+    return Array.from(this.entries.keys());
+  }
+
   get(key: K): V | undefined {
     const existing = this.entries.get(key);
     if (existing === undefined) {
