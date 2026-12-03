@@ -260,10 +260,13 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
         self.assertFalse(json.loads(hist_body)["can_undo"])
 
         # 2. Trim ep0 to inclusive [4, 15] -> 12 frames; check preview starts at frame 4.
-        st, _, _ = self.request(
+        st, _, body_trim = self.request(
             "PATCH", f"/api/episodes/{ep0_id}/trim", json_body={"start_frame": 4, "end_frame": 15}
         )
         self.assertEqual(st, 200)
+        trim_res = json.loads(body_trim)
+        self.assertIsNotNone(trim_res["episode_detail"])
+        self.assertEqual(trim_res["episode_detail"]["length"], 12)
         st_det, _, body_det = self.request("GET", f"/api/episodes/{ep0_id}")
         self.assertEqual(st_det, 200)
         det = json.loads(body_det)
@@ -281,6 +284,8 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
         self.assertEqual(st_split, 200)
         split_res = json.loads(body_split)
         part1_id, part2_id = split_res["affected_episode_ids"]
+        self.assertEqual(split_res["selected_episode_id"], part2_id)
+        self.assertEqual(split_res["episode_detail"]["length"], 7)
         eps_after_split = self._list_episodes()
         self.assertEqual([ep["length"] for ep in eps_after_split], [5, 7, 25, 18])
 
