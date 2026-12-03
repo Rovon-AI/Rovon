@@ -1,7 +1,22 @@
 "use client";
 
-import { ChevronDown, ChevronRight, RotateCcw, Trash2 } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  RotateCcw,
+  Scissors,
+  Trash2,
+  Unlink,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,6 +30,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type {
   AxisGroupInfo,
   EpisodeDetail,
@@ -22,17 +39,24 @@ import type {
   ParquetColumnInfo,
 } from "@/types/ticklab";
 
-type InspectorTab = "overview" | "data";
+type InspectorTab = "overview" | "data" | "edit";
 
 const MAX_ARRAY_PREVIEW_ITEMS = 4;
 
 interface InspectorPaneProps {
   episode: EpisodeDetail | null;
+  currentFrame: number;
   isLoading: boolean;
   isMutating: boolean;
   confirmBeforeDelete: boolean;
   onDeleteEpisode: (episodeId: string) => void;
   onRestoreEpisode: (episodeId: string) => void;
+  onTrimEpisode: (episodeId: string, startFrame: number, endFrame: number) => void;
+  onResetTrim: (episodeId: string) => void;
+  onUpdateTask: (episodeId: string, taskText: string) => void;
+  onSplitEpisode: (episodeId: string, splitAtFrame: number) => void;
+  onReorderClips: (episodeId: string, clipIndices: number[]) => void;
+  onUnmergeClip: (episodeId: string, clipIndex: number) => void;
 }
 
 function formatCellValue(value: ParquetCellValue): string {
@@ -111,7 +135,7 @@ function EpisodeLifecycleSection({
 }) {
   if (episode.is_deleted) {
     return (
-      <section className="rounded-md border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+      <section className="space-y-2.5 rounded-md border border-slate-200 bg-slate-50 p-3">
         <div className="flex items-center justify-between gap-2">
           <Badge variant="outline" className="border-slate-300 bg-white text-slate-600">
             Marked as Deleted
@@ -381,62 +405,355 @@ function DataTab({
   );
 }
 
+function EditTab({
+  episode,
+  currentFrame,
+  isMutating,
+  onTrimEpisode,
+  onResetTrim,
+  onUpdateTask,
+  onSplitEpisode,
+  onReorderClips,
+  onUnmergeClip,
+}: {
+  episode: EpisodeDetail;
+  currentFrame: number;
+  isMutating: boolean;
+  onTrimEpisode: (episodeId: string, startFrame: number, endFrame: number) => void;
+  onResetTrim: (episodeId: string) => void;
+  onUpdateTask: (episodeId: string, taskText: string) => void;
+  onSplitEpisode: (episodeId: string, splitAtFrame: number) => void;
+  onReorderClips: (episodeId: string, clipIndices: number[]) => void;
+  onUnmergeClip: (episodeId: string, clipIndex: number) => void;
+}) {
+  const maxFrame = Math.max(0, episode.length - 1);
+  const [inFrame, setInFrame] = useState<number>(0);
+  const [outFrame, setOutFrame] = useState<number>(maxFrame);
+  const [taskDraft, setTaskDraft] = useState<string>(episode.task_summary);
+  const [openSections, setOpenSections] = useState<string[]>(() =>
+    episode.clips.length >= 2 ? ["trim", "task", "clips"] : ["trim", "task"],
+  );
+
+  useEffect(() => {
+    setInFrame(0);
+    setOutFrame(Math.max(0, episode.length - 1));
+    setTaskDraft(episode.task_summary);
+    setOpenSections((prev) => {
+      if (episode.clips.length >= 2 && !prev.includes("clips")) {
+        return [...prev, "clips"];
+      }
+      return prev;
+    });
+  }, [episode.id, episode.length, episode.task_summary, episode.clips.length]);
+
+  const canApplyTrim =
+    !isMutating && inFrame >= 0 && outFrame >= inFrame && outFrame <= maxFrame;
+  const canSplit = !isMutating && currentFrame >= 1 && currentFrame <= maxFrame;
+  const canSaveTask = !isMutating && taskDraft.trim().length > 0;
+
+  const moveClip = (index: number, delta: number) => {
+    const target = index + delta;
+    if (target < 0 || target >= episode.clips.length) {
+      return;
+    }
+    const order = episode.clips.map((_, idx) => idx);
+    [order[index], order[target]] = [order[target], order[index]];
+    onReorderClips(episode.id, order);
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto px-4 py-2">
+      <Accordion
+        multiple
+        value={openSections}
+        onValueChange={(val) => setOpenSections(val.map(String))}
+      >
+        <AccordionItem value="trim">
+          <AccordionTrigger>
+            <div className="flex items-center gap-2">
+              <span>Trim</span>
+              {episode.is_trimmed && (
+                <Badge
+                  variant="outline"
+                  className="border-blue-200 bg-blue-50 px-1.5 py-0 text-[10px] text-blue-700"
+                >
+                  Trimmed
+                </Badge>
+              )}
+            </div>
+          </AccordionTrigger>
+          <AccordionContent className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="block text-[11px] text-slate-500">In Frame</label>
+                <Input
+                  type="number"
+                  min={0}
+                  max={maxFrame}
+                  value={inFrame}
+                  disabled={isMutating}
+                  onChange={(e) => setInFrame(Number(e.target.value))}
+                  className="h-8 border-slate-200 bg-slate-50 font-mono text-xs tabular-nums"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={isMutating}
+                  onClick={() => setInFrame(currentFrame)}
+                  className="w-full border-slate-200 bg-white text-[11px] text-slate-600"
+                >
+                  Set In (#{currentFrame})
+                </Button>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-[11px] text-slate-500">Out Frame</label>
+                <Input
+                  type="number"
+                  min={0}
+                  max={maxFrame}
+                  value={outFrame}
+                  disabled={isMutating}
+                  onChange={(e) => setOutFrame(Number(e.target.value))}
+                  className="h-8 border-slate-200 bg-slate-50 font-mono text-xs tabular-nums"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={isMutating}
+                  onClick={() => setOutFrame(currentFrame)}
+                  className="w-full border-slate-200 bg-white text-[11px] text-slate-600"
+                >
+                  Set Out (#{currentFrame})
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                disabled={!canApplyTrim}
+                onClick={() => onTrimEpisode(episode.id, inFrame, outFrame)}
+                className="h-8 flex-1 bg-blue-600 text-xs text-white hover:bg-blue-700"
+              >
+                Apply Trim ({Math.max(0, outFrame - inFrame + 1)}f)
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isMutating || !episode.is_trimmed}
+                onClick={() => onResetTrim(episode.id)}
+                title="Reset all clips to full source frame range"
+                className="h-8 border-slate-200 bg-white text-xs text-slate-700"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset</span>
+              </Button>
+            </div>
+          </AccordionContent>
+        </AccordionItem>
+
+        <AccordionItem value="task">
+          <AccordionTrigger>Task</AccordionTrigger>
+          <AccordionContent className="space-y-2.5">
+            <Input
+              type="text"
+              value={taskDraft}
+              disabled={isMutating}
+              onChange={(e) => setTaskDraft(e.target.value)}
+              placeholder="Enter task instruction..."
+              className="h-8 border-slate-200 bg-slate-50 text-xs text-slate-900 focus-visible:bg-white"
+            />
+            <Button
+              type="button"
+              size="sm"
+              disabled={!canSaveTask || taskDraft.trim() === episode.task_summary}
+              onClick={() => onUpdateTask(episode.id, taskDraft)}
+              className="h-8 w-full bg-slate-900 text-xs text-white hover:bg-slate-800"
+            >
+              Save Task
+            </Button>
+          </AccordionContent>
+        </AccordionItem>
+
+        <AccordionItem value="split">
+          <AccordionTrigger>Split</AccordionTrigger>
+          <AccordionContent className="space-y-2.5">
+            <div className="rounded-md border border-slate-200 bg-slate-50 p-2.5 font-mono text-[11px] text-slate-600">
+              {canSplit ? (
+                <div className="space-y-1">
+                  <div>Part 1: 0 .. {currentFrame - 1} ({currentFrame}f)</div>
+                  <div>
+                    Part 2: {currentFrame} .. {maxFrame} ({episode.length - currentFrame}f)
+                  </div>
+                </div>
+              ) : (
+                <div>Move playhead to frame 1..{maxFrame} to split.</div>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!canSplit}
+              onClick={() => onSplitEpisode(episode.id, currentFrame)}
+              className="h-8 w-full border-slate-200 bg-white text-xs font-medium text-slate-800 hover:bg-slate-100"
+            >
+              <Scissors className="h-3.5 w-3.5" />
+              <span>Split at Frame #{currentFrame} (S)</span>
+            </Button>
+          </AccordionContent>
+        </AccordionItem>
+
+        <AccordionItem value="clips">
+          <AccordionTrigger>
+            <div className="flex items-center gap-2">
+              <span>Clips / Merge</span>
+              <Badge
+                variant="outline"
+                className="border-slate-200 bg-slate-50 px-1.5 py-0 font-mono text-[10px] text-slate-600"
+              >
+                {episode.clips.length}
+              </Badge>
+            </div>
+          </AccordionTrigger>
+          <AccordionContent className="space-y-2">
+            {episode.clips.map((clip, idx) => (
+              <div
+                key={`${clip.source_episode_id}:${clip.clip_index}:${clip.start_frame}:${clip.end_frame}`}
+                className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2"
+              >
+                <div className="min-w-0">
+                  <div className="font-mono text-[11px] font-medium text-slate-900">
+                    Clip #{idx + 1} · Src #{String(clip.source_episode_index).padStart(2, "0")}
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-500">
+                    [{clip.start_frame}..{clip.end_frame}f] ({clip.frame_count}f)
+                  </div>
+                </div>
+
+                {episode.clips.length >= 2 && (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-xs"
+                      disabled={isMutating || idx === 0}
+                      onClick={() => moveClip(idx, -1)}
+                      title="Move clip up"
+                      aria-label={`Move clip ${idx + 1} up`}
+                      className="border-slate-200 bg-white text-slate-600"
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-xs"
+                      disabled={isMutating || idx === episode.clips.length - 1}
+                      onClick={() => moveClip(idx, 1)}
+                      title="Move clip down"
+                      aria-label={`Move clip ${idx + 1} down`}
+                      className="border-slate-200 bg-white text-slate-600"
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-xs"
+                      disabled={isMutating}
+                      onClick={() => onUnmergeClip(episode.id, idx)}
+                      title="Extract clip into a separate episode"
+                      aria-label={`Unmerge clip ${idx + 1}`}
+                      className="border-slate-200 bg-white text-slate-600 hover:text-rose-600"
+                    >
+                      <Unlink className="h-3 w-3" />
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
+    </div>
+  );
+}
+
 export function InspectorPane({
   episode,
+  currentFrame,
   isLoading,
   isMutating,
   confirmBeforeDelete,
   onDeleteEpisode,
   onRestoreEpisode,
+  onTrimEpisode,
+  onResetTrim,
+  onUpdateTask,
+  onSplitEpisode,
+  onReorderClips,
+  onUnmergeClip,
 }: InspectorPaneProps) {
   const [activeTab, setActiveTab] = useState<InspectorTab>("overview");
 
   return (
     <aside className="flex h-full w-80 shrink-0 flex-col border-l border-slate-200 bg-white">
-      <div className="flex h-10 shrink-0 items-center gap-6 border-b border-slate-200 px-4">
-        <button
-          type="button"
-          onClick={() => setActiveTab("overview")}
-          className={`flex h-full items-center border-b-2 text-xs font-medium transition-colors ${
-            activeTab === "overview"
-              ? "border-blue-600 text-blue-600"
-              : "border-transparent text-slate-500 hover:text-slate-900"
-          }`}
-        >
-          Overview
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("data")}
-          className={`flex h-full items-center border-b-2 text-xs font-medium transition-colors ${
-            activeTab === "data"
-              ? "border-blue-600 text-blue-600"
-              : "border-transparent text-slate-500 hover:text-slate-900"
-          }`}
-        >
-          Data
-        </button>
-      </div>
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value as InspectorTab)}
+      >
+        <TabsList>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="data">Data</TabsTrigger>
+          <TabsTrigger value="edit">Edit</TabsTrigger>
+        </TabsList>
 
-      {isLoading ? (
-        <div className="flex flex-1 items-center justify-center text-xs text-slate-500">
-          Loading inspector...
-        </div>
-      ) : !episode ? (
-        <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-slate-500">
-          Select an episode to inspect metadata and Parquet rows
-        </div>
-      ) : activeTab === "overview" ? (
-        <OverviewTab
-          episode={episode}
-          isMutating={isMutating}
-          confirmBeforeDelete={confirmBeforeDelete}
-          onDeleteEpisode={onDeleteEpisode}
-          onRestoreEpisode={onRestoreEpisode}
-        />
-      ) : (
-        <DataTab columns={episode.parquet_columns} rows={episode.preview_rows} />
-      )}
+        {isLoading ? (
+          <div className="flex flex-1 items-center justify-center text-xs text-slate-500">
+            Loading inspector...
+          </div>
+        ) : !episode ? (
+          <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-slate-500">
+            Select an episode to inspect metadata and edit clips
+          </div>
+        ) : (
+          <>
+            <TabsContent value="overview">
+              <OverviewTab
+                episode={episode}
+                isMutating={isMutating}
+                confirmBeforeDelete={confirmBeforeDelete}
+                onDeleteEpisode={onDeleteEpisode}
+                onRestoreEpisode={onRestoreEpisode}
+              />
+            </TabsContent>
+
+            <TabsContent value="data">
+              <DataTab columns={episode.parquet_columns} rows={episode.preview_rows} />
+            </TabsContent>
+
+            <TabsContent value="edit">
+              <EditTab
+                episode={episode}
+                currentFrame={currentFrame}
+                isMutating={isMutating}
+                onTrimEpisode={onTrimEpisode}
+                onResetTrim={onResetTrim}
+                onUpdateTask={onUpdateTask}
+                onSplitEpisode={onSplitEpisode}
+                onReorderClips={onReorderClips}
+                onUnmergeClip={onUnmergeClip}
+              />
+            </TabsContent>
+          </>
+        )}
+      </Tabs>
     </aside>
   );
 }

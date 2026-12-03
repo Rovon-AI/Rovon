@@ -1,4 +1,4 @@
-"""Pydantic API schemas for TickLab backend responses."""
+"""Pydantic API schemas for TickLab backend responses and curation requests."""
 
 from __future__ import annotations
 
@@ -46,6 +46,65 @@ class EpisodeVideoSegment(BaseModel):
     stream_url: str
 
 
+class ClipItem(BaseModel):
+    """Inclusive closed frame range ``[start_frame, end_frame]`` inside one source episode."""
+
+    source_episode_id: str
+    start_frame: int
+    end_frame: int
+
+
+class ResolvedClipCamera(BaseModel):
+    """Resolved physical MP4 shard and clamped timestamps for one camera inside a clip."""
+
+    camera_key: str
+    label: str
+    chunk_index: int
+    file_index: int
+    relative_path: str
+    from_timestamp: float
+    to_timestamp: float
+    source_from_timestamp: float
+    source_to_timestamp: float
+    width: int | None = None
+    height: int | None = None
+    fps: float | None = None
+    codec: str | None = None
+    stream_url: str
+
+
+class ResolvedClipItem(BaseModel):
+    """Curated clip resolved with global timeline offsets and per-camera stream URLs."""
+
+    clip_index: int
+    source_episode_id: str
+    source_episode_index: int
+    source_total_frames: int
+    start_frame: int
+    end_frame: int
+    frame_count: int
+    timeline_start_frame: int
+    timeline_end_frame: int
+    fps: int
+    chunk_index: int
+    file_index: int
+    from_timestamp: float
+    to_timestamp: float
+    cameras: list[ResolvedClipCamera] = Field(default_factory=list)
+
+
+class EditHistoryState(BaseModel):
+    """Current Undo/Redo availability and step metadata for a dataset."""
+
+    can_undo: bool = False
+    can_redo: bool = False
+    current_step: int = 0
+    total_steps: int = 0
+    current_action_label: str | None = None
+    undo_label: str | None = None
+    redo_label: str | None = None
+
+
 class DatasetSummary(BaseModel):
     """Summary representation of an indexed LeRobot v3.0+ dataset."""
 
@@ -65,16 +124,21 @@ class DatasetSummary(BaseModel):
 
 
 class EpisodeSummary(BaseModel):
-    """Lightweight episode entry displayed in the navigation sidebar."""
+    """Lightweight curated episode entry displayed in the navigation sidebar."""
 
     id: str
     dataset_id: str
+    display_order: int
     episode_index: int
     length: int
     duration_s: float
     tasks: list[str] = Field(default_factory=list)
     task_summary: str
     is_deleted: bool = False
+    clip_count: int = 1
+    is_trimmed: bool = False
+    is_merged: bool = False
+    is_edited: bool = False
 
 
 class ParquetColumnInfo(BaseModel):
@@ -84,11 +148,12 @@ class ParquetColumnInfo(BaseModel):
     arrow_type: str
 
 
-class EpisodeDetail(BaseModel):
-    """Full episode inspection payload: metadata, video segments, and Parquet preview."""
+class CuratedEpisodeDetail(BaseModel):
+    """Full curated episode payload: resolved clips, camera segments, Parquet preview & history."""
 
     id: str
     dataset_id: str
+    display_order: int
     episode_index: int
     robot_type: str | None = None
     fps: int
@@ -97,25 +162,76 @@ class EpisodeDetail(BaseModel):
     tasks: list[str] = Field(default_factory=list)
     task_summary: str
     is_deleted: bool = False
-    data_chunk_index: int
-    data_file_index: int
-    data_relative_path: str
-    dataset_from_index: int
-    dataset_to_index: int
+    clips: list[ResolvedClipItem] = Field(default_factory=list)
+    clip_boundaries: list[int] = Field(default_factory=list)
+    is_trimmed: bool = False
+    is_merged: bool = False
     cameras: list[EpisodeVideoSegment] = Field(default_factory=list)
     state_info: AxisGroupInfo | None = None
     action_info: AxisGroupInfo | None = None
     parquet_columns: list[ParquetColumnInfo] = Field(default_factory=list)
     preview_rows: list[dict[str, object]] = Field(default_factory=list)
+    history: EditHistoryState = Field(default_factory=EditHistoryState)
+
+
+EpisodeDetail = CuratedEpisodeDetail
 
 
 class EpisodeStatusResult(BaseModel):
-    """Response returned when soft-deleting or restoring an episode."""
+    """Response returned when soft-deleting or restoring a curated episode."""
 
     id: str
     dataset_id: str
     episode_index: int
     is_deleted: bool
+    history: EditHistoryState | None = None
+
+
+class TrimEpisodeRequest(BaseModel):
+    """Inclusive logical frame range ``[start_frame, end_frame]`` to keep."""
+
+    start_frame: int = Field(ge=0)
+    end_frame: int = Field(ge=0)
+
+
+class UpdateTaskRequest(BaseModel):
+    """Updated natural-language task instruction for a curated episode."""
+
+    task_text: str
+
+
+class SplitEpisodeRequest(BaseModel):
+    """Zero-based logical frame index where the second part begins."""
+
+    split_at_frame: int = Field(ge=1)
+
+
+class MergeEpisodesRequest(BaseModel):
+    """Ordered list of 2+ curated episode IDs to concatenate into one episode."""
+
+    episode_ids: list[str] = Field(min_length=2)
+
+
+class ReorderClipsRequest(BaseModel):
+    """Permutation of current clip indices ``[0..N-1]``."""
+
+    clip_indices: list[int] = Field(min_length=1)
+
+
+class UnmergeClipRequest(BaseModel):
+    """Zero-based clip index to extract into its own curated episode."""
+
+    clip_index: int = Field(ge=0)
+
+
+class EditMutationResult(BaseModel):
+    """Response returned after any curation mutation, Undo, or Redo."""
+
+    dataset_id: str
+    action_label: str
+    affected_episode_ids: list[str] = Field(default_factory=list)
+    selected_episode_id: str | None = None
+    history: EditHistoryState
 
 
 class ImportDatasetResult(BaseModel):

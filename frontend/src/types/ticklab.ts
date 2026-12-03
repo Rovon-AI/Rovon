@@ -42,6 +42,57 @@ export interface EpisodeVideoSegment {
   stream_url: string;
 }
 
+export interface ClipSegment {
+  source_episode_id: string;
+  start_frame: number;
+  end_frame: number;
+}
+
+export interface ResolvedClipCamera {
+  camera_key: string;
+  label: string;
+  chunk_index: number;
+  file_index: number;
+  relative_path: string;
+  from_timestamp: number;
+  to_timestamp: number;
+  source_from_timestamp: number;
+  source_to_timestamp: number;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  codec: string | null;
+  stream_url: string;
+}
+
+export interface ResolvedClip {
+  clip_index: number;
+  source_episode_id: string;
+  source_episode_index: number;
+  source_total_frames: number;
+  start_frame: number;
+  end_frame: number;
+  frame_count: number;
+  timeline_start_frame: number;
+  timeline_end_frame: number;
+  fps: number;
+  chunk_index: number;
+  file_index: number;
+  from_timestamp: number;
+  to_timestamp: number;
+  cameras: ResolvedClipCamera[];
+}
+
+export interface EditHistoryState {
+  can_undo: boolean;
+  can_redo: boolean;
+  current_step: number;
+  total_steps: number;
+  current_action_label: string | null;
+  undo_label: string | null;
+  redo_label: string | null;
+}
+
 export interface DatasetSummary {
   id: string;
   codebase_version: string;
@@ -61,13 +112,20 @@ export interface DatasetSummary {
 export interface EpisodeSummary {
   id: string;
   dataset_id: string;
+  display_order: number;
   episode_index: number;
   length: number;
   duration_s: number;
   tasks: string[];
   task_summary: string;
   is_deleted: boolean;
+  clip_count: number;
+  is_trimmed: boolean;
+  is_merged: boolean;
+  is_edited: boolean;
 }
+
+export type CuratedEpisodeSummary = EpisodeSummary;
 
 export interface ParquetColumnInfo {
   name: string;
@@ -77,6 +135,7 @@ export interface ParquetColumnInfo {
 export interface EpisodeDetail {
   id: string;
   dataset_id: string;
+  display_order: number;
   episode_index: number;
   robot_type: string | null;
   fps: number;
@@ -85,23 +144,34 @@ export interface EpisodeDetail {
   tasks: string[];
   task_summary: string;
   is_deleted: boolean;
-  data_chunk_index: number;
-  data_file_index: number;
-  data_relative_path: string;
-  dataset_from_index: number;
-  dataset_to_index: number;
+  clips: ResolvedClip[];
+  clip_boundaries: number[];
+  is_trimmed: boolean;
+  is_merged: boolean;
   cameras: EpisodeVideoSegment[];
   state_info: AxisGroupInfo | null;
   action_info: AxisGroupInfo | null;
   parquet_columns: ParquetColumnInfo[];
   preview_rows: ParquetPreviewRow[];
+  history: EditHistoryState;
 }
+
+export type CuratedEpisodeDetail = EpisodeDetail;
 
 export interface EpisodeStatusResult {
   id: string;
   dataset_id: string;
   episode_index: number;
   is_deleted: boolean;
+  history?: EditHistoryState | null;
+}
+
+export interface EditMutationResult {
+  dataset_id: string;
+  action_label: string;
+  affected_episode_ids: string[];
+  selected_episode_id: string | null;
+  history: EditHistoryState;
 }
 
 export interface ImportDatasetResult {
