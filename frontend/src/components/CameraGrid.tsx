@@ -1,12 +1,13 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { memo, useEffect, useRef } from "react";
+import { memo, useCallback, useEffect, useRef } from "react";
 import {
   applyAutoplayVideoAttributes,
   buildVersionedStreamUrl,
   SEEK_SYNC_TOLERANCE_S,
   VIDEO_READY_STATE_CURRENT_DATA,
+  VIDEO_READY_STATE_METADATA,
 } from "@/lib/clipPlayback";
 import type { PlaybackStore } from "@/lib/playbackStore";
 import type { CameraInfo, ResolvedClip } from "@/types/ticklab";
@@ -57,8 +58,27 @@ const CameraVideoTile = memo(function CameraVideoTile({
   playbackStore,
 }: CameraVideoTileProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pendingSeekTimeRef = useRef<number | null>(null);
   const currentStreamUrlRef = useRef<string>(streamUrl);
   currentStreamUrlRef.current = streamUrl;
+
+  const requestCoalescedSeek = useCallback((targetTime: number) => {
+    const video = videoRef.current;
+    if (!video) {
+      return;
+    }
+    if (video.readyState < VIDEO_READY_STATE_METADATA || video.seeking) {
+      // Coalesce rapid seeks so intermediate targets are skipped until seeked fires.
+      pendingSeekTimeRef.current = targetTime;
+      return;
+    }
+    if (Math.abs(video.currentTime - targetTime) <= SEEK_SYNC_TOLERANCE_S) {
+      pendingSeekTimeRef.current = null;
+      return;
+    }
+    pendingSeekTimeRef.current = null;
+    video.currentTime = targetTime;
+  }, []);
 
   // Register this fixed per-camera <video> element once for the lifetime of the dataset.
   useEffect(() => {
@@ -66,23 +86,32 @@ const CameraVideoTile = memo(function CameraVideoTile({
     if (!video) {
       return;
     }
-    playbackStore.registerVideo(cameraInfo.key, video);
+    playbackStore.registerVideo(cameraInfo.key, {
+      video,
+      requestSeek: requestCoalescedSeek,
+      hasPendingSeek: () => pendingSeekTimeRef.current !== null,
+      clearPendingSeek: () => {
+        pendingSeekTimeRef.current = null;
+      },
+    });
     return () => {
+      pendingSeekTimeRef.current = null;
       playbackStore.unregisterVideo(cameraInfo.key, video);
       video.pause();
       video.removeAttribute("src");
       video.load();
     };
-  }, [cameraInfo.key, playbackStore]);
+  }, [cameraInfo.key, playbackStore, requestCoalescedSeek]);
 
   // Only swap video.src and reload when crossing to a different physical MP4 shard;
-  // episodes inside the same shard reuse the live decoder via currentTime seek alone.
+  // episodes inside the same shard reuse the live decoder via coalesced currentTime seeks.
   useEffect(() => {
     const video = videoRef.current;
     if (!video) {
       return;
     }
     if (!streamUrl) {
+      pendingSeekTimeRef.current = null;
       if (video.hasAttribute("src")) {
         video.pause();
         video.removeAttribute("src");
@@ -92,6 +121,7 @@ const CameraVideoTile = memo(function CameraVideoTile({
     }
 
     if (video.getAttribute("src") !== streamUrl) {
+      pendingSeekTimeRef.current = null;
       video.setAttribute("src", streamUrl);
       video.load();
       return;
@@ -108,9 +138,11 @@ const CameraVideoTile = memo(function CameraVideoTile({
       return;
     }
     applyAutoplayVideoAttributes(video);
-    const expectedTime = playbackStore.getExpectedTimeForCamera(cameraInfo.key);
-    if (expectedTime !== null && Math.abs(video.currentTime - expectedTime) > SEEK_SYNC_TOLERANCE_S) {
-      video.currentTime = expectedTime;
+    const queued =
+      pendingSeekTimeRef.current ?? playbackStore.getExpectedTimeForCamera(cameraInfo.key);
+    pendingSeekTimeRef.current = null;
+    if (queued !== null && Math.abs(video.currentTime - queued) > SEEK_SYNC_TOLERANCE_S) {
+      video.currentTime = queued;
     }
   };
 
@@ -119,6 +151,19 @@ const CameraVideoTile = memo(function CameraVideoTile({
     if (url) {
       playbackStore.handleCameraReady(cameraInfo.key, url);
     }
+  };
+
+  const handleSeeked = () => {
+    const video = videoRef.current;
+    const queued = pendingSeekTimeRef.current;
+    if (video && queued !== null) {
+      pendingSeekTimeRef.current = null;
+      if (Math.abs(video.currentTime - queued) > SEEK_SYNC_TOLERANCE_S) {
+        video.currentTime = queued;
+        return;
+      }
+    }
+    notifyReady();
   };
 
   return (
@@ -144,7 +189,7 @@ const CameraVideoTile = memo(function CameraVideoTile({
           onLoadedMetadata={handleLoadedMetadata}
           onLoadedData={notifyReady}
           onCanPlay={notifyReady}
-          onSeeked={notifyReady}
+          onSeeked={handleSeeked}
           className="h-full w-full object-contain"
         />
       </div>

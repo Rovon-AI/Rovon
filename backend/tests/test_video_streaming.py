@@ -1,4 +1,4 @@
-"""Unit and PostgreSQL integration tests for bounded HTTP Range and video streaming."""
+"""PostgreSQL integration tests for FileResponse zero-copy HTTP Range video streaming."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ticklab_server.scanner import scan_datasets
-from ticklab_server.services import MAX_RANGE_CHUNK_BYTES, InvalidRangeError, parse_byte_range
 
 try:
     from .pg_test_base import PostgreSQLTransactionTestCase
@@ -104,62 +103,6 @@ def _create_dummy_lerobot_dataset(datasets_dir: Path, dataset_id: str, video_byt
     pq.write_table(episodes_table, ds_root / "meta" / "episodes" / "chunk-000" / "file-000.parquet")
 
 
-class TestParseByteRange(unittest.TestCase):
-    def test_open_ended_range_is_capped_for_large_files(self) -> None:
-        large_size = 209 * 1024 * 1024
-        start, end = parse_byte_range("bytes=0-", large_size, max_range_bytes=MAX_RANGE_CHUNK_BYTES)
-        self.assertEqual((start, end), (0, MAX_RANGE_CHUNK_BYTES - 1))
-
-    def test_oversized_explicit_range_is_capped(self) -> None:
-        large_size = 209 * 1024 * 1024
-        start, end = parse_byte_range(
-            "bytes=0-100000000", large_size, max_range_bytes=MAX_RANGE_CHUNK_BYTES
-        )
-        self.assertEqual((start, end), (0, MAX_RANGE_CHUNK_BYTES - 1))
-
-    def test_continuation_open_ended_range_advances_window(self) -> None:
-        large_size = 209 * 1024 * 1024
-        start, end = parse_byte_range(
-            f"bytes={MAX_RANGE_CHUNK_BYTES}-",
-            large_size,
-            max_range_bytes=MAX_RANGE_CHUNK_BYTES,
-        )
-        self.assertEqual((start, end), (MAX_RANGE_CHUNK_BYTES, 2 * MAX_RANGE_CHUNK_BYTES - 1))
-
-    def test_small_range_returns_exact_bounds(self) -> None:
-        self.assertEqual(
-            parse_byte_range("bytes=100-500", 10_000, max_range_bytes=MAX_RANGE_CHUNK_BYTES),
-            (100, 500),
-        )
-
-    def test_suffix_range_respects_cap_from_file_end(self) -> None:
-        self.assertEqual(
-            parse_byte_range("bytes=-512", 10_000, max_range_bytes=MAX_RANGE_CHUNK_BYTES),
-            (9_488, 9_999),
-        )
-        file_size = 20_000_000
-        self.assertEqual(
-            parse_byte_range("bytes=-10000000", file_size, max_range_bytes=MAX_RANGE_CHUNK_BYTES),
-            (file_size - MAX_RANGE_CHUNK_BYTES, file_size - 1),
-        )
-
-    def test_invalid_ranges_raise_error(self) -> None:
-        with self.assertRaises(InvalidRangeError):
-            parse_byte_range("bytes=0-", 0)
-        with self.assertRaises(InvalidRangeError):
-            parse_byte_range("items=0-10", 100)
-        with self.assertRaises(InvalidRangeError):
-            parse_byte_range("bytes=0-1,2-3", 100)
-        with self.assertRaises(InvalidRangeError):
-            parse_byte_range("bytes=200-300", 100)
-        with self.assertRaises(InvalidRangeError):
-            parse_byte_range("bytes=50-10", 100)
-        with self.assertRaises(InvalidRangeError):
-            parse_byte_range("bytes=-0", 100)
-        with self.assertRaises(ValueError):
-            parse_byte_range("bytes=0-", 100, max_range_bytes=0)
-
-
 class TestVideoStreamingEndpoints(PostgreSQLTransactionTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -201,76 +144,75 @@ class TestVideoStreamingEndpoints(PostgreSQLTransactionTestCase):
         self.assertEqual(url0, expected)
         self.assertEqual(url1, expected)
 
-    def test_dataset_video_caps_open_ended_range_and_sets_cache_headers(self) -> None:
-        with patch("ticklab_server.routers.MAX_RANGE_CHUNK_BYTES", 1024):
-            status1, hdrs1, body1 = self.request(
-                "GET",
-                f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0",
-                headers={"Range": "bytes=0-"},
-            )
-            self.assertEqual(status1, 206)
-            self.assertEqual(hdrs1["accept-ranges"], "bytes")
-            self.assertEqual(hdrs1["cache-control"], "private, max-age=3600")
-            self.assertIn("etag", hdrs1)
-            self.assertEqual(hdrs1["content-range"], "bytes 0-1023/5000")
-            self.assertEqual(hdrs1["content-length"], "1024")
-            self.assertEqual(body1, self.video_payload[:1024])
+    def test_dataset_video_serves_range_and_cache_headers_via_file_response(self) -> None:
+        status1, hdrs1, body1 = self.request(
+            "GET",
+            f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0",
+            headers={"Range": "bytes=0-1023"},
+        )
+        self.assertEqual(status1, 206)
+        self.assertEqual(hdrs1["accept-ranges"], "bytes")
+        self.assertEqual(hdrs1["cache-control"], "private, max-age=3600")
+        self.assertIn("etag", hdrs1)
+        self.assertIn("last-modified", hdrs1)
+        self.assertEqual(hdrs1["content-range"], "bytes 0-1023/5000")
+        self.assertEqual(hdrs1["content-length"], "1024")
+        self.assertEqual(body1, self.video_payload[:1024])
 
-            status2, hdrs2, body2 = self.request(
-                "GET",
-                f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0",
-                headers={"Range": "bytes=1024-"},
-            )
-            self.assertEqual(status2, 206)
-            self.assertEqual(hdrs2["content-range"], "bytes 1024-2047/5000")
-            self.assertEqual(body2, self.video_payload[1024:2048])
+        status2, hdrs2, body2 = self.request(
+            "GET",
+            f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0",
+            headers={"Range": "bytes=1024-"},
+        )
+        self.assertEqual(status2, 206)
+        self.assertEqual(hdrs2["content-range"], "bytes 1024-4999/5000")
+        self.assertEqual(hdrs2["content-length"], "3976")
+        self.assertEqual(body2, self.video_payload[1024:])
 
     def test_head_requests_and_conditional_headers(self) -> None:
-        with patch("ticklab_server.routers.MAX_RANGE_CHUNK_BYTES", 1024):
-            status_r, hdrs_r, body_r = self.request(
-                "HEAD",
-                f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0",
-                headers={"Range": "bytes=0-"},
-            )
-            self.assertEqual(status_r, 206)
-            self.assertEqual(hdrs_r["content-length"], "1024")
-            self.assertEqual(hdrs_r["content-range"], "bytes 0-1023/5000")
-            self.assertEqual(body_r, b"")
+        status_r, hdrs_r, body_r = self.request(
+            "HEAD",
+            f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0",
+            headers={"Range": "bytes=0-1023"},
+        )
+        self.assertEqual(status_r, 206)
+        self.assertEqual(hdrs_r["content-length"], "1024")
+        self.assertEqual(hdrs_r["content-range"], "bytes 0-1023/5000")
+        self.assertEqual(body_r, b"")
 
-            status_full, hdrs_full, body_full = self.request(
-                "HEAD",
-                f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0",
-            )
-            self.assertEqual(status_full, 200)
-            self.assertEqual(hdrs_full["content-length"], "5000")
-            self.assertEqual(body_full, b"")
+        status_full, hdrs_full, body_full = self.request(
+            "HEAD",
+            f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0",
+        )
+        self.assertEqual(status_full, 200)
+        self.assertEqual(hdrs_full["content-length"], "5000")
+        self.assertEqual(body_full, b"")
 
-            etag = hdrs_full["etag"]
-            status_304, _, _ = self.request(
-                "GET",
-                f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0",
-                headers={"If-None-Match": etag},
-            )
-            self.assertEqual(status_304, 304)
+        etag = hdrs_full["etag"]
+        status_304, _, _ = self.request(
+            "GET",
+            f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0",
+            headers={"If-None-Match": etag},
+        )
+        self.assertEqual(status_304, 304)
 
-            status_stale, _, body_stale = self.request(
-                "GET",
-                f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0",
-                headers={"Range": "bytes=0-99", "If-Range": '"stale-etag"'},
-            )
-            self.assertEqual(status_stale, 200)
-            self.assertEqual(len(body_stale), 5000)
+        status_stale, _, body_stale = self.request(
+            "GET",
+            f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0",
+            headers={"Range": "bytes=0-99", "If-Range": '"stale-etag"'},
+        )
+        self.assertEqual(status_stale, 200)
+        self.assertEqual(len(body_stale), 5000)
 
-    def test_legacy_episode_video_endpoint_remains_capped_and_compatible(self) -> None:
-        with patch("ticklab_server.routers.MAX_RANGE_CHUNK_BYTES", 1024):
-            status, hdrs, body = self.request(
-                "GET",
-                f"/api/episodes/{self.ep0_id}/videos/observation.images.top",
-                headers={"Range": "bytes=0-"},
-            )
-            self.assertEqual(status, 206)
-            self.assertEqual(hdrs["content-length"], "1024")
-            self.assertEqual(body, self.video_payload[:1024])
+    def test_legacy_episode_video_endpoint_remains_compatible(self) -> None:
+        status, hdrs, body = self.request(
+            "GET",
+            f"/api/episodes/{self.ep0_id}/videos/observation.images.top",
+            headers={"Range": "bytes=0-1023"},
+        )
+        self.assertEqual(status, 206)
+        self.assertEqual(hdrs["content-length"], "1024")
+        self.assertEqual(body, self.video_payload[:1024])
 
     def test_invalid_video_requests_return_404_or_416(self) -> None:
         self.assertEqual(
