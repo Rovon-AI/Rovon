@@ -86,7 +86,61 @@ TickLab/
 
 特記がない限り、コマンドは `TickLab/` ディレクトリ直下で実行してください（パスはスクリプト自身の位置を基準に実行時解決されるため、別ディレクトリから実行しても動作します）。
 
-### 1. PostgreSQL 接続設定（`DATABASE_URL`）
+### 1. PostgreSQL の導入と接続設定（`DATABASE_URL`）
+
+#### 1-1. PostgreSQL のインストールと起動
+
+まだ PostgreSQL がインストールされていない場合は、お使いの環境に合わせて導入・起動してください。
+
+- **Ubuntu / Debian**:
+  ```bash
+  sudo apt update && sudo apt install -y postgresql postgresql-contrib
+  sudo systemctl enable --now postgresql
+  ```
+- **macOS (Homebrew)**:
+  ```bash
+  brew install postgresql@16
+  brew services start postgresql@16
+  ```
+  ※ `psql` コマンドが見つからない場合は `PATH` に `$(brew --prefix postgresql@16)/bin` を追加してください。
+- **Windows**:
+  [PostgreSQL 公式インストーラ](https://www.postgresql.org/download/windows/) から導入するか、`winget` でインストールします：
+  ```powershell
+  winget install PostgreSQL.PostgreSQL.16
+  ```
+- **Docker（ローカル環境へ直接インストールしたくない場合）**:
+  ```bash
+  docker run -d --name ticklab-postgres \
+    -e POSTGRES_USER=ticklab \
+    -e POSTGRES_PASSWORD=your_password \
+    -e POSTGRES_DB=ticklab \
+    -p 5432:5432 \
+    -v ticklab_pgdata:/var/lib/postgresql/data \
+    postgres:16
+  ```
+  ※ Docker で起動した場合はユーザー・DB も同時に作成されるため、次の **1-2** はスキップできます。
+
+#### 1-2. ユーザーとデータベースの作成
+
+OS へ直接インストールした場合は、`psql` に接続して TickLab 用のユーザーとデータベースを作成します（`datasets` / `episodes` / `curated_episodes` / `edit_histories` テーブル自体はサーバー起動時の `init_db()` で自動作成されます）。
+
+```bash
+# Ubuntu / Debian の場合
+sudo -u postgres psql
+
+# macOS (Homebrew) / Windows の場合
+psql postgres
+```
+
+`psql` プロンプト上で以下を実行します（`'your_password'` は任意のパスワードに変更してください）：
+
+```sql
+CREATE USER ticklab WITH PASSWORD 'your_password';
+CREATE DATABASE ticklab OWNER ticklab;
+\q
+```
+
+#### 1-3. `.env` の作成と `DATABASE_URL` 設定
 
 Backend は起動時にリポジトリルートの `.env` を自動で読み込みます（シェル環境変数が設定されている場合はそちらが優先されます）。[`.env.example`](./.env.example) を `.env` にコピー（`.gitignore` 対象）して `DATABASE_URL` を設定してください：
 
@@ -94,7 +148,7 @@ Backend は起動時にリポジトリルートの `.env` を自動で読み込�
 cp .env.example .env
 ```
 
-#### `DATABASE_URL` の書式
+##### `DATABASE_URL` の書式
 
 ```text
 DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
@@ -108,7 +162,7 @@ DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
 | `<port>` | PostgreSQL ポート番号 | `5432` |
 | `<dbname>` | 接続先データベース名 | `ticklab` |
 
-#### 注意点と記述例
+##### 注意点と記述例
 
 - **スキームは必ず `postgresql+psycopg://` を指定する**: SQLAlchemy で `psycopg`（v3）を使うため、プレフィックスが必須です。`postgresql://` や `postgres://` のままにすると `psycopg2` を探してエラーになります。
 - **パスワードに URL 予約文字が含まれる場合は URL エンコードする**: `%`, `@`, `:`, `/`, `?`, `#`, `&`, `+` 等が含まれる場合は事前にエンコードしてください：
@@ -127,11 +181,6 @@ DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
 - **シェル環境変数で上書きする場合**（`.env` より優先されます）:
   ```bash
   export DATABASE_URL="postgresql+psycopg://ticklab:your_password@localhost:5432/ticklab"
-  ```
-- **PostgreSQL 側の最小準備**（`datasets` / `episodes` テーブル自体はサーバー起動時の `init_db()` で自動作成されます）:
-  ```sql
-  CREATE USER ticklab WITH PASSWORD 'your_password';
-  CREATE DATABASE ticklab OWNER ticklab;
   ```
 
 ### 2. Backend 依存パッケージのインストール & ダミーデータ生成
