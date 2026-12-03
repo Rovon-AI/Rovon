@@ -152,6 +152,13 @@ def get_dataset_history(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+def _attach_episode_detail(result: EditMutationResult, db: Session) -> EditMutationResult:
+    """Populate ``episode_detail`` in-band so the frontend can merge edits without extra round-trips."""
+    if result.selected_episode_id:
+        result.episode_detail = get_episode_detail(result.selected_episode_id, session=db)
+    return result
+
+
 @router.post("/datasets/{dataset_id}/episodes/merge", response_model=EditMutationResult)
 def post_merge_episodes(
     dataset_id: str,
@@ -160,7 +167,9 @@ def post_merge_episodes(
 ) -> EditMutationResult:
     """Concatenate 2+ curated episodes into a single unified episode."""
     try:
-        return merge_episodes(dataset_id, payload.episode_ids, session=db)
+        return _attach_episode_detail(
+            merge_episodes(dataset_id, payload.episode_ids, session=db), db
+        )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -175,7 +184,9 @@ def post_undo_edit(
 ) -> EditMutationResult:
     """Undo the most recent curation operation for ``dataset_id``."""
     try:
-        return undo_edit(dataset_id, preferred_episode_id=episode_id, session=db)
+        return _attach_episode_detail(
+            undo_edit(dataset_id, preferred_episode_id=episode_id, session=db), db
+        )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -190,7 +201,9 @@ def post_redo_edit(
 ) -> EditMutationResult:
     """Redo the next curation operation for ``dataset_id``."""
     try:
-        return redo_edit(dataset_id, preferred_episode_id=episode_id, session=db)
+        return _attach_episode_detail(
+            redo_edit(dataset_id, preferred_episode_id=episode_id, session=db), db
+        )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -217,7 +230,9 @@ def patch_trim_episode(
 ) -> EditMutationResult:
     """Trim a curated episode to inclusive ``[start_frame, end_frame]``."""
     try:
-        return trim_episode(episode_id, payload.start_frame, payload.end_frame, session=db)
+        return _attach_episode_detail(
+            trim_episode(episode_id, payload.start_frame, payload.end_frame, session=db), db
+        )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -231,7 +246,7 @@ def post_reset_trim_episode(
 ) -> EditMutationResult:
     """Restore each clip in a curated episode to its full underlying source length."""
     try:
-        return reset_episode_trim(episode_id, session=db)
+        return _attach_episode_detail(reset_episode_trim(episode_id, session=db), db)
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -246,7 +261,9 @@ def patch_update_episode_task(
 ) -> EditMutationResult:
     """Update the natural-language task instruction for a curated episode."""
     try:
-        return update_episode_task(episode_id, payload.task_text, session=db)
+        return _attach_episode_detail(
+            update_episode_task(episode_id, payload.task_text, session=db), db
+        )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -261,7 +278,9 @@ def post_split_episode(
 ) -> EditMutationResult:
     """Split a curated episode into two consecutive curated episodes at ``split_at_frame``."""
     try:
-        return split_episode(episode_id, payload.split_at_frame, session=db)
+        return _attach_episode_detail(
+            split_episode(episode_id, payload.split_at_frame, session=db), db
+        )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -276,7 +295,9 @@ def patch_reorder_episode_clips(
 ) -> EditMutationResult:
     """Reorder clips inside a multi-clip curated episode."""
     try:
-        return reorder_episode_clips(episode_id, payload.clip_indices, session=db)
+        return _attach_episode_detail(
+            reorder_episode_clips(episode_id, payload.clip_indices, session=db), db
+        )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -291,7 +312,9 @@ def post_unmerge_clip(
 ) -> EditMutationResult:
     """Extract one clip from a merged episode into a standalone curated episode."""
     try:
-        return unmerge_clip(episode_id, payload.clip_index, session=db)
+        return _attach_episode_detail(
+            unmerge_clip(episode_id, payload.clip_index, session=db), db
+        )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:

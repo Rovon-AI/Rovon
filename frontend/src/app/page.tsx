@@ -28,19 +28,28 @@ import {
   updateEpisodeTask,
 } from "@/lib/api";
 import {
+  applyAutoplayVideoAttributes,
   areClipCamerasReady,
   buildVersionedStreamUrl,
   clampNumber,
   computeClipCameraTime,
+  computeLiveFrameFromVideo,
   DEFAULT_FPS,
+  detailToEpisodeSummary,
   DRIFT_CORRECTION_FRAMES,
   findActiveClip,
+  mapPhysicalTimeToClipsFrame,
   pauseAllVideos,
+  playClipVideos,
+  SEEK_SYNC_TOLERANCE_S,
   SEGMENT_END_GUARD_S,
   syncClipVideosToFrame,
+  VIDEO_READY_STATE_METADATA,
 } from "@/lib/clipPlayback";
 import { LruCache } from "@/lib/lruCache";
 import { useTickLabSettings } from "@/lib/settings";
+import { useEpisodePrefetch } from "@/lib/useEpisodePrefetch";
+import { VideoPreloadPool } from "@/lib/videoPreloadPool";
 import type {
   DatasetSummary,
   EditHistoryState,
@@ -65,10 +74,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 interface KeyboardShortcutHandlers {
   episodes: EpisodeSummary[];
   selectedEpisodeId: string;
-  episodeDetail: EpisodeDetail | null;
-  currentFrameRef: React.RefObject<number>;
   modalOpen: boolean;
-  isMutating: boolean;
   onSelectEpisode: (episodeId: string) => void;
   onTogglePlay: () => void;
   onStepFrame: (delta: number) => void;
@@ -184,14 +190,17 @@ function useSyncedPlaybackLoop(
     );
     const driftToleranceS = DRIFT_CORRECTION_FRAMES / fps;
 
-    if (currentFrameRef.current >= totalMaxFrame && activeClipIndex === episodeDetail.clips.length - 1) {
+    if (
+      currentFrameRef.current >= totalMaxFrame &&
+      activeClipIndex === episodeDetail.clips.length - 1
+    ) {
       if (totalMaxFrame <= 0) {
         setIsPlaying(false);
         return;
       }
       const firstClip = episodeDetail.clips[0];
-      setCurrentFrame(0);
       currentFrameRef.current = 0;
+      setCurrentFrame(0);
       if (episodeDetail.clips.length > 1 && firstClip) {
         const allSameStreams = firstClip.cameras.every((firstCam) => {
           const prevCam = activeClip.cameras.find((c) => c.camera_key === firstCam.camera_key);
@@ -208,14 +217,7 @@ function useSyncedPlaybackLoop(
       syncClipVideosToFrame(videoMap, activeClip, 0);
     }
 
-    activeClip.cameras.forEach((cam) => {
-      const vid = videoMap.get(cam.camera_key);
-      if (!vid) {
-        return;
-      }
-      vid.playbackRate = playbackRate;
-      void vid.play().catch(() => {});
-    });
+    playClipVideos(videoMap, activeClip, playbackRate);
 
     let rafId = 0;
     const tick = () => {
@@ -225,7 +227,11 @@ function useSyncedPlaybackLoop(
         0,
         Math.max(0, activeClip.frame_count - 1),
       );
-      setCurrentFrame(activeClip.timeline_start_frame + localFrame);
+      const liveGlobalFrame = activeClip.timeline_start_frame + localFrame;
+      // Write currentFrameRef synchronously before React state commit so real-time Cut/Split
+      // always observes the exact displayed frame with zero closure or render lag.
+      currentFrameRef.current = liveGlobalFrame;
+      setCurrentFrame(liveGlobalFrame);
 
       if (!masterVideo.seeking && (masterVideo.currentTime >= maxEndTime || masterVideo.ended)) {
         const nextClip = episodeDetail.clips[activeClipIndex + 1];
@@ -234,6 +240,7 @@ function useSyncedPlaybackLoop(
             const prevCam = activeClip.cameras.find((c) => c.camera_key === nextCam.camera_key);
             return prevCam && prevCam.stream_url === nextCam.stream_url;
           });
+          currentFrameRef.current = nextClip.timeline_start_frame;
           if (allSameStreams) {
             syncClipVideosToFrame(videoMap, nextClip, 0);
             setCurrentFrame(nextClip.timeline_start_frame);
@@ -248,6 +255,7 @@ function useSyncedPlaybackLoop(
 
         pauseAllVideos(videoMap);
         syncClipVideosToFrame(videoMap, activeClip, activeClip.frame_count - 1);
+        currentFrameRef.current = totalMaxFrame;
         setCurrentFrame(totalMaxFrame);
         setIsPlaying(false);
         return;
@@ -255,7 +263,7 @@ function useSyncedPlaybackLoop(
 
       activeClip.cameras.slice(1).forEach((cam) => {
         const secondary = videoMap.get(cam.camera_key);
-        if (!secondary || secondary.readyState < 1) {
+        if (!secondary || secondary.readyState < VIDEO_READY_STATE_METADATA) {
           return;
         }
         const expected = clampNumber(
@@ -304,12 +312,12 @@ export default function TickLabWorkspacePage() {
 
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [scanRevision, setScanRevision] = useState<number>(0);
-  const [detailRevision, setDetailRevision] = useState<number>(0);
   const [isLoadingEpisodes, setIsLoadingEpisodes] = useState<boolean>(false);
   const [isLoadingDetail, setIsLoadingDetail] = useState<boolean>(false);
   const [isMutatingEpisode, setIsMutatingEpisode] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
+  const [isCurrentEpisodeVideosReady, setIsCurrentEpisodeVideosReady] = useState<boolean>(false);
 
   const [currentFrame, setCurrentFrame] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -318,16 +326,29 @@ export default function TickLabWorkspacePage() {
   const [showLeftPane, setShowLeftPane] = useState<boolean>(true);
   const [showRightPane, setShowRightPane] = useState<boolean>(true);
 
+  const videoPool = useMemo(() => new VideoPreloadPool(), []);
+  useEffect(() => () => videoPool.dispose(), [videoPool]);
+
   const videoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
   const episodeDetailCacheRef = useRef<LruCache<string, EpisodeDetail>>(
     new LruCache(EPISODE_DETAIL_CACHE_CAPACITY),
   );
+  const episodeDetailRef = useRef<EpisodeDetail | null>(null);
+  episodeDetailRef.current = episodeDetail;
+  const selectedEpisodeIdRef = useRef<string>("");
+  selectedEpisodeIdRef.current = selectedEpisodeId;
   const currentFrameRef = useRef<number>(0);
-  currentFrameRef.current = currentFrame;
-  const pendingAutoPlayRef = useRef<boolean>(false);
-  const pendingSyncBarrierRef = useRef<boolean>(false);
+  const isPlayingRef = useRef<boolean>(false);
+  isPlayingRef.current = isPlaying;
+  const playbackRateRef = useRef<PlaybackRate>(1);
+  playbackRateRef.current = playbackRate;
   const autoPlayRef = useRef<boolean>(settings.autoPlay);
   autoPlayRef.current = settings.autoPlay;
+
+  const pendingAutoPlayRef = useRef<boolean>(false);
+  const suppressNextAutoPlayRef = useRef<boolean>(false);
+  const pendingSyncBarrierRef = useRef<boolean>(false);
+  const skipNextSelectedLoadRef = useRef<string | null>(null);
 
   const activeClipMatch = useMemo(
     () => (episodeDetail ? findActiveClip(episodeDetail.clips, currentFrame) : null),
@@ -370,6 +391,21 @@ export default function TickLabWorkspacePage() {
     [],
   );
 
+  const getLiveFrame = useCallback((): number => {
+    const detail = episodeDetailRef.current;
+    if (!detail || detail.clips.length === 0) {
+      return currentFrameRef.current;
+    }
+    const liveFrame = computeLiveFrameFromVideo(
+      videoRefs.current,
+      detail.clips,
+      currentFrameRef.current,
+      isPlayingRef.current,
+    );
+    currentFrameRef.current = liveFrame;
+    return liveFrame;
+  }, []);
+
   const refreshDatasets = useCallback(async (preferredId?: string) => {
     try {
       setErrorMessage("");
@@ -385,6 +421,24 @@ export default function TickLabWorkspacePage() {
       setErrorMessage(err instanceof Error ? err.message : "Failed to load datasets");
     }
   }, []);
+
+  const silentlySyncDatasetList = useCallback(
+    async (datasetId: string) => {
+      try {
+        const [updatedEpisodes] = await Promise.all([
+          fetchEpisodes(datasetId, searchQuery),
+          refreshDatasets(datasetId),
+        ]);
+        setEpisodes(updatedEpisodes);
+        setSelectedMergeIds((prev) =>
+          prev.filter((id) => updatedEpisodes.some((ep) => ep.id === id)),
+        );
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to sync episodes");
+      }
+    },
+    [refreshDatasets, searchQuery],
+  );
 
   useEffect(() => {
     void refreshDatasets();
@@ -433,43 +487,89 @@ export default function TickLabWorkspacePage() {
     };
   }, [selectedDatasetId, searchQuery, scanRevision]);
 
+  const completeClipReadiness = useCallback(
+    (detail: EpisodeDetail, clipIndex: number, localFrame: number) => {
+      const clip = detail.clips[clipIndex];
+      if (!clip || !areClipCamerasReady(videoRefs.current, clip, scanRevision)) {
+        return;
+      }
+
+      setIsCurrentEpisodeVideosReady(true);
+
+      if (pendingSyncBarrierRef.current) {
+        syncClipVideosToFrame(videoRefs.current, clip, localFrame);
+        pendingSyncBarrierRef.current = false;
+        setIsWaitingForSyncBarrier(false);
+        playClipVideos(videoRefs.current, clip, playbackRateRef.current);
+        isPlayingRef.current = true;
+        setIsPlaying(true);
+        return;
+      }
+
+      if (pendingAutoPlayRef.current) {
+        pendingAutoPlayRef.current = false;
+        syncClipVideosToFrame(videoRefs.current, clip, 0);
+        playClipVideos(videoRefs.current, clip, playbackRateRef.current);
+        isPlayingRef.current = true;
+        setIsPlaying(true);
+      }
+    },
+    [scanRevision],
+  );
+
+  // Episode switch loader: serves cached metadata instantly with zero skeleton and
+  // triggers Autoplay cleanly regardless of the previous episode's paused state.
   useEffect(() => {
+    if (selectedEpisodeId && skipNextSelectedLoadRef.current === selectedEpisodeId) {
+      skipNextSelectedLoadRef.current = null;
+      return;
+    }
+
+    isPlayingRef.current = false;
     setIsPlaying(false);
     pendingSyncBarrierRef.current = false;
     setIsWaitingForSyncBarrier(false);
+    setIsCurrentEpisodeVideosReady(false);
     pauseAllVideos(videoRefs.current);
-    setCurrentFrame(0);
     currentFrameRef.current = 0;
+    setCurrentFrame(0);
+    videoPool.setActiveEpisode(selectedEpisodeId || null);
 
     if (!selectedEpisodeId) {
       pendingAutoPlayRef.current = false;
+      suppressNextAutoPlayRef.current = false;
       setIsLoadingDetail(false);
+      episodeDetailRef.current = null;
       setEpisodeDetail(null);
       return;
     }
 
+    const shouldAutoPlay = !suppressNextAutoPlayRef.current && autoPlayRef.current;
+    suppressNextAutoPlayRef.current = false;
+    pendingAutoPlayRef.current = shouldAutoPlay;
+
     const cached = episodeDetailCacheRef.current.get(selectedEpisodeId);
     if (cached) {
       setIsLoadingDetail(false);
+      episodeDetailRef.current = cached;
       setEpisodeDetail(cached);
       setHistoryState(cached.history);
-      pendingAutoPlayRef.current = autoPlayRef.current;
+      videoPool.touchEpisode(cached, scanRevision);
       return;
     }
 
-    // Stage 1: Clear stale detail and fetch metadata before mounting <video> tags.
-    pendingAutoPlayRef.current = autoPlayRef.current;
-    setEpisodeDetail(null);
     const controller = new AbortController();
     setIsLoadingDetail(true);
     fetchEpisodeDetail(selectedEpisodeId, controller.signal)
       .then((detail) => {
         if (!controller.signal.aborted) {
           episodeDetailCacheRef.current.set(selectedEpisodeId, detail);
+          videoPool.touchEpisode(detail, scanRevision);
+          episodeDetailRef.current = detail;
           setEpisodeDetail(detail);
           setHistoryState(detail.history);
-          setCurrentFrame(0);
           currentFrameRef.current = 0;
+          setCurrentFrame(0);
         }
       })
       .catch((err) => {
@@ -487,14 +587,36 @@ export default function TickLabWorkspacePage() {
     return () => {
       controller.abort();
     };
-  }, [selectedEpisodeId, scanRevision, detailRevision]);
+  }, [selectedEpisodeId, scanRevision, videoPool]);
+
+  // Handles episode transitions where all cameras reuse an already-ready physical MP4 shard
+  // (or warm LRU pool element) so loadeddata does not re-fire.
+  useEffect(() => {
+    const detail = episodeDetailRef.current;
+    if (!detail || detail.clips.length === 0) {
+      return;
+    }
+    videoPool.touchEpisode(detail, scanRevision);
+
+    const match = findActiveClip(detail.clips, currentFrameRef.current);
+    if (!match) {
+      return;
+    }
+    if (areClipCamerasReady(videoRefs.current, match.clip, scanRevision)) {
+      if (!isPlayingRef.current) {
+        syncClipVideosToFrame(videoRefs.current, match.clip, match.localFrame);
+      }
+      completeClipReadiness(detail, match.clipIndex, match.localFrame);
+    }
+  }, [episodeDetail?.id, scanRevision, videoPool, completeClipReadiness]);
 
   const handleVideoReady = useCallback(
     (cameraKey: string, streamUrl: string) => {
-      if (!episodeDetail) {
+      const detail = episodeDetailRef.current;
+      if (!detail) {
         return;
       }
-      const match = findActiveClip(episodeDetail.clips, currentFrameRef.current);
+      const match = findActiveClip(detail.clips, currentFrameRef.current);
       if (!match) {
         return;
       }
@@ -509,34 +631,30 @@ export default function TickLabWorkspacePage() {
         return;
       }
 
-      video.playbackRate = playbackRate;
-      if (!isPlaying || pendingSyncBarrierRef.current || pendingAutoPlayRef.current) {
+      applyAutoplayVideoAttributes(video);
+      video.playbackRate = playbackRateRef.current;
+      if (!isPlayingRef.current || pendingSyncBarrierRef.current || pendingAutoPlayRef.current) {
         const targetTime = computeClipCameraTime(camSpec, match.localFrame, match.clip.fps);
-        if (Math.abs(video.currentTime - targetTime) > 0.002) {
+        if (Math.abs(video.currentTime - targetTime) > SEEK_SYNC_TOLERANCE_S) {
           video.currentTime = targetTime;
         }
       }
 
-      if (!areClipCamerasReady(videoRefs.current, match.clip, scanRevision)) {
-        return;
-      }
-
-      if (pendingSyncBarrierRef.current) {
-        syncClipVideosToFrame(videoRefs.current, match.clip, match.localFrame);
-        pendingSyncBarrierRef.current = false;
-        setIsWaitingForSyncBarrier(false);
-        setIsPlaying(true);
-        return;
-      }
-
-      if (pendingAutoPlayRef.current) {
-        pendingAutoPlayRef.current = false;
-        syncClipVideosToFrame(videoRefs.current, match.clip, 0);
-        setIsPlaying(true);
-      }
+      completeClipReadiness(detail, match.clipIndex, match.localFrame);
     },
-    [episodeDetail, isPlaying, playbackRate, scanRevision],
+    [scanRevision, completeClipReadiness],
   );
+
+  useEpisodePrefetch({
+    visibleEpisodes,
+    selectedEpisodeId,
+    selectedDatasetId,
+    scanRevision,
+    hasCurrentDetail: Boolean(episodeDetail && episodeDetail.id === selectedEpisodeId),
+    isCurrentEpisodeVideosReady,
+    episodeDetailCacheRef,
+    videoPool,
+  });
 
   useEffect(() => {
     videoRefs.current.forEach((video) => {
@@ -562,38 +680,43 @@ export default function TickLabWorkspacePage() {
     setIsPlaying,
   );
 
-  const handleSeekFrame = useCallback(
-    (frameIndex: number) => {
-      if (!episodeDetail) {
-        return;
-      }
-      pendingAutoPlayRef.current = false;
-      pendingSyncBarrierRef.current = false;
-      setIsWaitingForSyncBarrier(false);
-      setIsPlaying(false);
-      pauseAllVideos(videoRefs.current);
+  const handleSeekFrame = useCallback((frameIndex: number) => {
+    const detail = episodeDetailRef.current;
+    if (!detail) {
+      return;
+    }
+    pendingAutoPlayRef.current = false;
+    pendingSyncBarrierRef.current = false;
+    setIsWaitingForSyncBarrier(false);
+    isPlayingRef.current = false;
+    setIsPlaying(false);
+    pauseAllVideos(videoRefs.current);
 
-      const clamped = clampNumber(frameIndex, 0, Math.max(0, episodeDetail.length - 1));
-      setCurrentFrame(clamped);
-      const match = findActiveClip(episodeDetail.clips, clamped);
-      if (match) {
-        syncClipVideosToFrame(videoRefs.current, match.clip, match.localFrame);
-      }
-    },
-    [episodeDetail],
-  );
+    const clamped = clampNumber(frameIndex, 0, Math.max(0, detail.length - 1));
+    currentFrameRef.current = clamped;
+    setCurrentFrame(clamped);
+    const match = findActiveClip(detail.clips, clamped);
+    if (match) {
+      syncClipVideosToFrame(videoRefs.current, match.clip, match.localFrame);
+    }
+  }, []);
 
   const handleStepFrame = useCallback(
-    (delta: number) => handleSeekFrame(currentFrameRef.current + delta),
-    [handleSeekFrame],
+    (delta: number) => handleSeekFrame(getLiveFrame() + delta),
+    [getLiveFrame, handleSeekFrame],
   );
 
   const handleTogglePlay = useCallback(() => {
-    if (episodeDetail) {
-      pendingAutoPlayRef.current = false;
-      setIsPlaying((prev) => !prev);
+    if (!episodeDetailRef.current) {
+      return;
     }
-  }, [episodeDetail]);
+    pendingAutoPlayRef.current = false;
+    setIsPlaying((prev) => {
+      const next = !prev;
+      isPlayingRef.current = next;
+      return next;
+    });
+  }, []);
 
   const handleRescan = useCallback(async () => {
     setIsScanning(true);
@@ -604,6 +727,7 @@ export default function TickLabWorkspacePage() {
         setErrorMessage(scanRes.errors[0]);
       }
       episodeDetailCacheRef.current.clear();
+      videoPool.clearAll();
       await refreshDatasets();
       setScanRevision((prev) => prev + 1);
     } catch (err) {
@@ -611,102 +735,335 @@ export default function TickLabWorkspacePage() {
     } finally {
       setIsScanning(false);
     }
-  }, [refreshDatasets]);
+  }, [refreshDatasets, videoPool]);
 
-  const applyMutationRefresh = useCallback(
-    async (result: EditMutationResult) => {
-      episodeDetailCacheRef.current.clear();
+  const applyInPlaceEditResult = useCallback(
+    async (
+      result: EditMutationResult,
+      options: {
+        preservePlayback: boolean;
+        wasPlaying: boolean;
+        frameBeforeEdit: number;
+        trimStartOffset?: number;
+        resetFrameToZero?: boolean;
+      },
+    ) => {
+      const targetId = result.selected_episode_id ?? episodeDetailRef.current?.id ?? "";
+      const detail =
+        result.episode_detail ?? (targetId ? await fetchEpisodeDetail(targetId) : null);
       setHistoryState(result.history);
+      if (!detail) {
+        return;
+      }
 
-      const [updatedEpisodes] = await Promise.all([
-        fetchEpisodes(result.dataset_id, searchQuery),
-        refreshDatasets(result.dataset_id),
-      ]);
-      setEpisodes(updatedEpisodes);
-      setSelectedMergeIds((prev) =>
-        prev.filter((id) => updatedEpisodes.some((ep) => ep.id === id)),
+      episodeDetailCacheRef.current.set(detail.id, detail);
+      videoPool.syncEpisodeSeekPosition(detail, scanRevision);
+      setEpisodes((prev) =>
+        prev.map((ep) => (ep.id === detail.id ? detailToEpisodeSummary(detail) : ep)),
       );
 
-      const nextSelected =
-        result.selected_episode_id &&
-        updatedEpisodes.some((ep) => ep.id === result.selected_episode_id)
-          ? result.selected_episode_id
-          : updatedEpisodes.some((ep) => ep.id === selectedEpisodeId)
-            ? selectedEpisodeId
-            : (updatedEpisodes[0]?.id ?? "");
+      const newMaxFrame = Math.max(0, detail.length - 1);
+      const lastClip = detail.clips[detail.clips.length - 1];
+      const firstClip = detail.clips[0];
 
-      setSelectedEpisodeId(nextSelected);
-      setDetailRevision((prev) => prev + 1);
+      if (options.preservePlayback && options.wasPlaying && firstClip && lastClip) {
+        const masterCam = lastClip.cameras[0];
+        const masterVideo = masterCam ? videoRefs.current.get(masterCam.camera_key) : undefined;
+        const lastEndGuard = masterCam
+          ? Math.max(masterCam.from_timestamp, masterCam.to_timestamp - SEGMENT_END_GUARD_S)
+          : Infinity;
+
+        if (masterVideo && masterVideo.currentTime >= lastEndGuard) {
+          // Out-point reached during live playback: clamp cleanly to new end frame and pause.
+          pauseAllVideos(videoRefs.current);
+          syncClipVideosToFrame(videoRefs.current, lastClip, Math.max(0, lastClip.frame_count - 1));
+          currentFrameRef.current = newMaxFrame;
+          setCurrentFrame(newMaxFrame);
+          isPlayingRef.current = false;
+          setIsPlaying(false);
+        } else {
+          const fallbackMapped = clampNumber(
+            options.frameBeforeEdit - (options.trimStartOffset ?? 0),
+            0,
+            newMaxFrame,
+          );
+          const mappedFrame = mapPhysicalTimeToClipsFrame(
+            videoRefs.current,
+            detail.clips,
+            fallbackMapped,
+          );
+          const firstCam = firstClip.cameras[0];
+          const firstVideo = firstCam ? videoRefs.current.get(firstCam.camera_key) : undefined;
+          if (firstVideo && firstCam && firstVideo.currentTime < firstCam.from_timestamp) {
+            syncClipVideosToFrame(videoRefs.current, firstClip, 0);
+          }
+          currentFrameRef.current = mappedFrame;
+          setCurrentFrame(mappedFrame);
+        }
+      } else {
+        const nextFrame = options.resetFrameToZero
+          ? 0
+          : clampNumber(
+              options.frameBeforeEdit - (options.trimStartOffset ?? 0),
+              0,
+              newMaxFrame,
+            );
+        currentFrameRef.current = nextFrame;
+        setCurrentFrame(nextFrame);
+        const match = findActiveClip(detail.clips, nextFrame);
+        if (match) {
+          syncClipVideosToFrame(videoRefs.current, match.clip, match.localFrame);
+        }
+      }
+
+      episodeDetailRef.current = detail;
+      setEpisodeDetail(detail);
+      void refreshDatasets(result.dataset_id);
     },
-    [refreshDatasets, searchQuery, selectedEpisodeId],
+    [refreshDatasets, scanRevision, videoPool],
   );
 
-  const runMutation = useCallback(
-    async (action: () => Promise<EditMutationResult>, fallbackMessage: string) => {
+  const applyStructuralEditResult = useCallback(
+    async (
+      result: EditMutationResult,
+      options: { pauseAtStart: boolean; invalidateAllCache: boolean },
+    ) => {
+      if (options.invalidateAllCache) {
+        episodeDetailCacheRef.current.clear();
+      } else {
+        result.affected_episode_ids.forEach((id) => episodeDetailCacheRef.current.delete(id));
+      }
+      setHistoryState(result.history);
+
+      if (options.pauseAtStart) {
+        pendingAutoPlayRef.current = false;
+        pendingSyncBarrierRef.current = false;
+        setIsWaitingForSyncBarrier(false);
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+        pauseAllVideos(videoRefs.current);
+      }
+
+      const nextId = result.selected_episode_id ?? "";
+      const resolvedDetail =
+        result.episode_detail ?? (nextId ? await fetchEpisodeDetail(nextId) : null);
+
+      if (resolvedDetail) {
+        episodeDetailCacheRef.current.set(resolvedDetail.id, resolvedDetail);
+        if (resolvedDetail.id !== selectedEpisodeIdRef.current) {
+          skipNextSelectedLoadRef.current = resolvedDetail.id;
+        }
+        videoPool.setActiveEpisode(resolvedDetail.id);
+        videoPool.syncEpisodeSeekPosition(resolvedDetail, scanRevision);
+        currentFrameRef.current = 0;
+        setCurrentFrame(0);
+        episodeDetailRef.current = resolvedDetail;
+        setEpisodeDetail(resolvedDetail);
+        setSelectedEpisodeId(resolvedDetail.id);
+        const firstClip = resolvedDetail.clips[0];
+        if (firstClip) {
+          syncClipVideosToFrame(videoRefs.current, firstClip, 0);
+        }
+      } else if (nextId) {
+        if (options.pauseAtStart) {
+          suppressNextAutoPlayRef.current = true;
+        }
+        setSelectedEpisodeId(nextId);
+      }
+
+      void silentlySyncDatasetList(result.dataset_id);
+    },
+    [scanRevision, silentlySyncDatasetList, videoPool],
+  );
+
+  const handleTrimEpisode = useCallback(
+    async (episodeId: string, startFrame: number, endFrame: number) => {
+      if (isMutatingEpisode) {
+        return;
+      }
+      const wasPlaying = isPlayingRef.current;
+      const frameBeforeEdit = getLiveFrame();
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
-        const result = await action();
-        await applyMutationRefresh(result);
+        const result = await trimEpisode(episodeId, startFrame, endFrame);
+        await applyInPlaceEditResult(result, {
+          preservePlayback: true,
+          wasPlaying,
+          frameBeforeEdit,
+          trimStartOffset: startFrame,
+        });
       } catch (err) {
-        setErrorMessage(err instanceof Error ? err.message : fallbackMessage);
+        setErrorMessage(err instanceof Error ? err.message : "Failed to trim episode");
       } finally {
         setIsMutatingEpisode(false);
       }
     },
-    [applyMutationRefresh],
+    [applyInPlaceEditResult, getLiveFrame, isMutatingEpisode],
   );
 
-  const handleTrimEpisode = useCallback(
-    (episodeId: string, startFrame: number, endFrame: number) =>
-      void runMutation(
-        () => trimEpisode(episodeId, startFrame, endFrame),
-        "Failed to trim episode",
-      ),
-    [runMutation],
-  );
+  const handleTrimStartAtLiveFrame = useCallback(() => {
+    const detail = episodeDetailRef.current;
+    if (!detail || isMutatingEpisode || detail.length <= 1) {
+      return;
+    }
+    const liveFrame = getLiveFrame();
+    if (liveFrame <= 0) {
+      return;
+    }
+    void handleTrimEpisode(detail.id, liveFrame, Math.max(liveFrame, detail.length - 1));
+  }, [getLiveFrame, handleTrimEpisode, isMutatingEpisode]);
+
+  const handleTrimEndAtLiveFrame = useCallback(() => {
+    const detail = episodeDetailRef.current;
+    if (!detail || isMutatingEpisode || detail.length <= 1) {
+      return;
+    }
+    const liveFrame = getLiveFrame();
+    if (liveFrame >= detail.length - 1) {
+      return;
+    }
+    void handleTrimEpisode(detail.id, 0, liveFrame);
+  }, [getLiveFrame, handleTrimEpisode, isMutatingEpisode]);
 
   const handleResetTrim = useCallback(
-    (episodeId: string) =>
-      void runMutation(() => resetEpisodeTrim(episodeId), "Failed to reset trim"),
-    [runMutation],
+    async (episodeId: string) => {
+      if (isMutatingEpisode) {
+        return;
+      }
+      const wasPlaying = isPlayingRef.current;
+      const frameBeforeEdit = getLiveFrame();
+      setIsMutatingEpisode(true);
+      setErrorMessage("");
+      try {
+        const result = await resetEpisodeTrim(episodeId);
+        await applyInPlaceEditResult(result, {
+          preservePlayback: true,
+          wasPlaying,
+          frameBeforeEdit,
+          resetFrameToZero: !wasPlaying,
+        });
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to reset trim");
+      } finally {
+        setIsMutatingEpisode(false);
+      }
+    },
+    [applyInPlaceEditResult, getLiveFrame, isMutatingEpisode],
   );
 
   const handleUpdateTask = useCallback(
-    (episodeId: string, taskText: string) =>
-      void runMutation(() => updateEpisodeTask(episodeId, taskText), "Failed to update task"),
-    [runMutation],
+    async (episodeId: string, taskText: string) => {
+      if (isMutatingEpisode) {
+        return;
+      }
+      const wasPlaying = isPlayingRef.current;
+      const frameBeforeEdit = getLiveFrame();
+      setIsMutatingEpisode(true);
+      setErrorMessage("");
+      try {
+        const result = await updateEpisodeTask(episodeId, taskText);
+        await applyInPlaceEditResult(result, {
+          preservePlayback: true,
+          wasPlaying,
+          frameBeforeEdit,
+        });
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to update task");
+      } finally {
+        setIsMutatingEpisode(false);
+      }
+    },
+    [applyInPlaceEditResult, getLiveFrame, isMutatingEpisode],
   );
 
   const handleSplitEpisode = useCallback(
-    (episodeId: string, splitAtFrame: number) =>
-      void runMutation(
-        () => splitEpisode(episodeId, splitAtFrame),
-        "Failed to split episode",
-      ),
-    [runMutation],
+    async (episodeId: string, splitAtFrame: number) => {
+      if (isMutatingEpisode) {
+        return;
+      }
+      // Pause immediately so the user sees the exact split point while the request settles.
+      pauseAllVideos(videoRefs.current);
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      setIsMutatingEpisode(true);
+      setErrorMessage("");
+      try {
+        const result = await splitEpisode(episodeId, splitAtFrame);
+        await applyStructuralEditResult(result, {
+          pauseAtStart: true,
+          invalidateAllCache: false,
+        });
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to split episode");
+      } finally {
+        setIsMutatingEpisode(false);
+      }
+    },
+    [applyStructuralEditResult, isMutatingEpisode],
   );
 
+  const handleSplitAtLiveFrame = useCallback(() => {
+    const detail = episodeDetailRef.current;
+    if (!detail || isMutatingEpisode) {
+      return;
+    }
+    const liveFrame = getLiveFrame();
+    if (liveFrame <= 0 || liveFrame >= detail.length - 1) {
+      return;
+    }
+    void handleSplitEpisode(detail.id, liveFrame);
+  }, [getLiveFrame, handleSplitEpisode, isMutatingEpisode]);
+
   const handleReorderClips = useCallback(
-    (episodeId: string, clipIndices: number[]) =>
-      void runMutation(
-        () => reorderEpisodeClips(episodeId, clipIndices),
-        "Failed to reorder clips",
-      ),
-    [runMutation],
+    async (episodeId: string, clipIndices: number[]) => {
+      if (isMutatingEpisode) {
+        return;
+      }
+      const frameBeforeEdit = getLiveFrame();
+      setIsMutatingEpisode(true);
+      setErrorMessage("");
+      try {
+        const result = await reorderEpisodeClips(episodeId, clipIndices);
+        await applyInPlaceEditResult(result, {
+          preservePlayback: false,
+          wasPlaying: false,
+          frameBeforeEdit,
+          resetFrameToZero: true,
+        });
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to reorder clips");
+      } finally {
+        setIsMutatingEpisode(false);
+      }
+    },
+    [applyInPlaceEditResult, getLiveFrame, isMutatingEpisode],
   );
 
   const handleUnmergeClip = useCallback(
-    (episodeId: string, clipIndex: number) =>
-      void runMutation(
-        () => unmergeClip(episodeId, clipIndex),
-        "Failed to unmerge clip",
-      ),
-    [runMutation],
+    async (episodeId: string, clipIndex: number) => {
+      if (isMutatingEpisode) {
+        return;
+      }
+      setIsMutatingEpisode(true);
+      setErrorMessage("");
+      try {
+        const result = await unmergeClip(episodeId, clipIndex);
+        await applyStructuralEditResult(result, {
+          pauseAtStart: true,
+          invalidateAllCache: false,
+        });
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to unmerge clip");
+      } finally {
+        setIsMutatingEpisode(false);
+      }
+    },
+    [applyStructuralEditResult, isMutatingEpisode],
   );
 
-  const handleMergeSelected = useCallback(() => {
-    if (!selectedDatasetId || selectedMergeIds.length < 2) {
+  const handleMergeSelected = useCallback(async () => {
+    if (!selectedDatasetId || selectedMergeIds.length < 2 || isMutatingEpisode) {
       return;
     }
     const orderedIds = episodes
@@ -716,33 +1073,72 @@ export default function TickLabWorkspacePage() {
       return;
     }
     setSelectedMergeIds([]);
-    void runMutation(
-      () => mergeEpisodes(selectedDatasetId, orderedIds),
-      "Failed to merge episodes",
-    );
-  }, [episodes, runMutation, selectedDatasetId, selectedMergeIds]);
+    setIsMutatingEpisode(true);
+    setErrorMessage("");
+    try {
+      const result = await mergeEpisodes(selectedDatasetId, orderedIds);
+      await applyStructuralEditResult(result, {
+        pauseAtStart: true,
+        invalidateAllCache: true,
+      });
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to merge episodes");
+    } finally {
+      setIsMutatingEpisode(false);
+    }
+  }, [applyStructuralEditResult, episodes, isMutatingEpisode, selectedDatasetId, selectedMergeIds]);
 
-  const handleUndo = useCallback(() => {
+  const handleUndo = useCallback(async () => {
     if (!selectedDatasetId || !historyState?.can_undo || isMutatingEpisode) {
       return;
     }
     setSelectedMergeIds([]);
-    void runMutation(
-      () => undoEdit(selectedDatasetId, selectedEpisodeId || undefined),
-      "Failed to undo",
-    );
-  }, [historyState?.can_undo, isMutatingEpisode, runMutation, selectedDatasetId, selectedEpisodeId]);
+    setIsMutatingEpisode(true);
+    setErrorMessage("");
+    try {
+      const result = await undoEdit(selectedDatasetId, selectedEpisodeId || undefined);
+      await applyStructuralEditResult(result, {
+        pauseAtStart: true,
+        invalidateAllCache: true,
+      });
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to undo");
+    } finally {
+      setIsMutatingEpisode(false);
+    }
+  }, [
+    applyStructuralEditResult,
+    historyState?.can_undo,
+    isMutatingEpisode,
+    selectedDatasetId,
+    selectedEpisodeId,
+  ]);
 
-  const handleRedo = useCallback(() => {
+  const handleRedo = useCallback(async () => {
     if (!selectedDatasetId || !historyState?.can_redo || isMutatingEpisode) {
       return;
     }
     setSelectedMergeIds([]);
-    void runMutation(
-      () => redoEdit(selectedDatasetId, selectedEpisodeId || undefined),
-      "Failed to redo",
-    );
-  }, [historyState?.can_redo, isMutatingEpisode, runMutation, selectedDatasetId, selectedEpisodeId]);
+    setIsMutatingEpisode(true);
+    setErrorMessage("");
+    try {
+      const result = await redoEdit(selectedDatasetId, selectedEpisodeId || undefined);
+      await applyStructuralEditResult(result, {
+        pauseAtStart: true,
+        invalidateAllCache: true,
+      });
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to redo");
+    } finally {
+      setIsMutatingEpisode(false);
+    }
+  }, [
+    applyStructuralEditResult,
+    historyState?.can_redo,
+    isMutatingEpisode,
+    selectedDatasetId,
+    selectedEpisodeId,
+  ]);
 
   const applyEpisodeDeletionState = useCallback(
     (episodeId: string, deleted: boolean, history?: EditHistoryState | null) => {
@@ -754,11 +1150,14 @@ export default function TickLabWorkspacePage() {
       setEpisodes((prev) =>
         prev.map((ep) => (ep.id === episodeId ? { ...ep, is_deleted: deleted } : ep)),
       );
-      setEpisodeDetail((prev) =>
-        prev && prev.id === episodeId
-          ? { ...prev, is_deleted: deleted, history: history ?? prev.history }
-          : prev,
-      );
+      setEpisodeDetail((prev) => {
+        if (!prev || prev.id !== episodeId) {
+          return prev;
+        }
+        const updated = { ...prev, is_deleted: deleted, history: history ?? prev.history };
+        episodeDetailRef.current = updated;
+        return updated;
+      });
       if (history) {
         setHistoryState(history);
       }
@@ -779,7 +1178,7 @@ export default function TickLabWorkspacePage() {
       try {
         const res = await deleteEpisode(episodeId);
         applyEpisodeDeletionState(res.id, res.is_deleted, res.history);
-        await refreshDatasets(res.dataset_id);
+        void refreshDatasets(res.dataset_id);
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : "Failed to delete episode");
       } finally {
@@ -796,7 +1195,7 @@ export default function TickLabWorkspacePage() {
       try {
         const res = await restoreEpisode(episodeId);
         applyEpisodeDeletionState(res.id, res.is_deleted, res.history);
-        await refreshDatasets(res.dataset_id);
+        void refreshDatasets(res.dataset_id);
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : "Failed to restore episode");
       } finally {
@@ -809,11 +1208,12 @@ export default function TickLabWorkspacePage() {
   const handleImported = useCallback(
     async (result: ImportDatasetResult) => {
       episodeDetailCacheRef.current.clear();
+      videoPool.clearAll();
       await refreshDatasets(result.dataset_id);
       setSelectedEpisodeId("");
       setScanRevision((prev) => prev + 1);
     },
-    [refreshDatasets],
+    [refreshDatasets, videoPool],
   );
 
   const handleExportZip = useCallback(async () => {
@@ -840,44 +1240,24 @@ export default function TickLabWorkspacePage() {
   useKeyboardNavigation({
     episodes: visibleEpisodes,
     selectedEpisodeId,
-    episodeDetail,
-    currentFrameRef,
     modalOpen: isImportModalOpen,
-    isMutating: isMutatingEpisode,
     onSelectEpisode: setSelectedEpisodeId,
     onTogglePlay: handleTogglePlay,
     onStepFrame: handleStepFrame,
-    onTrimIn: () => {
-      if (episodeDetail && !isMutatingEpisode) {
-        handleTrimEpisode(
-          episodeDetail.id,
-          currentFrameRef.current,
-          Math.max(currentFrameRef.current, episodeDetail.length - 1),
-        );
-      }
-    },
-    onTrimOut: () => {
-      if (episodeDetail && !isMutatingEpisode) {
-        handleTrimEpisode(episodeDetail.id, 0, currentFrameRef.current);
-      }
-    },
-    onSplitCurrent: () => {
-      if (
-        episodeDetail &&
-        !isMutatingEpisode &&
-        currentFrameRef.current >= 1 &&
-        currentFrameRef.current < episodeDetail.length
-      ) {
-        handleSplitEpisode(episodeDetail.id, currentFrameRef.current);
-      }
-    },
+    onTrimIn: handleTrimStartAtLiveFrame,
+    onTrimOut: handleTrimEndAtLiveFrame,
+    onSplitCurrent: handleSplitAtLiveFrame,
     onDeleteSelected: () => {
       if (selectedEpisodeId && !selectedEpisodeDeleted && !isMutatingEpisode) {
         void handleDeleteEpisode(selectedEpisodeId);
       }
     },
-    onUndo: handleUndo,
-    onRedo: handleRedo,
+    onUndo: () => {
+      void handleUndo();
+    },
+    onRedo: () => {
+      void handleRedo();
+    },
   });
 
   return (
@@ -901,8 +1281,12 @@ export default function TickLabWorkspacePage() {
           setSelectedEpisodeId("");
         }}
         onRescan={handleRescan}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
+        onUndo={() => {
+          void handleUndo();
+        }}
+        onRedo={() => {
+          void handleRedo();
+        }}
         onToggleLeftPane={() => setShowLeftPane((prev) => !prev)}
         onToggleRightPane={() => setShowRightPane((prev) => !prev)}
         onToggleShowDeleted={setShowDeleted}
@@ -926,7 +1310,9 @@ export default function TickLabWorkspacePage() {
             onSelectEpisode={setSelectedEpisodeId}
             onToggleMergeId={handleToggleMergeId}
             onClearMergeSelection={() => setSelectedMergeIds([])}
-            onMergeSelected={handleMergeSelected}
+            onMergeSelected={() => {
+              void handleMergeSelected();
+            }}
             onOpenImport={() => setIsImportModalOpen(true)}
             onExportZip={handleExportZip}
           />
@@ -934,10 +1320,13 @@ export default function TickLabWorkspacePage() {
 
         <main className="flex min-w-0 flex-1 flex-col bg-slate-50">
           <CameraGrid
+            episodeId={episodeDetail?.id ?? selectedEpisodeId}
             cameras={activeClip?.cameras ?? []}
+            clipFps={activeClip?.fps ?? episodeDetail?.fps ?? DEFAULT_FPS}
             isLoadingMetadata={isLoadingDetail}
             isWaitingForSyncBarrier={isWaitingForSyncBarrier}
             cacheVersion={scanRevision}
+            videoPool={videoPool}
             registerVideoRef={registerVideoRef}
             unregisterVideoRef={unregisterVideoRef}
             onVideoReady={handleVideoReady}
@@ -950,12 +1339,21 @@ export default function TickLabWorkspacePage() {
             isPlaying={isPlaying}
             playbackRate={playbackRate}
             disabled={!episodeDetail}
+            isMutating={isMutatingEpisode}
             clipBoundaries={episodeDetail?.clip_boundaries ?? []}
             isTrimmed={episodeDetail?.is_trimmed ?? false}
             onTogglePlay={handleTogglePlay}
             onStepFrame={handleStepFrame}
             onSeekFrame={handleSeekFrame}
             onChangePlaybackRate={setPlaybackRate}
+            onTrimStart={handleTrimStartAtLiveFrame}
+            onTrimEnd={handleTrimEndAtLiveFrame}
+            onSplit={handleSplitAtLiveFrame}
+            onResetTrim={() => {
+              if (episodeDetail) {
+                void handleResetTrim(episodeDetail.id);
+              }
+            }}
           />
         </main>
 
@@ -968,12 +1366,24 @@ export default function TickLabWorkspacePage() {
             confirmBeforeDelete={settings.confirmBeforeDelete}
             onDeleteEpisode={handleDeleteEpisode}
             onRestoreEpisode={handleRestoreEpisode}
-            onTrimEpisode={handleTrimEpisode}
-            onResetTrim={handleResetTrim}
-            onUpdateTask={handleUpdateTask}
-            onSplitEpisode={handleSplitEpisode}
-            onReorderClips={handleReorderClips}
-            onUnmergeClip={handleUnmergeClip}
+            onTrimEpisode={(episodeId, startFrame, endFrame) => {
+              void handleTrimEpisode(episodeId, startFrame, endFrame);
+            }}
+            onResetTrim={(episodeId) => {
+              void handleResetTrim(episodeId);
+            }}
+            onUpdateTask={(episodeId, taskText) => {
+              void handleUpdateTask(episodeId, taskText);
+            }}
+            onSplitEpisode={(episodeId, splitAtFrame) => {
+              void handleSplitEpisode(episodeId, splitAtFrame);
+            }}
+            onReorderClips={(episodeId, clipIndices) => {
+              void handleReorderClips(episodeId, clipIndices);
+            }}
+            onUnmergeClip={(episodeId, clipIndex) => {
+              void handleUnmergeClip(episodeId, clipIndex);
+            }}
           />
         )}
       </div>

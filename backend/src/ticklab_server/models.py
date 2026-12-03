@@ -232,6 +232,7 @@ class EditMutationResult(BaseModel):
     affected_episode_ids: list[str] = Field(default_factory=list)
     selected_episode_id: str | None = None
     history: EditHistoryState
+    episode_detail: CuratedEpisodeDetail | None = None
 
 
 class ImportDatasetResult(BaseModel):

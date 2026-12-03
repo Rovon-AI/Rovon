@@ -172,6 +172,7 @@ export interface EditMutationResult {
   affected_episode_ids: string[];
   selected_episode_id: string | null;
   history: EditHistoryState;
+  episode_detail?: EpisodeDetail | null;
 }
 
 export interface ImportDatasetResult {

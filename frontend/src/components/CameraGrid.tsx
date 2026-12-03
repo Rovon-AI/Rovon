@@ -1,23 +1,38 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { useEffect, useRef } from "react";
-import { buildVersionedStreamUrl } from "@/lib/clipPlayback";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import {
+  applyAutoplayVideoAttributes,
+  buildVersionedStreamUrl,
+  computeClipCameraTime,
+  VIDEO_READY_STATE_CURRENT_DATA,
+} from "@/lib/clipPlayback";
+import type { VideoPreloadPool } from "@/lib/videoPreloadPool";
 import type { ResolvedClipCamera } from "@/types/ticklab";
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 interface CameraGridProps {
+  episodeId: string;
   cameras: ResolvedClipCamera[];
+  clipFps: number;
   isLoadingMetadata: boolean;
   isWaitingForSyncBarrier: boolean;
   cacheVersion: number;
+  videoPool: VideoPreloadPool;
   registerVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
   unregisterVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
   onVideoReady: (cameraKey: string, streamUrl: string) => void;
 }
 
 interface CameraVideoTileProps {
+  episodeId: string;
   camera: ResolvedClipCamera;
+  clipFps: number;
   streamUrl: string;
+  videoPool: VideoPreloadPool;
   registerVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
   unregisterVideoRef: (cameraKey: string, element: HTMLVideoElement) => void;
   onVideoReady: (cameraKey: string, streamUrl: string) => void;
@@ -46,43 +61,60 @@ function formatResolution(width: number | null, height: number | null): string {
 }
 
 function CameraVideoTile({
+  episodeId,
   camera,
+  clipFps,
   streamUrl,
+  videoPool,
   registerVideoRef,
   unregisterVideoRef,
   onVideoReady,
 }: CameraVideoTileProps) {
-  const localVideoRef = useRef<HTMLVideoElement | null>(null);
-  const currentStreamUrlRef = useRef<string>(streamUrl);
-  currentStreamUrlRef.current = streamUrl;
+  const slotRef = useRef<HTMLDivElement | null>(null);
+  const episodeIdRef = useRef<string>(episodeId);
+  episodeIdRef.current = episodeId;
+  const initialSeekTimeRef = useRef<number>(computeClipCameraTime(camera, 0, clipFps));
+  initialSeekTimeRef.current = computeClipCameraTime(camera, 0, clipFps);
+  const onVideoReadyRef = useRef(onVideoReady);
+  onVideoReadyRef.current = onVideoReady;
 
-  useEffect(() => {
-    const video = localVideoRef.current;
-    if (!video) {
+  // Acquire warm <video> from the LRU pool and move it into the visible slot without
+  // reloading when Trim edits change clip bounds on the same physical MP4 shard URL.
+  useIsomorphicLayoutEffect(() => {
+    const slot = slotRef.current;
+    if (!slot) {
       return;
     }
+
+    const video = videoPool.acquire(
+      streamUrl,
+      initialSeekTimeRef.current,
+      episodeIdRef.current || undefined,
+    );
+    applyAutoplayVideoAttributes(video);
+    video.className = "h-full w-full object-contain";
+    slot.appendChild(video);
     registerVideoRef(camera.camera_key, video);
-    return () => {
-      unregisterVideoRef(camera.camera_key, video);
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
-    };
-  }, [camera.camera_key, registerVideoRef, unregisterVideoRef]);
 
-  useEffect(() => {
-    const video = localVideoRef.current;
-    if (!video) {
-      return;
+    const handleReady = () => {
+      onVideoReadyRef.current(camera.camera_key, streamUrl);
+    };
+
+    video.addEventListener("loadeddata", handleReady);
+    video.addEventListener("canplay", handleReady);
+
+    if (video.readyState >= VIDEO_READY_STATE_CURRENT_DATA) {
+      handleReady();
     }
-    // Only reload when switching physical MP4 shards; clips in the same MP4 seek in place.
-    if (video.getAttribute("src") !== streamUrl) {
-      video.setAttribute("src", streamUrl);
-      video.load();
-    } else if (video.readyState >= 2) {
-      onVideoReady(camera.camera_key, streamUrl);
-    }
-  }, [camera.camera_key, streamUrl, onVideoReady]);
+
+    return () => {
+      video.removeEventListener("loadeddata", handleReady);
+      video.removeEventListener("canplay", handleReady);
+      unregisterVideoRef(camera.camera_key, video);
+      // Park decoded <video> back into the offscreen LRU pool instead of destroying its buffer.
+      videoPool.release(streamUrl, video);
+    };
+  }, [camera.camera_key, streamUrl, videoPool, registerVideoRef, unregisterVideoRef]);
 
   return (
     <div className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white">
@@ -99,29 +131,25 @@ function CameraVideoTile({
       </div>
 
       <div className="relative flex aspect-video items-center justify-center bg-slate-900">
-        <video
-          ref={localVideoRef}
-          preload="auto"
-          playsInline
-          muted
-          onLoadedData={() => onVideoReady(camera.camera_key, currentStreamUrlRef.current)}
-          className="h-full w-full object-contain"
-        />
+        <div ref={slotRef} className="h-full w-full" />
       </div>
     </div>
   );
 }
 
 export function CameraGrid({
+  episodeId,
   cameras,
+  clipFps,
   isLoadingMetadata,
   isWaitingForSyncBarrier,
   cacheVersion,
+  videoPool,
   registerVideoRef,
   unregisterVideoRef,
   onVideoReady,
 }: CameraGridProps) {
-  // Stage 1: Delay <video> mounting until episode metadata resolves to avoid aborting stale streams.
+  // Stage 1: Delay <video> mounting only on uncached episode metadata fetches.
   if (isLoadingMetadata) {
     return (
       <div className="flex flex-1 min-h-0 items-center justify-center overflow-y-auto bg-slate-50 p-6">
@@ -170,8 +198,11 @@ export function CameraGrid({
           return (
             <CameraVideoTile
               key={cam.camera_key}
+              episodeId={episodeId}
               camera={cam}
+              clipFps={clipFps}
               streamUrl={streamUrl}
+              videoPool={videoPool}
               registerVideoRef={registerVideoRef}
               unregisterVideoRef={unregisterVideoRef}
               onVideoReady={onVideoReady}

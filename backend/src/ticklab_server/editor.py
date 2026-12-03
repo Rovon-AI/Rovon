@@ -410,11 +410,12 @@ def split_episode(
 
         action_label = f"Split at #{split_at_frame}"
         history = _record_history_step(db, ce.dataset_id, action_label)
+        # Focus the newly created second half so curators can immediately seek the next cut.
         return EditMutationResult(
             dataset_id=ce.dataset_id,
             action_label=action_label,
             affected_episode_ids=[str(ce.id), str(second_ep.id)],
-            selected_episode_id=str(ce.id),
+            selected_episode_id=str(second_ep.id),
             history=history,
         )
 
