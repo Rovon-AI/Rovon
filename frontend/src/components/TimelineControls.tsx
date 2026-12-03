@@ -1,10 +1,27 @@
 "use client";
 
-import { Pause, Play, StepBack, StepForward } from "lucide-react";
+import {
+  ArrowLeftToLine,
+  ArrowRightToLine,
+  Loader2,
+  Pause,
+  Play,
+  RotateCcw,
+  Scissors,
+  StepBack,
+  StepForward,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import type { PlaybackRate } from "@/types/ticklab";
 
 const PLAYBACK_RATES: readonly PlaybackRate[] = [0.5, 1, 2];
+const TOOLTIP_DELAY_MS = 200;
 
 interface TimelineControlsProps {
   currentFrame: number;
@@ -13,12 +30,17 @@ interface TimelineControlsProps {
   isPlaying: boolean;
   playbackRate: PlaybackRate;
   disabled: boolean;
+  isMutating?: boolean;
   clipBoundaries?: number[];
   isTrimmed?: boolean;
   onTogglePlay: () => void;
   onStepFrame: (delta: number) => void;
   onSeekFrame: (frameIndex: number) => void;
   onChangePlaybackRate: (rate: PlaybackRate) => void;
+  onTrimStart: () => void;
+  onTrimEnd: () => void;
+  onSplit: () => void;
+  onResetTrim: () => void;
 }
 
 function formatFrameLabel(frameIndex: number, totalFrames: number): string {
@@ -46,121 +68,210 @@ export function TimelineControls({
   isPlaying,
   playbackRate,
   disabled,
+  isMutating = false,
   clipBoundaries = [],
   isTrimmed = false,
   onTogglePlay,
   onStepFrame,
   onSeekFrame,
   onChangePlaybackRate,
+  onTrimStart,
+  onTrimEnd,
+  onSplit,
+  onResetTrim,
 }: TimelineControlsProps) {
   const maxFrame = Math.max(0, totalFrames - 1);
   const clampedFrame = Math.min(Math.max(0, currentFrame), maxFrame);
   const progressPct = maxFrame > 0 ? (clampedFrame / maxFrame) * 100 : 0;
   const trackColor = isTrimmed ? "#1d4ed8" : "#2563eb";
 
+  const canTrimStart = !disabled && !isMutating && totalFrames > 1 && clampedFrame > 0;
+  const canTrimEnd = !disabled && !isMutating && totalFrames > 1 && clampedFrame < maxFrame;
+  const canSplit = !disabled && !isMutating && clampedFrame > 0 && clampedFrame < maxFrame;
+  const canResetTrim = !disabled && !isMutating && isTrimmed;
+
   return (
-    <div className="flex h-16 shrink-0 flex-col justify-center gap-1.5 border-t border-slate-200 bg-white px-6">
-      <div className="relative flex w-full items-center">
-        <input
-          type="range"
-          aria-label="Episode frame scrubber"
-          min={0}
-          max={maxFrame}
-          step={1}
-          value={clampedFrame}
-          disabled={disabled || totalFrames <= 0}
-          onChange={(event) => onSeekFrame(Number(event.target.value))}
-          style={{
-            background: `linear-gradient(to right, ${trackColor} ${progressPct}%, #e2e8f0 ${progressPct}%)`,
-          }}
-          className="ticklab-scrubber w-full"
-        />
+    <TooltipProvider delay={TOOLTIP_DELAY_MS}>
+      <div className="flex h-16 shrink-0 flex-col justify-center gap-1.5 border-t border-slate-200 bg-white px-6">
+        <div className="relative flex w-full items-center">
+          <input
+            type="range"
+            aria-label="Episode frame scrubber"
+            min={0}
+            max={maxFrame}
+            step={1}
+            value={clampedFrame}
+            disabled={disabled || totalFrames <= 0}
+            onChange={(event) => onSeekFrame(Number(event.target.value))}
+            style={{
+              background: `linear-gradient(to right, ${trackColor} ${progressPct}%, #e2e8f0 ${progressPct}%)`,
+            }}
+            className="ticklab-scrubber w-full"
+          />
 
-        {maxFrame > 0 &&
-          clipBoundaries
-            .filter((boundary) => boundary > 0 && boundary <= maxFrame)
-            .map((boundary) => (
-              <span
-                key={boundary}
-                aria-hidden="true"
-                title={`Clip boundary at frame #${boundary}`}
-                style={{ left: `${(boundary / maxFrame) * 100}%` }}
-                className="pointer-events-none absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-500"
-              />
-            ))}
-      </div>
-
-      <div className="grid grid-cols-3 items-center">
-        {/* Left: Playback transport */}
-        <div className="flex items-center gap-1.5">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => onStepFrame(-1)}
-            disabled={disabled || clampedFrame <= 0}
-            title="Previous frame (←)"
-            aria-label="Previous frame"
-            className="h-8 w-8 rounded-md text-slate-600 hover:bg-slate-100"
-          >
-            <StepBack className="h-4 w-4" />
-          </Button>
-
-          <Button
-            size="icon"
-            onClick={onTogglePlay}
-            disabled={disabled}
-            title="Play / Pause (Space)"
-            aria-label={isPlaying ? "Pause" : "Play"}
-            className="h-8 w-8 rounded-md bg-blue-600 text-white hover:bg-blue-700"
-          >
-            {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => onStepFrame(1)}
-            disabled={disabled || clampedFrame >= maxFrame}
-            title="Next frame (→)"
-            aria-label="Next frame"
-            className="h-8 w-8 rounded-md text-slate-600 hover:bg-slate-100"
-          >
-            <StepForward className="h-4 w-4" />
-          </Button>
+          {maxFrame > 0 &&
+            clipBoundaries
+              .filter((boundary) => boundary > 0 && boundary <= maxFrame)
+              .map((boundary) => (
+                <span
+                  key={boundary}
+                  aria-hidden="true"
+                  title={`Clip boundary at frame #${boundary}`}
+                  style={{ left: `${(boundary / maxFrame) * 100}%` }}
+                  className="pointer-events-none absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-500"
+                />
+              ))}
         </div>
 
-        {/* Center: Frame & duration counters */}
-        <div className="flex items-center justify-center gap-4 font-mono text-xs tabular-nums text-slate-600">
-          <span>{formatFrameLabel(clampedFrame, totalFrames)}</span>
-          <span className="text-slate-300">|</span>
-          <span>{formatSecondsPair(clampedFrame, totalFrames, fps)}</span>
-        </div>
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+          {/* Left: Playback transport + spaced curation edit icon toolbar */}
+          <div className="flex items-center">
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => onStepFrame(-1)}
+                disabled={disabled || clampedFrame <= 0}
+                title="Previous frame (←)"
+                aria-label="Previous frame"
+                className="h-8 w-8 rounded-md text-slate-600 hover:bg-slate-100"
+              >
+                <StepBack className="h-4 w-4" />
+              </Button>
 
-        {/* Right: Speed selector */}
-        <div className="flex items-center justify-end">
-          <div className="inline-flex items-center rounded-md border border-slate-200 bg-white p-0.5">
-            {PLAYBACK_RATES.map((rate) => {
-              const isActive = playbackRate === rate;
-              return (
-                <Button
-                  key={rate}
-                  variant={isActive ? "default" : "ghost"}
-                  size="xs"
-                  disabled={disabled}
-                  onClick={() => onChangePlaybackRate(rate)}
-                  className={`h-6 rounded px-2 font-mono text-xs tabular-nums ${
-                    isActive
-                      ? "bg-slate-900 text-white hover:bg-slate-900"
-                      : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-                  }`}
-                >
-                  {formatRateLabel(rate)}
-                </Button>
-              );
-            })}
+              <Button
+                size="icon"
+                onClick={onTogglePlay}
+                disabled={disabled}
+                title="Play / Pause (Space)"
+                aria-label={isPlaying ? "Pause" : "Play"}
+                className="h-8 w-8 rounded-md bg-blue-600 text-white hover:bg-blue-700"
+              >
+                {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => onStepFrame(1)}
+                disabled={disabled || clampedFrame >= maxFrame}
+                title="Next frame (→)"
+                aria-label="Next frame"
+                className="h-8 w-8 rounded-md text-slate-600 hover:bg-slate-100"
+              >
+                <StepForward className="h-4 w-4" />
+              </Button>
+            </div>
+
+            <div aria-hidden="true" className="mx-3 h-5 w-px bg-slate-200" />
+
+            <div className="flex items-center gap-1" role="group" aria-label="Curation edit actions">
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex" />}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={onTrimStart}
+                    disabled={!canTrimStart}
+                    aria-label="現在位置から開始 (I)"
+                    className="h-8 w-8 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    <ArrowRightToLine className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>現在位置から開始 (I)</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex" />}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={onTrimEnd}
+                    disabled={!canTrimEnd}
+                    aria-label="現在位置で終了 (O)"
+                    className="h-8 w-8 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    <ArrowLeftToLine className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>現在位置で終了 (O)</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex" />}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={onSplit}
+                    disabled={!canSplit}
+                    aria-label="現在位置で分割 (S)"
+                    className="h-8 w-8 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    <Scissors className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>現在位置で分割 (S)</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex" />}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={onResetTrim}
+                    disabled={!canResetTrim}
+                    aria-label="トリムをリセット"
+                    className="h-8 w-8 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>トリムをリセット</TooltipContent>
+              </Tooltip>
+
+              {isMutating && (
+                <Loader2
+                  aria-label="Applying edit"
+                  className="ml-1 h-3.5 w-3.5 animate-spin text-blue-600"
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Center: Frame & duration counters */}
+          <div className="flex items-center justify-center gap-4 font-mono text-xs tabular-nums text-slate-600">
+            <span>{formatFrameLabel(clampedFrame, totalFrames)}</span>
+            <span className="text-slate-300">|</span>
+            <span>{formatSecondsPair(clampedFrame, totalFrames, fps)}</span>
+          </div>
+
+          {/* Right: Speed selector */}
+          <div className="flex items-center justify-end">
+            <div className="inline-flex items-center rounded-md border border-slate-200 bg-white p-0.5">
+              {PLAYBACK_RATES.map((rate) => {
+                const isActive = playbackRate === rate;
+                return (
+                  <Button
+                    key={rate}
+                    variant={isActive ? "default" : "ghost"}
+                    size="xs"
+                    disabled={disabled}
+                    onClick={() => onChangePlaybackRate(rate)}
+                    className={`h-6 rounded px-2 font-mono text-xs tabular-nums ${
+                      isActive
+                        ? "bg-slate-900 text-white hover:bg-slate-900"
+                        : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                    }`}
+                  >
+                    {formatRateLabel(rate)}
+                  </Button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </TooltipProvider>
   );
 }
