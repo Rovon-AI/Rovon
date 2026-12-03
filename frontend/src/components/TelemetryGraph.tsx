@@ -38,6 +38,10 @@ export const TelemetryGraph = memo(function TelemetryGraph({
 }: TelemetryGraphProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const plotRef = useRef<uPlot | null>(null);
+  const mountedSeriesKeyRef = useRef<string>("");
+  const resizeObserverRef = useRef<ResizeObserver | null>(null);
+  const pointerCleanupRef = useRef<(() => void) | null>(null);
+
   const playheadFrameRef = useRef<number>(playbackStore.getCurrentFrame());
   const boundariesRef = useRef<number[]>(clipBoundaries);
   const maxFrameRef = useRef<number>(Math.max(1, totalFrames - 1));
@@ -52,7 +56,7 @@ export const TelemetryGraph = memo(function TelemetryGraph({
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [selectedDim, setSelectedDim] = useState<number>(0);
 
-  // Synchronously pull cached telemetry or fetch on demand when visible.
+  // Pull from client LRU cache or fetch on demand with immediate AbortController cleanup.
   useEffect(() => {
     if (!visible || !episodeId || !cacheKey) {
       setIsLoading(false);
@@ -113,22 +117,49 @@ export const TelemetryGraph = memo(function TelemetryGraph({
     }
   }, [axisCount, selectedDim]);
 
-  // Mount & update uPlot instance outside React render cycle, driven by RAF playhead redraws.
+  // Tear down uPlot instance only when hidden or unmounted (reused across episodes via setData).
+  useEffect(() => {
+    if (visible) {
+      return;
+    }
+    resizeObserverRef.current?.disconnect();
+    resizeObserverRef.current = null;
+    pointerCleanupRef.current?.();
+    pointerCleanupRef.current = null;
+    if (plotRef.current) {
+      plotRef.current.destroy();
+      plotRef.current = null;
+    }
+    mountedSeriesKeyRef.current = "";
+  }, [visible]);
+
+  useEffect(() => {
+    return () => {
+      resizeObserverRef.current?.disconnect();
+      resizeObserverRef.current = null;
+      pointerCleanupRef.current?.();
+      pointerCleanupRef.current = null;
+      if (plotRef.current) {
+        plotRef.current.destroy();
+        plotRef.current = null;
+      }
+      mountedSeriesKeyRef.current = "";
+    };
+  }, []);
+
+  // Reuse existing uPlot instance with setData()/setScale() across episode & axis changes.
   useEffect(() => {
     if (!visible) {
       return;
     }
     const container = containerRef.current;
     if (!container || !telemetry || telemetry.total_frames <= 0 || axisCount === 0) {
-      if (plotRef.current) {
-        plotRef.current.destroy();
-        plotRef.current = null;
-      }
       return;
     }
 
     const frameCount = telemetry.total_frames;
-    maxFrameRef.current = Math.max(1, frameCount - 1);
+    const xMax = Math.max(1, frameCount - 1);
+    maxFrameRef.current = xMax;
     playheadFrameRef.current = playbackStore.getCurrentFrame();
     boundariesRef.current = telemetry.clip_boundaries;
 
@@ -136,12 +167,19 @@ export const TelemetryGraph = memo(function TelemetryGraph({
     const stateValues = telemetry.state_series[activeDim] ?? null;
     const actionValues = telemetry.action_series[activeDim] ?? null;
 
+    const hasState = Boolean(stateValues && stateValues.length > 0);
+    const hasAction = Boolean(actionValues && actionValues.length > 0);
+    if (!hasState && !hasAction) {
+      return;
+    }
+
+    const seriesKey = `${hasState ? "s" : ""}:${hasAction ? "a" : ""}`;
     const seriesConfig: uPlot.Series[] = [{}];
     const alignedData: uPlot.AlignedData = [xValues];
 
-    if (stateValues && stateValues.length > 0) {
+    if (hasState && stateValues) {
       seriesConfig.push({
-        label: telemetry.state_axis_names[activeDim] ?? `state_${activeDim}`,
+        label: "state",
         stroke: STATE_STROKE_COLOR,
         width: 1.5,
         spanGaps: true,
@@ -150,9 +188,9 @@ export const TelemetryGraph = memo(function TelemetryGraph({
       alignedData.push(stateValues);
     }
 
-    if (actionValues && actionValues.length > 0) {
+    if (hasAction && actionValues) {
       seriesConfig.push({
-        label: telemetry.action_axis_names[activeDim] ?? `action_${activeDim}`,
+        label: "action",
         stroke: ACTION_STROKE_COLOR,
         width: 1.5,
         dash: [5, 3],
@@ -162,13 +200,24 @@ export const TelemetryGraph = memo(function TelemetryGraph({
       alignedData.push(actionValues);
     }
 
-    if (seriesConfig.length <= 1) {
+    if (plotRef.current && mountedSeriesKeyRef.current === seriesKey) {
+      plotRef.current.setData(alignedData, true);
+      plotRef.current.setScale("x", { min: 0, max: xMax });
       return;
     }
 
+    // Schema changed or initial mount: create one uPlot instance cleanly.
+    resizeObserverRef.current?.disconnect();
+    resizeObserverRef.current = null;
+    pointerCleanupRef.current?.();
+    pointerCleanupRef.current = null;
+    if (plotRef.current) {
+      plotRef.current.destroy();
+      plotRef.current = null;
+    }
+    mountedSeriesKeyRef.current = "";
+
     let cancelled = false;
-    let resizeObserver: ResizeObserver | null = null;
-    let pointerCleanup: (() => void) | null = null;
 
     const drawPlayheadPlugin = (): uPlot.Plugin => ({
       hooks: {
@@ -233,7 +282,7 @@ export const TelemetryGraph = memo(function TelemetryGraph({
           x: {
             time: false,
             min: 0,
-            max: Math.max(1, frameCount - 1),
+            max: xMax,
           },
           y: {
             auto: true,
@@ -263,8 +312,8 @@ export const TelemetryGraph = memo(function TelemetryGraph({
 
       const plot = new UPlotCtor(opts, alignedData, container);
       plotRef.current = plot;
+      mountedSeriesKeyRef.current = seriesKey;
 
-      // Enable pointer/touch scrubbing across the chart area.
       const over = plot.over;
       over.style.touchAction = "none";
       over.style.cursor = "ew-resize";
@@ -310,14 +359,14 @@ export const TelemetryGraph = memo(function TelemetryGraph({
       over.addEventListener("pointermove", onPointerMove);
       over.addEventListener("pointerup", onPointerEnd);
       over.addEventListener("pointercancel", onPointerEnd);
-      pointerCleanup = () => {
+      pointerCleanupRef.current = () => {
         over.removeEventListener("pointerdown", onPointerDown);
         over.removeEventListener("pointermove", onPointerMove);
         over.removeEventListener("pointerup", onPointerEnd);
         over.removeEventListener("pointercancel", onPointerEnd);
       };
 
-      resizeObserver = new ResizeObserver((entries) => {
+      const resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0];
         if (!entry || !plotRef.current) {
           return;
@@ -329,18 +378,13 @@ export const TelemetryGraph = memo(function TelemetryGraph({
         }
       });
       resizeObserver.observe(container);
+      resizeObserverRef.current = resizeObserver;
     };
 
     void mountChart();
 
     return () => {
       cancelled = true;
-      resizeObserver?.disconnect();
-      pointerCleanup?.();
-      if (plotRef.current) {
-        plotRef.current.destroy();
-        plotRef.current = null;
-      }
     };
   }, [visible, telemetry, activeDim, axisCount, playbackStore]);
 
@@ -358,6 +402,8 @@ export const TelemetryGraph = memo(function TelemetryGraph({
   if (!visible) {
     return null;
   }
+
+  const showEmptyOverlay = axisCount === 0 && !isLoading;
 
   return (
     <section
@@ -407,12 +453,11 @@ export const TelemetryGraph = memo(function TelemetryGraph({
       </div>
 
       <div className="relative h-24 w-full min-w-0 overflow-hidden sm:h-28">
-        {axisCount === 0 && !isLoading ? (
-          <div className="flex h-full items-center justify-center text-xs text-slate-400">
+        <div ref={containerRef} className="h-full w-full min-w-0 overflow-hidden" />
+        {showEmptyOverlay && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white text-xs text-slate-400">
             {episodeId ? "No state / action telemetry available" : "Select an episode"}
           </div>
-        ) : (
-          <div ref={containerRef} className="h-full w-full min-w-0 overflow-hidden" />
         )}
       </div>
     </section>
