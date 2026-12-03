@@ -118,12 +118,12 @@ export function ImportDatasetModal({
               onClick={() => fileInputRef.current?.click()}
               className="flex w-full cursor-pointer items-center justify-between rounded-md border border-dashed border-slate-300 bg-slate-50 px-3 py-3 text-left transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex min-w-0 items-center gap-2.5">
                 <FileArchive className="h-4 w-4 shrink-0 text-slate-500" />
                 <span className="truncate text-xs text-slate-700">
                   {selectedFile ? selectedFile.name : "Choose a .zip file..."}
                 </span>
-              </div>
+              </span>
               {selectedFile && (
                 <span className="shrink-0 font-mono text-xs tabular-nums text-slate-500">
                   {formatFileSizeMb(selectedFile.size)}
