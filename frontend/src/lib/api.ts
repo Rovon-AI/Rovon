@@ -137,6 +137,7 @@ export interface UploadTaskHandle<T> {
 }
 
 const PROGRESS_PERCENT_MAX = 100;
+const UPLOAD_PROGRESS_THROTTLE_MS = 100;
 
 function parseXhrErrorMessage(xhr: XMLHttpRequest): string {
   const raw = typeof xhr.responseText === "string" ? xhr.responseText : "";
@@ -170,6 +171,9 @@ export function importDatasetZip(
   }
 
   const promise = new Promise<ImportDatasetResult>((resolve, reject) => {
+    let lastProgressAt = 0;
+    let lastReportedPercent = -1;
+
     xhr.open("POST", `${API_BASE_URL}/api/datasets/import`, true);
 
     xhr.upload.onprogress = (event: ProgressEvent<EventTarget>) => {
@@ -179,10 +183,21 @@ export function importDatasetZip(
         total > 0
           ? Math.min(PROGRESS_PERCENT_MAX, Math.round((loaded / total) * PROGRESS_PERCENT_MAX))
           : 0;
+      const now = performance.now();
+      const isComplete = total > 0 && loaded >= total;
+      if (!isComplete && lastProgressAt !== 0 && now - lastProgressAt < UPLOAD_PROGRESS_THROTTLE_MS) {
+        return;
+      }
+      lastProgressAt = now;
+      lastReportedPercent = percent;
       options?.onProgress?.({ loaded, total, percent });
     };
 
     xhr.upload.onload = () => {
+      if (lastReportedPercent === PROGRESS_PERCENT_MAX) {
+        return;
+      }
+      lastReportedPercent = PROGRESS_PERCENT_MAX;
       options?.onProgress?.({
         loaded: file.size,
         total: file.size,
