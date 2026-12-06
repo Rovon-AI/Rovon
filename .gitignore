@@ -28,3 +28,6 @@ npm-debug.log*
 memo.txt
 change.md
 personal-memo.txt
+
+# Develop
+data/testdata
