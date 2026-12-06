@@ -49,6 +49,7 @@ const INITIAL_PROGRESS: ImportUploadProgress = {
 interface ImportDatasetModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onImportStart?: () => void;
   onImported: (result: ImportDatasetResult) => void;
 }
 
@@ -75,6 +76,7 @@ function deriveDatasetIdFromPath(pathValue: string): string {
 export function ImportDatasetModal({
   open,
   onOpenChange,
+  onImportStart,
   onImported,
 }: ImportDatasetModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -230,6 +232,7 @@ export function ImportDatasetModal({
         return;
       }
 
+      onImportStart?.();
       setIsImporting(true);
       setErrorMessage("");
       setUploadProgress({ loaded: 0, total: selectedFile.size, percent: 0 });
@@ -265,6 +268,7 @@ export function ImportDatasetModal({
       return;
     }
 
+    onImportStart?.();
     const controller = new AbortController();
     localAbortRef.current = controller;
     setIsImporting(true);

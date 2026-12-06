@@ -6,13 +6,19 @@ export rebuilding, and HTTP Range calculations live in dedicated service modules
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
+from contextlib import suppress
 import shutil
+import threading
 from pathlib import Path
+from typing import TypeVar
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 
 from .database import get_db
 from .editor import (
@@ -32,9 +38,14 @@ from .editor import (
 from .exporter import ExportNotFoundError, ExportValidationError, export_dataset_zip
 from .importer import (
     DatasetConflictError,
+    ImportCancelledError,
     ImportValidationError,
-    import_dataset_zip_stream,
-    import_local_dataset,
+    StagedDatasetImport,
+    ZIP_UPLOAD_FILENAME,
+    create_import_staging_dir,
+    index_staged_dataset_import,
+    prepare_local_dataset_import,
+    prepare_staged_zip_import,
 )
 from .models import (
     CuratedEpisodeDetail,
@@ -68,8 +79,82 @@ from .services import (
     resolve_episode_video_path,
     set_episode_deleted,
 )
+from .upload_stream import stream_multipart_zip_to_staging
 
 router = APIRouter(prefix="/api", tags=["ticklab"])
+
+DISCONNECT_POLL_INTERVAL_S = 0.25
+CLIENT_CLOSED_REQUEST_STATUS = 499
+_T = TypeVar("_T")
+
+
+async def _watch_client_disconnect(
+    request: Request,
+    cancel_event: threading.Event,
+) -> None:
+    """Set ``cancel_event`` promptly if the client closes the connection mid-import."""
+    try:
+        while not cancel_event.is_set():
+            if await request.is_disconnected():
+                cancel_event.set()
+                return
+            await asyncio.sleep(DISCONNECT_POLL_INTERVAL_S)
+    except asyncio.CancelledError:
+        return
+
+
+async def _run_cancellable_in_threadpool(
+    request: Request,
+    fn: Callable[..., _T],
+    *args: object,
+    **kwargs: object,
+) -> _T:
+    """Execute blocking Phase 2 import work in the worker pool while watching for disconnect."""
+    cancel_event = threading.Event()
+    watcher = asyncio.create_task(_watch_client_disconnect(request, cancel_event))
+    try:
+        return await run_in_threadpool(
+            fn,
+            *args,
+            cancel_event=cancel_event,
+            **kwargs,
+        )
+    finally:
+        cancel_event.set()
+        watcher.cancel()
+        with suppress(asyncio.CancelledError):
+            await watcher
+
+
+async def _index_staged_dataset(
+    app: FastAPI,
+    staged: StagedDatasetImport,
+) -> ImportDatasetResult:
+    """Persist validated metadata with a short-lived DB session opened only after validation.
+
+    Why defer session checkout: opening PostgreSQL connections only for the final upsert
+    prevents pool exhaustion and long table/row locks during multi-GB ZIP extraction.
+    """
+    override = app.dependency_overrides.get(get_db)
+    if override is None:
+        return await run_in_threadpool(index_staged_dataset_import, staged)
+
+    db_gen = override()
+    session = next(db_gen)
+    try:
+        result = index_staged_dataset_import(staged, session=session)
+    except BaseException as exc:
+        try:
+            db_gen.throw(exc)
+        except StopIteration:
+            pass
+        raise
+    else:
+        try:
+            next(db_gen)
+        except StopIteration:
+            pass
+        return result
 
 
 @router.post("/scan", response_model=ScanResult)
@@ -85,19 +170,32 @@ def get_datasets(db: Session = Depends(get_db)) -> list[DatasetSummary]:
 
 
 @router.post("/datasets/import", response_model=ImportDatasetResult)
-def post_import_dataset(
-    file: UploadFile = File(...),
-    dataset_name: str | None = Form(default=None),
-    db: Session = Depends(get_db),
-) -> ImportDatasetResult:
+async def post_import_dataset(request: Request) -> ImportDatasetResult | Response:
     """Stream-unpack a LeRobot v3.0+ ZIP directly onto the dataset volume and index it."""
+    target_datasets_dir, staging_dir = await run_in_threadpool(create_import_staging_dir)
+    zip_path = staging_dir / ZIP_UPLOAD_FILENAME
     try:
-        return import_dataset_zip_stream(
-            file_stream=file.file,
-            original_filename=file.filename or "dataset.zip",
+        try:
+            original_filename, dataset_name = await stream_multipart_zip_to_staging(
+                request, zip_path
+            )
+        except BaseException:
+            await run_in_threadpool(shutil.rmtree, staging_dir, True)
+            raise
+
+        staged = await _run_cancellable_in_threadpool(
+            request,
+            prepare_staged_zip_import,
+            zip_path=zip_path,
+            staging_dir=staging_dir,
+            target_datasets_dir=target_datasets_dir,
+            original_filename=original_filename,
             dataset_name=dataset_name,
-            session=db,
+            unlink_source_zip=True,
         )
+        return await _index_staged_dataset(request.app, staged)
+    except ImportCancelledError:
+        return Response(status_code=CLIENT_CLOSED_REQUEST_STATUS)
     except DatasetConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ImportValidationError as exc:
@@ -105,18 +203,22 @@ def post_import_dataset(
 
 
 @router.post("/datasets/import-local", response_model=ImportDatasetResult)
-def post_import_local_dataset(
+async def post_import_local_dataset(
     payload: LocalImportRequest,
-    db: Session = Depends(get_db),
-) -> ImportDatasetResult:
+    request: Request,
+) -> ImportDatasetResult | Response:
     """Register a local LeRobot v3.0+ dataset directory via symlink or staged copy."""
     try:
-        return import_local_dataset(
+        staged = await _run_cancellable_in_threadpool(
+            request,
+            prepare_local_dataset_import,
             source_path=payload.source_path,
             mode=payload.mode,
             dataset_name=payload.dataset_name,
-            session=db,
         )
+        return await _index_staged_dataset(request.app, staged)
+    except ImportCancelledError:
+        return Response(status_code=CLIENT_CLOSED_REQUEST_STATUS)
     except DatasetConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ImportValidationError as exc:
