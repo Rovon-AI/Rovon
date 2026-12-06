@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 import uuid
 import zipfile
@@ -23,6 +24,13 @@ try:
     from .pg_test_base import PostgreSQLTransactionTestCase, asgi_request
 except ImportError:
     from pg_test_base import PostgreSQLTransactionTestCase, asgi_request
+
+from ticklab_server.importer import (
+    ImportCancelledError,
+    ZIP_UPLOAD_FILENAME,
+    create_import_staging_dir,
+    prepare_staged_zip_import,
+)
 
 TEST_FPS = 10
 VIDEO_WIDTH = 64
@@ -301,6 +309,77 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
         )
         self.assertEqual(st_dup, 409)
         shutil.rmtree(copy_dest, ignore_errors=True)
+
+    def test_single_dataset_indexing_and_multipart_guards_and_cancellation(self) -> None:
+        src_ds = self.external_dir / "single_src"
+        _create_sample_dataset_dir(src_ds, total_frames=4)
+
+        # Unindexed sibling directory on disk proves import uses index_single_dataset
+        # rather than running a full scan_datasets() across all folders.
+        unscanned_dir = self.datasets_dir / "unscanned_sibling"
+        shutil.copytree(src_ds, unscanned_dir)
+
+        zip_file = self.root / "single_import.zip"
+        _build_zip_from_dir(src_ds, zip_file, wrap_top_folder="only_imported")
+        headers, body = _encode_multipart_upload(zip_file.read_bytes(), "only_imported.zip")
+        st_ok, _, _ = asyncio.run(
+            asgi_request("POST", "/api/datasets/import", headers=headers, body=body)
+        )
+        self.assertEqual(st_ok, 200)
+        self._assert_no_staging_leftovers()
+
+        st_list, _, body_list = self.request("GET", "/api/datasets")
+        self.assertEqual(st_list, 200)
+        listed_ids = {item["id"] for item in json.loads(body_list)}
+        self.assertIn("only_imported", listed_ids)
+        self.assertNotIn("unscanned_sibling", listed_ids)
+
+        # Missing multipart 'file' part must return 400 and remove staging dir.
+        boundary = f"----TickLabNoFile{uuid.uuid4().hex}"
+        no_file_body = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="dataset_name"\r\n\r\n'
+            "no_file_ds\r\n"
+            f"--{boundary}--\r\n"
+        ).encode("utf-8")
+        st_nofile, _, _ = asyncio.run(
+            asgi_request(
+                "POST",
+                "/api/datasets/import",
+                headers={"content-type": f"multipart/form-data; boundary={boundary}"},
+                body=no_file_body,
+            )
+        )
+        self.assertEqual(st_nofile, 400)
+        self._assert_no_staging_leftovers()
+
+        # Non-multipart Content-Type must return 400 and remove staging dir.
+        st_badct, _, _ = asyncio.run(
+            asgi_request(
+                "POST",
+                "/api/datasets/import",
+                headers={"content-type": "application/octet-stream"},
+                body=b"PK\x03\x04",
+            )
+        )
+        self.assertEqual(st_badct, 400)
+        self._assert_no_staging_leftovers()
+
+        # Cooperative cancellation during Phase 2 raises ImportCancelledError and cleans staging.
+        target_dir, staging_dir = create_import_staging_dir(self.datasets_dir)
+        staged_zip = staging_dir / ZIP_UPLOAD_FILENAME
+        shutil.copy2(zip_file, staged_zip)
+        cancel_event = threading.Event()
+        cancel_event.set()
+        with self.assertRaises(ImportCancelledError):
+            prepare_staged_zip_import(
+                zip_path=staged_zip,
+                staging_dir=staging_dir,
+                target_datasets_dir=target_dir,
+                original_filename="cancelled.zip",
+                cancel_event=cancel_event,
+            )
+        self._assert_no_staging_leftovers()
 
 
 if __name__ == "__main__":
