@@ -246,8 +246,8 @@ def _sync_curated_episodes_on_scan(
                 is_deleted=bool(existing_deleted_by_source.get(src_id, False)),
                 updated_at=now_dt,
             )
-            session.add(row)
             created_rows.append(row)
+        session.add_all(created_rows)
         session.flush()
 
         has_history = session.scalar(
@@ -302,12 +302,19 @@ def _upsert_dataset_and_episodes(
     session: Session,
     dataset_root: Path,
     datasets_dir: Path,
+    *,
+    preloaded_info: dict[str, Any] | None = None,
+    preloaded_episode_rows: list[dict[str, Any]] | None = None,
 ) -> tuple[str, int]:
     """Parse one dataset directory and upsert its source + initial curated records."""
     dataset_id = dataset_root.name
     # Preserve lexical path under datasets_dir so top-level symlink imports resolve cleanly.
     relative_root = Path(os.path.abspath(dataset_root)).relative_to(Path(os.path.abspath(datasets_dir))).as_posix()
-    info_raw = json.loads((dataset_root / INFO_REL_PATH).read_text(encoding="utf-8"))
+    info_raw = (
+        preloaded_info
+        if preloaded_info is not None
+        else json.loads((dataset_root / INFO_REL_PATH).read_text(encoding="utf-8"))
+    )
 
     fps = int(info_raw.get("fps", 30))
     features = info_raw.get("features") or {}
@@ -318,7 +325,11 @@ def _upsert_dataset_and_episodes(
     video_path_template = info_raw.get("video_path")
 
     task_lookup = _load_task_lookup(dataset_root)
-    episode_rows = _load_episode_rows(dataset_root)
+    episode_rows = (
+        sorted(preloaded_episode_rows, key=lambda r: int(r["episode_index"]))
+        if preloaded_episode_rows is not None
+        else _load_episode_rows(dataset_root)
+    )
     now_iso = datetime.now(UTC).isoformat()
 
     dataset_values: dict[str, Any] = {
@@ -470,3 +481,40 @@ def scan_datasets(
         dataset_ids=indexed_ids,
         errors=errors,
     )
+
+
+def index_single_dataset(
+    dataset_root: Path,
+    datasets_dir: Path | None = None,
+    session: Session | None = None,
+    *,
+    preloaded_info: dict[str, Any] | None = None,
+    preloaded_episode_rows: list[dict[str, Any]] | None = None,
+) -> tuple[str, int]:
+    """Index only a single validated dataset directory without rescanning sibling datasets.
+
+    Why single-dataset indexing: importing one dataset must neither lock/re-upsert unrelated
+    datasets nor re-read Parquet shards that the importer has already parsed and validated.
+    """
+    target_dir = (datasets_dir or get_datasets_dir()).resolve()
+    if session is None:
+        init_db()
+        with get_session() as db:
+            return _upsert_dataset_and_episodes(
+                db,
+                dataset_root,
+                target_dir,
+                preloaded_info=preloaded_info,
+                preloaded_episode_rows=preloaded_episode_rows,
+            )
+
+    with session.begin_nested():
+        ds_id, ep_count = _upsert_dataset_and_episodes(
+            session,
+            dataset_root,
+            target_dir,
+            preloaded_info=preloaded_info,
+            preloaded_episode_rows=preloaded_episode_rows,
+        )
+    session.flush()
+    return ds_id, ep_count
