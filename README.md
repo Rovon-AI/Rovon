@@ -25,6 +25,7 @@ It provides fast indexing for local **LeRobot v3.0+** datasets, 60fps synchroniz
   - **Right Pane (Inspector)**: `Overview` (task text, soft delete/restore, camera and feature dimensions), `Data` (curated Parquet schema and first 10 rows preview), and `Edit` (exact-frame Trim, task editing, Split, and merged clip reordering/unmerging).
 - **Frame-Exact LeRobot v3.0+ ZIP Export**:
   - Reconstructs Parquet rows and MP4 video frames with zero frame drift across active curated clips, re-indexing `episode_index`, `frame_index`, `timestamp`, and `meta/tasks.parquet` into a clean LeRobot v3.0+ ZIP archive.
+  - Uses keyframe seeking with presentation-timestamp frame selection and per-camera parallel re-encoding so export time scales linearly with output frame count.
 
 ---
 
