@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
+import shutil
 import tempfile
 import unittest
 import uuid
 import zipfile
+from collections.abc import Iterator
 from fractions import Fraction
 from pathlib import Path
 from unittest.mock import patch
@@ -32,7 +36,13 @@ VIDEO_WIDTH = 64
 VIDEO_HEIGHT = 48
 
 
-def _encode_synthetic_mp4(path: Path, total_frames: int, fps: int, base_color: tuple[int, int, int]) -> None:
+def _encode_synthetic_mp4(
+    path: Path,
+    total_frames: int,
+    fps: int,
+    base_color: tuple[int, int, int],
+    color_step: int = 5,
+) -> None:
     """Encode a deterministic H.264 MP4 with ``total_frames`` frames via PyAV."""
     path.parent.mkdir(parents=True, exist_ok=True)
     container = av.open(str(path), mode="w", options={"movflags": "faststart"})
@@ -46,7 +56,7 @@ def _encode_synthetic_mp4(path: Path, total_frames: int, fps: int, base_color: t
 
         for frame_idx in range(total_frames):
             rgb = np.zeros((VIDEO_HEIGHT, VIDEO_WIDTH, 3), dtype=np.uint8)
-            rgb[:, :, 0] = (base_color[0] + frame_idx * 5) % 256
+            rgb[:, :, 0] = (base_color[0] + frame_idx * color_step) % 256
             rgb[:, :, 1] = base_color[1]
             rgb[:, :, 2] = base_color[2]
             video_frame = av.VideoFrame.from_ndarray(rgb, format="rgb24")
@@ -65,6 +75,9 @@ def _create_real_lerobot_dataset(
     dataset_id: str,
     episode_lengths: tuple[int, ...] = (20, 25, 18),
     fps: int = TEST_FPS,
+    color_step: int = 5,
+    video_timestamp_jitter_frames: float = 0.0,
+    top_base_r: int = 30,
 ) -> None:
     """Create a LeRobot v3.0 dataset with 2 PyAV MP4 cameras and distinguishable Parquet states."""
     ds_root = datasets_dir / dataset_id
@@ -75,7 +88,13 @@ def _create_real_lerobot_dataset(
     camera_keys = ("observation.images.top", "observation.images.wrist")
     for idx, cam_key in enumerate(camera_keys):
         mp4_path = ds_root / "videos" / cam_key / "chunk-000" / "file-000.mp4"
-        _encode_synthetic_mp4(mp4_path, total_frames, fps, (30 + idx * 40, 80, 140))
+        _encode_synthetic_mp4(
+            mp4_path,
+            total_frames,
+            fps,
+            (top_base_r + idx * 40, 80, 140),
+            color_step=color_step,
+        )
 
     info = {
         "codebase_version": "v3.0",
@@ -164,11 +183,12 @@ def _create_real_lerobot_dataset(
         ep_rows["dataset_to_index"].append(cursor + ep_len)
         ep_rows["meta/episodes/chunk_index"].append(0)
         ep_rows["meta/episodes/file_index"].append(0)
+        jitter_s = (video_timestamp_jitter_frames / float(fps)) if ep_idx > 0 else 0.0
         for cam_key in camera_keys:
             ep_rows[f"videos/{cam_key}/chunk_index"].append(0)
             ep_rows[f"videos/{cam_key}/file_index"].append(0)
-            ep_rows[f"videos/{cam_key}/from_timestamp"].append(cursor / float(fps))
-            ep_rows[f"videos/{cam_key}/to_timestamp"].append((cursor + ep_len) / float(fps))
+            ep_rows[f"videos/{cam_key}/from_timestamp"].append(cursor / float(fps) + jitter_s)
+            ep_rows[f"videos/{cam_key}/to_timestamp"].append((cursor + ep_len) / float(fps) + jitter_s)
         cursor += ep_len
 
     pq.write_table(
@@ -435,15 +455,115 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
             )
             self.assertEqual(data_dict["observation.state"], expected_states)
 
+            stats_data = json.loads((exported_root / "meta" / "stats.json").read_text(encoding="utf-8"))
+            for stat_key in ("timestamp", "frame_index", "observation.state"):
+                self.assertIn(stat_key, stats_data)
+                self.assertEqual(stats_data[stat_key]["count"], [37])
+
             for cam_key in ("observation.images.top", "observation.images.wrist"):
                 mp4_out = exported_root / "videos" / cam_key / "chunk-000" / "file-000.mp4"
                 with av.open(str(mp4_out), mode="r") as container:
                     decoded_count = sum(1 for _ in container.decode(video=0))
                 self.assertEqual(decoded_count, 37)
         finally:
-            import shutil
-
             shutil.rmtree(temp_dir, ignore_errors=True)
+
+    def test_export_frames_follow_trim_and_reverse_merge_with_timestamp_jitter(self) -> None:
+        jitter_ds_id = f"jitter_ds_{uuid.uuid4().hex[:8]}"
+        _create_real_lerobot_dataset(
+            self.datasets_dir,
+            jitter_ds_id,
+            episode_lengths=(8, 12, 8),
+            fps=TEST_FPS,
+            color_step=8,
+            video_timestamp_jitter_frames=0.4,
+            top_base_r=10,
+        )
+        scan_datasets(datasets_dir=self.datasets_dir, session=self.db)
+
+        st_list, _, body_list = self.request("GET", f"/api/datasets/{jitter_ds_id}/episodes")
+        self.assertEqual(st_list, 200)
+        episodes = json.loads(body_list)
+        ep0_id = str(episodes[0]["id"])
+        ep1_id = str(episodes[1]["id"])
+        ep2_id = str(episodes[2]["id"])
+
+        st_trim, _, _ = self.request(
+            "PATCH", f"/api/episodes/{ep1_id}/trim", json_body={"start_frame": 5, "end_frame": 10}
+        )
+        self.assertEqual(st_trim, 200)
+
+        st_merge, _, _ = self.request(
+            "POST",
+            f"/api/datasets/{jitter_ds_id}/episodes/merge",
+            json_body={"episode_ids": [ep2_id, ep0_id]},
+        )
+        self.assertEqual(st_merge, 200)
+
+        temp_dir, zip_path, _ = export_dataset_zip(jitter_ds_id, session=self.db)
+        try:
+            extract_dir = temp_dir / "unzipped"
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                zf.extractall(extract_dir)
+            exported_root = extract_dir / f"{jitter_ds_id}_exported"
+
+            ep_meta = pq.read_table(
+                exported_root / "meta" / "episodes" / "chunk-000" / "file-000.parquet"
+            ).to_pydict()
+            self.assertEqual(ep_meta["length"], [6, 16])
+
+            data_dict = pq.read_table(
+                exported_root / "data" / "chunk-000" / "file-000.parquet"
+            ).to_pydict()
+            expected_states = (
+                [[1.0, float(f)] for f in range(5, 11)]
+                + [[2.0, float(f)] for f in range(0, 8)]
+                + [[0.0, float(f)] for f in range(0, 8)]
+            )
+            self.assertEqual(data_dict["observation.state"], expected_states)
+
+            top_mp4 = exported_root / "videos" / "observation.images.top" / "chunk-000" / "file-000.mp4"
+            observed_global_indices: list[int] = []
+            with av.open(str(top_mp4), mode="r") as container:
+                for frame in container.decode(video=0):
+                    r_mean = float(frame.to_ndarray(format="rgb24")[:, :, 0].mean())
+                    best_g = min(range(28), key=lambda g: abs(r_mean - (10 + 8 * g)))
+                    observed_global_indices.append(best_g)
+
+            self.assertEqual(len(observed_global_indices), 22)
+            expected_global_indices = list(range(13, 19)) + list(range(20, 28)) + list(range(0, 8))
+            self.assertEqual(observed_global_indices, expected_global_indices)
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+    def test_export_endpoint_streams_zip_and_removes_staging_dir(self) -> None:
+        @contextlib.contextmanager
+        def _test_session_scope(_session: object = None) -> Iterator[object]:
+            yield self.db
+
+        created_temp_dirs: list[Path] = []
+        real_mkdtemp = tempfile.mkdtemp
+
+        def _mkdtemp_spy(*args: object, **kwargs: object) -> str:
+            path_str = real_mkdtemp(*args, **kwargs)  # type: ignore[arg-type]
+            created_temp_dirs.append(Path(path_str))
+            return path_str
+
+        with (
+            patch("ticklab_server.exporter.session_scope", side_effect=_test_session_scope),
+            patch("ticklab_server.exporter.tempfile.mkdtemp", side_effect=_mkdtemp_spy),
+        ):
+            status, headers, body = self.request("GET", f"/api/datasets/{self.dataset_id}/export")
+            status_404, _, _ = self.request("GET", "/api/datasets/nonexistent_dataset/export")
+
+        self.assertEqual(status, 200)
+        self.assertTrue(headers.get("content-type", "").startswith("application/zip"))
+        self.assertIn("_exported.zip", headers.get("content-disposition", ""))
+        with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
+            self.assertIn(f"{self.dataset_id}_exported/meta/info.json", zf.namelist())
+        self.assertEqual(len(created_temp_dirs), 1)
+        self.assertFalse(created_temp_dirs[0].exists())
+        self.assertEqual(status_404, 404)
 
 
 if __name__ == "__main__":
