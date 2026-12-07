@@ -84,16 +84,26 @@ def resolve_dataset_root(stored_root_path: str, datasets_dir: Path | None = None
     The database stores dataset locations relative to ``datasets_dir`` so entries remain
     portable if the repository is moved. Legacy absolute entries fall back to resolving
     by dataset folder name inside ``datasets_dir`` when the old path is gone.
+
+    Why lexical symlink check: datasets imported via ``mode="link"`` live as top-level
+    symlinks under ``datasets_dir`` whose targets exist outside ``datasets_dir``. We verify
+    the symlink entry itself stays inside ``datasets_dir`` before resolving its target.
     """
     base_dir = (datasets_dir or get_datasets_dir()).resolve()
     stored = Path(stored_root_path)
     if stored.is_absolute():
         if stored.exists():
             return stored.resolve()
-        candidate = (base_dir / stored.name).resolve()
+        lexical = Path(os.path.normpath(base_dir / stored.name))
     else:
-        candidate = (base_dir / stored).resolve()
+        lexical = Path(os.path.normpath(base_dir / stored))
 
+    if not lexical.is_relative_to(base_dir):
+        raise ValueError(f"Dataset path escapes datasets directory: {stored_root_path}")
+    if lexical.is_symlink():
+        return lexical.resolve()
+
+    candidate = lexical.resolve()
     if not candidate.is_relative_to(base_dir):
         raise ValueError(f"Dataset path escapes datasets directory: {stored_root_path}")
     return candidate

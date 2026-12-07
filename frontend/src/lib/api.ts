@@ -7,6 +7,8 @@ import type {
   EpisodeSummary,
   EpisodeTelemetryResponse,
   ImportDatasetResult,
+  ImportUploadProgress,
+  LocalImportRequest,
   ParquetPreviewResponse,
   ResolvedDatasetEpisodesResponse,
   ScanResult,
@@ -129,19 +131,129 @@ export async function fetchHistoryState(datasetId: string): Promise<EditHistoryS
   );
 }
 
+export interface UploadTaskHandle<T> {
+  promise: Promise<T>;
+  abort: () => void;
+}
+
+const PROGRESS_PERCENT_MAX = 100;
+const UPLOAD_PROGRESS_THROTTLE_MS = 100;
+
+function parseXhrErrorMessage(xhr: XMLHttpRequest): string {
+  const raw = typeof xhr.responseText === "string" ? xhr.responseText : "";
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { detail?: string };
+      if (typeof parsed.detail === "string" && parsed.detail.length > 0) {
+        return parsed.detail;
+      }
+    } catch {
+      // Non-JSON response body; fall back to raw status text.
+    }
+    return raw;
+  }
+  return `Import request failed: ${xhr.status} ${xhr.statusText || "Error"}`.trim();
+}
+
+export function importDatasetZip(
+  file: File,
+  options?: {
+    datasetName?: string;
+    onProgress?: (progress: ImportUploadProgress) => void;
+  },
+): UploadTaskHandle<ImportDatasetResult> {
+  const xhr = new XMLHttpRequest();
+  const formData = new FormData();
+  formData.append("file", file);
+  const trimmedName = options?.datasetName?.trim();
+  if (trimmedName) {
+    formData.append("dataset_name", trimmedName);
+  }
+
+  const promise = new Promise<ImportDatasetResult>((resolve, reject) => {
+    let lastProgressAt = 0;
+    let lastReportedPercent = -1;
+
+    xhr.open("POST", `${API_BASE_URL}/api/datasets/import`, true);
+
+    xhr.upload.onprogress = (event: ProgressEvent<EventTarget>) => {
+      const total = event.lengthComputable && event.total > 0 ? event.total : file.size;
+      const loaded = Math.min(event.loaded, total > 0 ? total : event.loaded);
+      const percent =
+        total > 0
+          ? Math.min(PROGRESS_PERCENT_MAX, Math.round((loaded / total) * PROGRESS_PERCENT_MAX))
+          : 0;
+      const now = performance.now();
+      const isComplete = total > 0 && loaded >= total;
+      if (!isComplete && lastProgressAt !== 0 && now - lastProgressAt < UPLOAD_PROGRESS_THROTTLE_MS) {
+        return;
+      }
+      lastProgressAt = now;
+      lastReportedPercent = percent;
+      options?.onProgress?.({ loaded, total, percent });
+    };
+
+    xhr.upload.onload = () => {
+      if (lastReportedPercent === PROGRESS_PERCENT_MAX) {
+        return;
+      }
+      lastReportedPercent = PROGRESS_PERCENT_MAX;
+      options?.onProgress?.({
+        loaded: file.size,
+        total: file.size,
+        percent: PROGRESS_PERCENT_MAX,
+      });
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText) as ImportDatasetResult);
+        } catch {
+          reject(new Error("Invalid JSON response from import endpoint."));
+        }
+        return;
+      }
+      reject(new Error(parseXhrErrorMessage(xhr)));
+    };
+
+    xhr.onerror = () => {
+      reject(new Error("Network error occurred during ZIP upload."));
+    };
+
+    xhr.onabort = () => {
+      reject(new DOMException("Upload cancelled by user.", "AbortError"));
+    };
+
+    xhr.send(formData);
+  });
+
+  return {
+    promise,
+    abort: () => {
+      xhr.abort();
+    },
+  };
+}
+
 export async function importDataset(
   file: File,
   datasetName?: string,
 ): Promise<ImportDatasetResult> {
-  const formData = new FormData();
-  formData.append("file", file);
-  if (datasetName && datasetName.trim().length > 0) {
-    formData.append("dataset_name", datasetName.trim());
-  }
+  return importDatasetZip(file, { datasetName }).promise;
+}
 
-  return requestJson<ImportDatasetResult>("/api/datasets/import", {
-    method: "POST",
-    body: formData,
+export async function importLocalDataset(
+  payload: LocalImportRequest,
+  signal?: AbortSignal,
+): Promise<ImportDatasetResult> {
+  return requestJson<ImportDatasetResult>("/api/datasets/import-local", {
+    ...jsonRequestInit("POST", {
+      source_path: payload.source_path.trim(),
+      mode: payload.mode,
+      dataset_name: payload.dataset_name?.trim() || undefined,
+    }),
+    signal,
   });
 }
 
