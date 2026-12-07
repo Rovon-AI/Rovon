@@ -17,8 +17,8 @@ from typing import TypeVar
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
-from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
+from starlette.types import Receive, Scope, Send
 
 from .database import get_db
 from .editor import (
@@ -225,24 +225,40 @@ async def post_import_local_dataset(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+class _TempDirFileResponse(FileResponse):
+    """FileResponse that always removes its temporary staging directory, even on client abort."""
+
+    def __init__(self, *args: object, cleanup_dir: Path, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self._cleanup_dir = cleanup_dir
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await run_in_threadpool(shutil.rmtree, self._cleanup_dir, ignore_errors=True)
+
+
 @router.get("/datasets/{dataset_id}/export")
-def get_export_dataset(
-    dataset_id: str,
-    db: Session = Depends(get_db),
-) -> FileResponse:
-    """Rebuild a clean LeRobot v3.0+ ZIP reflecting curated edits and stream it."""
+def get_export_dataset(dataset_id: str) -> FileResponse:
+    """Rebuild a clean LeRobot v3.0+ ZIP reflecting curated edits and stream it.
+
+    Why no Depends(get_db): export_dataset_zip loads a short-lived DB snapshot and closes the
+    session before running heavy PyAV re-encoding and ZIP packaging.
+    """
     try:
-        temp_dir, zip_path, download_filename = export_dataset_zip(dataset_id, session=db)
+        temp_dir, zip_path, download_filename = export_dataset_zip(dataset_id)
     except ExportNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ExportValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return FileResponse(
+    return _TempDirFileResponse(
         path=zip_path,
         media_type="application/zip",
         filename=download_filename,
-        background=BackgroundTask(shutil.rmtree, temp_dir, ignore_errors=True),
+        headers={"Cache-Control": "no-store"},
+        cleanup_dir=temp_dir,
     )
 
 

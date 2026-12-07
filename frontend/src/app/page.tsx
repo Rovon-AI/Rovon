@@ -1044,6 +1044,11 @@ export default function TickLabWorkspacePage() {
     },
   });
 
+  const exportableEpisodeCount = useMemo(
+    () => allEpisodes.filter((ep) => !ep.is_deleted).length,
+    [allEpisodes],
+  );
+
   const sharedSidebarProps = {
     episodes: filteredEpisodes,
     selectedEpisodeId,
@@ -1051,6 +1056,7 @@ export default function TickLabWorkspacePage() {
     selectedMergeIds,
     searchQuery,
     showDeleted: settings.showDeleted,
+    exportableCount: exportableEpisodeCount,
     isLoadingEpisodes: isLoadingDataset,
     isExporting,
     isMutating: isMutatingEpisode,
