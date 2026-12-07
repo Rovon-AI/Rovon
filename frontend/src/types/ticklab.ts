@@ -183,6 +183,20 @@ export interface ImportDatasetResult {
   message: string;
 }
 
+export type LocalImportMode = "link" | "copy";
+
+export interface LocalImportRequest {
+  source_path: string;
+  mode: LocalImportMode;
+  dataset_name?: string;
+}
+
+export interface ImportUploadProgress {
+  loaded: number;
+  total: number;
+  percent: number;
+}
+
 export interface ScanResult {
   datasets_scanned: number;
   episodes_indexed: number;

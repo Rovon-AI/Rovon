@@ -11,7 +11,9 @@ const PROXY_TIMEOUT_MS = 300_000;
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   experimental: {
-    proxyClientMaxBodySize: "2gb",
+    // Why: `/api/datasets/import` uses a dedicated streaming Pages API handler
+    // (`src/pages/api/datasets/import.ts`) with `req.pipe()` backpressure so large ZIPs
+    // never enter Next.js external rewrite `cloneBodyStream()` RAM buffering.
     proxyTimeout: PROXY_TIMEOUT_MS,
   },
   async rewrites() {
