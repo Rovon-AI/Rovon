@@ -1,0 +1,69 @@
+# Contributing to TickLab
+
+Thank you for your interest in contributing to **TickLab**! Issues and Pull Requests in both **English** and **Japanese** are welcome.
+
+---
+
+## Development Workflow
+
+1. Create a feature or fix branch from `main` (e.g., `feat/my-feature` or `fix/issue-description`).
+2. Follow the setup instructions in [README.md](./README.md) (or [README.ja.md](./README.ja.md)) to configure PostgreSQL, Backend (`uv`), and Frontend (`npm`).
+3. Implement your changes following the architectural principles below.
+4. Run all backend tests and frontend checks before opening a Pull Request.
+
+---
+
+## Architectural Principles
+
+1. **Reference-Separated LeRobot v3.0+ Loader**:
+   - Do not add `lerobot` or `torch` as runtime dependencies. Read and write datasets directly via standard Parquet (`pyarrow` / `pandas`), MP4 (`av`), and JSON specifications.
+2. **Two-Layer Non-Destructive Curation on PostgreSQL**:
+   - Keep immutable source episode metadata (`episodes`) separate from user curation states (`curated_episodes` and `edit_history`). Re-scanning datasets must never overwrite existing curation edits.
+   - Because multiple developers share this codebase, if you modify existing database columns or constraints, ensure backward compatibility or document migration steps clearly (`create_all()` only creates missing tables).
+3. **Unidirectional Layer Dependencies**:
+   - **Backend (`backend/src/ticklab_server/`)**: API router boundary → domain/use-case modules → persistence/schema models. Keep routers thin and avoid holding DB sessions during heavy file or media I/O.
+   - **Frontend (`frontend/src/`)**: UI components → state/sync stores/API clients → type definitions. Keep high-frequency playback synchronization decoupled from React component state to avoid full-tree re-renders.
+4. **SSR Safety & UI Consistency**:
+   - Use `@base-ui/react`-based `shadcn/ui` components and `lucide-react`. If you add a new component under `frontend/src/components/ui/`, list it in the Third-Party Components section of both `README.md` and `README.ja.md`.
+   - Avoid reading `localStorage` or `window` during initial React state initialization so SSR hydration matches the client render.
+5. **Original Implementation & License Hygiene**:
+   - All application logic and UI must be original implementations. Never copy, adapt, or port source code, UI layouts, CSS, configurations, or logic from similar external dataset viewer or annotation tools.
+   - Only use standard open-source packages managed via `backend/pyproject.toml` and `frontend/package.json` or properly attributed UI primitives.
+6. **Input Validation & Resource Hygiene**:
+   - Validate all external inputs, archive entries, and user-supplied paths at the boundary (blocking path traversal / Zip Slip and unsafe symlinks).
+   - Always release temporary files, staging directories, streams, and database sessions in `try ... finally` blocks, even on exceptions or cancelled requests.
+
+---
+
+## Running Tests & Checks
+
+### Backend Integration Tests (Live PostgreSQL)
+
+Ensure `DATABASE_URL` is configured in `.env` or your shell environment:
+
+```bash
+cd backend && uv run python -m unittest discover -s tests
+```
+
+Tests run against PostgreSQL and isolate each test case inside a rolled-back outer transaction (`SAVEPOINT` per HTTP request).
+
+### Frontend Type Check & Production Build
+
+```bash
+cd frontend && npx tsc --noEmit && npm run build
+```
+
+---
+
+## License & Contributor Agreement
+
+By submitting a Pull Request or Contribution to **TickLab**, you agree that your contribution will be licensed under the [Apache License, Version 2.0](./LICENSE), and you grant **PaisyaluAI** the right to use, reproduce, modify, sublicense, and distribute your contribution as part of TickLab (including commercial support and enterprise distributions).
+
+---
+
+## Pull Request Checklist
+
+- [ ] Backend unit/integration tests pass without leaving test artifacts behind.
+- [ ] Frontend passes `npx tsc --noEmit` and `npm run build` with zero errors.
+- [ ] Any user-facing changes (setup, environment variables, shortcuts, or UI primitives) are updated in both `README.md` and `README.ja.md`.
+- [ ] Temporary files, local datasets (`data/datasets/`), and `.env` are not committed.

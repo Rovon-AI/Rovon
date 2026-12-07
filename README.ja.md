@@ -1,25 +1,30 @@
+<p align="center">
+  <img src="./docs/images/ticklab-banner.png" alt="TickLab" width="720" />
+</p>
+
 # TickLab
 
 [English](./README.md) | 日本語
 
-**TickLab** は、**PaisyaluAI**（`PaisyaluAI/ticklab`）が開発する異種ロボット・フィジカル AI 向けデータセット統合閲覧プラットフォームです。
-この MVP では、ローカルの **LeRobot v3.0+** データセットのインデックス化、HTTP Range 対応のマルチカメラ MP4 ストリーミング、高密度 3 ペインブラウザビューアを提供します。
+**TickLab** は、**PaisyaluAI**（`PaisyaluAI/ticklab`）が開発する異種ロボット・フィジカル AI 向けデータセット統合閲覧・キュレーションプラットフォームです。
+ローカルの **LeRobot v3.0+** データセットの高速インデックス化、マルチカメラ動画の 60fps 同期再生、時系列波形グラフ表示、および非破壊でのデータセット編集・エクスポートを提供します。
 
 ---
 
-## 主な機能（MVP）
+## 主な機能
 
-- **LeRobot v3.0+ 参照分離ローダー**: `lerobot` 本体や `torch` に依存せず、`pyarrow`・`pandas`・`av`（PyAV）のみで `meta/info.json`、`meta/tasks.parquet`、`meta/episodes/*/*.parquet`、`data/*/*.parquet`、および複数エピソードが結合された `videos/<camera_key>/*/*.mp4` を直接読み取ります。
-- **PostgreSQL + SQLAlchemy ORM インデクサ（2層クリップ配列モデル）**: PostgreSQL ネイティブ `JSONB` / `UUID` を用いて原盤 `episodes` とキュレーション済み `curated_episodes`・`edit_histories` を分離管理します。`POST /api/scan` 再実行時も既存の Trim / Split / Merge / Delete 状態は破壊されません。
-- **HTTP Range 動画ストリーミング & 2段階先行ロード**: エピソード選択時は先に軽量な Metadata API を取得してから `<video>` をマウントし、設定可能な **Autoplay on select**、および Merge 済みマルチクリップの同期バリア付きシームレス連続再生に対応しています。
-- **3 ペイン ロボティクス解析 UI**（`shadcn/ui` + `lucide-react`）:
-  - **ヘッダー（`HeaderBar`）**: パンくず型データセット切替、Undo / Redo ボタン、再スキャンボタン、ショートカット `?` Popover、設定 Popover（`Autoplay on select`・削除済み表示・削除前確認）、左右パネル開閉ボタン。
-  - **左ペイン（`EpisodeSidebar` + `ImportDatasetModal`）**: ZIP インポートモーダル起動、クリーン ZIP エクスポート、エピソード検索フィルタ、Merge 複数選択チェックボックス＆統合バー、`Merged` / `Trimmed` / `Deleted` バッジ表示。
-  - **中央ペイン（`CameraGrid` + `TimelineControls`）**: カメラ数に応じた動的グリッド表示、クリップ境界マーカー付きシークバー、同期バリア付きマルチクリップ連続再生、`0.5x / 1x / 2x` 倍速切替、±1 フレーム移動、キーボードショートカット。
-  - **右ペイン（`InspectorPane`）**: `Overview`（論理削除・復元・タスク・メタデータ・カメラ一覧・折りたたみ式 `State & Action`）、`Data`（編集反映済み Parquet スキーマ・先頭 10 行プレビュー）、`Edit`（折りたたみ `Accordion` 式の Trim・Task 編集・Split・Clips 並替/切り離し）。
-- **非破壊キュレーション編集（Trim / Split / Merge / Undo・Redo）とフレーム厳密 ZIP エクスポート**:
-  - すべての編集は閉区間 `[start_frame, end_frame]` のクリップ配列に対して行われ、最大 30 世代の Undo / Redo に対応します。
-  - エクスポート時は有効な `curated_episodes` のクリップ構成に従って Parquet 行と PyAV デコード済み MP4 フレームを連結再構築し、`episode_index`・`frame_index`・`timestamp`・`meta/tasks.parquet` を再採番した LeRobot v3.0+ 準拠 ZIP を生成します。
+- **LeRobot v3.0+ 参照分離ローダー**: `lerobot` 本体や `torch` に依存せず、標準の Parquet / MP4 / JSON ファイル仕様のみでメタデータ・時系列データ・結合済みカメラ動画を直接読み取ります。
+- **PostgreSQL による 2 層非破壊キュレーション**: 原盤データと編集結果（Trim / Split / Merge / 論理削除）を分離して管理します。データセットの再スキャンを実行しても、既存の編集状態や履歴は失われません。
+- **ゼロレイテンシ切り替え & 60fps 同期再生**:
+  - データセット内の全エピソード境界を事前解決することで、エピソード切り替えや検索フィルタを待機時間なしで操作できます（矢印キー長押しによる高速移動にも対応）。
+  - カメラごとの動画プレイヤーを再利用し、HTTP Range ストリーミングとマルチクリップ同期により滑らかに再生します。
+- **レスポンシブ 3 ペイン解析 UI**（PC 3 ペイン表示 ＆ モバイル／タブレット向けドロワー対応）:
+  - **ヘッダー**: データセット切替、Undo / Redo（最大 30 世代）、再スキャン、キーボードショートカット一覧、再生設定（自動再生・削除済み表示・削除確認）。
+  - **左ペイン（エピソード一覧 ＆ インポート）**: LeRobot v3.0+ ZIP アーカイブのアップロード取り込み（セキュリティ検証・自動インデックス化対応）、編集済み ZIP エクスポート、即時検索、複数エピソードの選択統合（Merge）。
+  - **中央ペイン（カメラビュー ＆ タイムライン）**: カメラ台数に応じた動的グリッド表示、`observation.state` / `action` を重ねて確認できる折りたたみ式時系列波形グラフ（クリック／ドラッグシーク対応）、タイムライン上のワンクリック編集アイコン（前方カット・後方カット・分割・リセット）、倍速切替（`0.5x / 1x / 2x`）・コマ送り。
+  - **右ペイン（インスペクタ）**: `Overview`（タスク確認・論理削除/復元・カメラおよび次元情報）、`Data`（編集反映済み Parquet スキーマと先頭 10 行プレビュー）、`Edit`（数値指定 Trim・タスク指示文編集・分割・結合クリップの並び替え/切り離し）。
+- **フレーム厳密な LeRobot v3.0+ ZIP エクスポート**:
+  - 有効な編集結果のみを対象に、Parquet 行と MP4 フレームをフレームずれなく連結再構築し、`episode_index`・`frame_index`・`timestamp`・`meta/tasks.parquet` を再採番したクリーンなデータセット ZIP を出力します。
 
 ---
 
@@ -27,49 +32,16 @@
 
 ```text
 TickLab/
-├── README.md
-├── README.ja.md
-├── .env.example
-├── backend/
-│   ├── pyproject.toml
-│   ├── src/ticklab_server/
-│   │   ├── __init__.py
-│   │   ├── main.py         # FastAPI エントリポイント・CORS・起動時スキャン
-│   │   ├── database.py     # PostgreSQL 接続・SQLAlchemy ORM（Dataset, Episode, CuratedEpisode, EditHistory）
-│   │   ├── models.py       # Pydantic API スキーマ定義・編集用モデル
-│   │   ├── scanner.py      # LeRobot v3.0+ メタデータスキャナ & 初回キュレーション生成
-│   │   ├── editor.py       # クリップ配列スライス・Trim/Split/Merge/Unmerge・Undo/Redo
-│   │   ├── importer.py     # ZIP 展開・セキュリティ検証・データセット取込
-│   │   ├── exporter.py     # 編集反映済み LeRobot v3.0+ 再構築 & ZIP エクスポート
-│   │   ├── services.py     # キュレーション済みクエリ・Parquet プレビュー・HTTP Range 配信
-│   │   └── routers.py      # REST API・編集・動画ストリーミングルート
-│   └── tests/
-│       ├── pg_test_base.py
-│       ├── test_curation_and_export.py
-│       └── test_video_streaming.py
-├── frontend/
-│   ├── next.config.ts      # ローカル Backend への /api/* リバースプロキシ設定
-│   ├── package.json
-│   └── src/
-│       ├── app/page.tsx
-│       ├── components/
-│       │   ├── ui/         # shadcn/ui コンポーネント群
-│       │   ├── HeaderBar.tsx
-│       │   ├── ImportDatasetModal.tsx
-│       │   ├── EpisodeSidebar.tsx
-│       │   ├── CameraGrid.tsx
-│       │   ├── TimelineControls.tsx
-│       │   └── InspectorPane.tsx
-│       ├── lib/
-│       │   ├── api.ts
-│       │   ├── clipPlayback.ts
-│       │   ├── lruCache.ts
-│       │   └── settings.ts
-│       └── types/ticklab.ts
-├── scripts/
-│   └── generate_dummy_dataset.py
-└── data/
-    └── datasets/           # Git 管理対象外
+├── README.md                 # 英語版ドキュメント
+├── README.ja.md              # 日本語版ドキュメント
+├── CONTRIBUTING.md           # 開発・コントリビュートガイド
+├── LICENSE                   # Apache License 2.0
+├── .env.example              # 環境変数テンプレート
+├── docs/images/              # ドキュメント用画像
+├── backend/                  # FastAPI バックエンド・PostgreSQL ORM・LeRobot I/O
+├── frontend/                 # Next.js 16 + React 19 フロントエンド UI
+├── scripts/                  # ダミーデータセット生成スクリプト
+└── data/datasets/            # データセット格納ディレクトリ（Git 管理対象外）
 ```
 
 ---
@@ -122,7 +94,7 @@ TickLab/
 
 #### 1-2. ユーザーとデータベースの作成
 
-OS へ直接インストールした場合は、`psql` に接続して TickLab 用のユーザーとデータベースを作成します（`datasets` / `episodes` / `curated_episodes` / `edit_histories` テーブル自体はサーバー起動時の `init_db()` で自動作成されます）。
+OS へ直接インストールした場合は、`psql` に接続して TickLab 用のユーザーとデータベースを作成します（テーブル自体はサーバー起動時に自動作成されます）。
 
 ```bash
 # Ubuntu / Debian の場合
@@ -148,39 +120,18 @@ Backend は起動時にリポジトリルートの `.env` を自動で読み込�
 cp .env.example .env
 ```
 
-##### `DATABASE_URL` の書式
-
 ```text
 DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
 ```
 
-| プレースホルダ | 意味 | 例 |
-| :--- | :--- | :--- |
-| `<user>` | PostgreSQL ユーザー名 | `ticklab` |
-| `<password>` | パスワード（記号は URL エンコード） | `your_password` |
-| `<host>` | PostgreSQL ホスト名 | `localhost` / `127.0.0.1` |
-| `<port>` | PostgreSQL ポート番号 | `5432` |
-| `<dbname>` | 接続先データベース名 | `ticklab` |
-
-##### 注意点と記述例
-
 - **スキームは必ず `postgresql+psycopg://` を指定する**: SQLAlchemy で `psycopg`（v3）を使うため、プレフィックスが必須です。`postgresql://` や `postgres://` のままにすると `psycopg2` を探してエラーになります。
-- **パスワードに URL 予約文字が含まれる場合は URL エンコードする**: `%`, `@`, `:`, `/`, `?`, `#`, `&`, `+` 等が含まれる場合は事前にエンコードしてください：
+- **パスワードに URL 予約文字（`%`, `@`, `:`, `/`, `?`, `#`, `&`, `+` 等）が含まれる場合は URL エンコードする**:
   ```bash
   python3 -c "from urllib.parse import quote_plus; print(quote_plus('p@ss#word'))"
-  # 出力例: p%40ss%23word
   ```
 - **`.env` の記述例**:
   ```dotenv
-  # 標準的なローカル PostgreSQL 接続
   DATABASE_URL=postgresql+psycopg://ticklab:your_password@localhost:5432/ticklab
-
-  # パスワードに '@' や '#' を含む場合（URL エンコード済み）
-  DATABASE_URL=postgresql+psycopg://ticklab:p%40ss%23word@localhost:5432/ticklab
-  ```
-- **シェル環境変数で上書きする場合**（`.env` より優先されます）:
-  ```bash
-  export DATABASE_URL="postgresql+psycopg://ticklab:your_password@localhost:5432/ticklab"
   ```
 
 ### 2. Backend 依存パッケージのインストール & ダミーデータ生成
@@ -190,9 +141,7 @@ uv sync --project backend
 uv run --project backend python scripts/generate_dummy_dataset.py
 ```
 
-実行すると `./data/datasets/` 配下に 2 種類の LeRobot v3.0 準拠データセットが生成されます：
-- `so101_sample`: `robot_type="so101"`, `fps=30`, 2 カメラ, 状態/アクション 6 次元, 3 エピソード
-- `lekiwi_sample`: `robot_type="lekiwi"`, `fps=30`, 3 カメラ, 状態/アクション 9 次元, 3 エピソード
+実行すると `./data/datasets/` 配下に 2 種類の LeRobot v3.0 準拠サンプルデータセット（`so101_sample`, `lekiwi_sample`）が生成されます。
 
 ### 3. Backend サーバー起動
 
@@ -217,20 +166,18 @@ npm run dev
 npm run build && npm run start
 ```
 
-Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリクエストを Next.js のリバースプロキシ経由でローカルの Backend（`TICKLAB_BACKEND_URL`、デフォルト `http://127.0.0.1:8000`）へ転送します。
-そのため、IP 指定や CORS 設定なしで同一ネットワーク内の PC から `http://<サーバIP>:3000` をそのまま開けます（外部公開が必要なポートは `3000` 番のみです）。
+Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリクエストをローカルの Backend（`TICKLAB_BACKEND_URL`、デフォルト `http://127.0.0.1:8000`）へ転送します。同一ネットワーク内の PC から `http://<サーバIP>:3000` をそのまま開けます（外部公開が必要なポートは `3000` 番のみです）。
 
-### 5. アクセス URL（リンク一覧）
+### 5. アクセス URL
 
-| 画面 / API | ローカル PC | 社内 LAN / 共有サーバー（例: `10.40.255.13`） | 備考 |
+| 画面 / API | ローカル PC | 社内 LAN / 共有サーバー | 備考 |
 | :--- | :--- | :--- | :--- |
-| **TickLab Web 画面** | `http://localhost:3000` | `http://<サーバIP>:3000`（例: `http://10.40.255.13:3000`） | メインの 3 ペイン画面（ポート `3000` のみ開放） |
-| **Backend API ドキュメント (Swagger UI)** | `http://localhost:8000/docs` | `http://<サーバIP>:8000/docs` | LAN 直接アクセス時は Backend を `--host 0.0.0.0` で起動 |
+| **TickLab Web 画面** | `http://localhost:3000` | `http://<サーバIP>:3000` | メインの 3 ペイン画面（ポート `3000` のみ開放） |
+| **Backend API ドキュメント (Swagger UI)** | `http://localhost:8000/docs` | `http://<サーバIP>:8000/docs` | 全 REST API 仕様を確認可能（LAN 直接アクセス時は `--host 0.0.0.0`） |
 | **Backend ヘルスチェック** | `http://localhost:8000/health` | `http://<サーバIP>:8000/health` | `{"status": "ok"}` を返却 |
 
-- **ファイアウォール設定**: 別 PC から繋がらない場合は `3000` 番ポートを許可してください（例: `sudo ufw allow 3000/tcp`）。
-- **運用中のデータセット更新**: `./data/datasets/` 配下のデータセットを追加・削除・更新しても **サーバー再起動は不要** です。ヘッダー右上の **Rescan** ボタン（または `POST /api/scan`）を押すと、PostgreSQL の再インデックスに加えて、データセット一覧・選択中データセットのエピソード一覧・詳細メタデータ / Parquet プレビュー・動画ストリームまで即時リフレッシュされます。
-- **Hugging Face データセットの取得（Git LFS）**: Hugging Face Hub から `git clone` でデータセットを取得した場合は、データセットディレクトリ内で `git lfs pull` を実行するか `hf download` でダウンロードし、`.parquet` / `.mp4` が Git LFS ポインタファイルのままにならないようにしてください。
+- **運用中のデータセット更新**: `./data/datasets/` 配下のデータセットを追加・削除・更新しても **サーバー再起動は不要** です。ヘッダー右上の **Rescan** ボタン（または `POST /api/scan`）を押すと即時リフレッシュされます。
+- **Hugging Face データセットの取得（Git LFS）**: Hugging Face Hub から `git clone` した場合は `git lfs pull` を実行するか `hf download` で取得し、`.parquet` / `.mp4` がポインタファイルのままにならないようにしてください。
 
 ---
 
@@ -246,31 +193,6 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 
 ---
 
-## REST API エンドポイント
-
-| メソッド | パス | 概要 |
-| :--- | :--- | :--- |
-| `POST` | `/api/scan` | `./data/datasets` をスキャンして PostgreSQL を更新（既存編集は保持） |
-| `GET` | `/api/datasets` | 登録済みデータセット一覧を取得（有効/削除済み件数付き） |
-| `POST` | `/api/datasets/import` | LeRobot v3.0+ 準拠 ZIP をアップロードして検証・取り込み |
-| `GET` | `/api/datasets/{dataset_id}/export` | 編集内容を反映したクリーン ZIP を生成・ダウンロード |
-| `GET` | `/api/datasets/{dataset_id}/episodes?q=` | キュレーション済みエピソード一覧を取得（タスク・番号検索対応） |
-| `GET` | `/api/datasets/{dataset_id}/history` | Undo / Redo 可否および履歴ステップ情報を取得 |
-| `POST` | `/api/datasets/{dataset_id}/episodes/merge` | 2 件以上のエピソードを指定順で 1 本に結合（Merge） |
-| `POST` | `/api/datasets/{dataset_id}/undo` | 直前のキュレーション編集を Undo |
-| `POST` | `/api/datasets/{dataset_id}/redo` | 取り消したキュレーション編集を Redo |
-| `GET` | `/api/episodes/{episode_id}` | エピソード詳細・解決済みクリップ配列・Parquet プレビュー・履歴を取得 |
-| `PATCH` | `/api/episodes/{episode_id}/trim` | 閉区間 `[start_frame, end_frame]` でトリミング |
-| `POST` | `/api/episodes/{episode_id}/trim/reset` | エピソード内のクリップを原盤の全フレーム区間へリセット |
-| `PATCH` | `/api/episodes/{episode_id}/task` | タスク指示文を更新 |
-| `POST` | `/api/episodes/{episode_id}/split` | 指定フレーム位置でエピソードを 2 分割（Split） |
-| `PATCH` | `/api/episodes/{episode_id}/clips/reorder` | Merge 済みエピソード内のクリップ順を入れ替え |
-| `POST` | `/api/episodes/{episode_id}/clips/unmerge` | Merge 済みエピソードから指定クリップを分離（Unmerge） |
-| `DELETE` | `/api/episodes/{episode_id}` | エピソードを論理削除（非破壊） |
-| `POST` | `/api/episodes/{episode_id}/restore` | 論理削除されたエピソードを復元 |
-| `GET` | `/api/datasets/{dataset_id}/videos/{camera_key}/{chunk_index}/{file_index}` | 物理カメラ MP4 シャードを配信（最大 4 MiB 上限の HTTP `Range`・`<video>` 再利用対応） |
-| `GET` | `/api/episodes/{episode_id}/videos/{camera_key}` | 互換用：エピソード指定のカメラ MP4 配信（最大 4 MiB 上限の HTTP `Range` 対応） |
-
 ## キーボードショートカット
 
 - `Space`: 再生 / 一時停止
@@ -284,21 +206,24 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 
 ---
 
-## バックエンドテストの実行
+## 開発・テスト
+
+テストの実行方法やコントリビュート手順については [CONTRIBUTING.md](./CONTRIBUTING.md) を参照してください。
 
 ```bash
-uv run --project backend python -m unittest discover -s backend/tests
+cd backend && uv run python -m unittest discover -s tests
+cd frontend && npx tsc --noEmit && npm run build
 ```
-
-テストスイートは PostgreSQL（`.env` またはシェル環境変数の `DATABASE_URL`）に接続し、各テストケースを外側トランザクションのロールバックで分離して実行します。
 
 ---
 
-## サードパーティコンポーネント・ライセンス
+## ライセンス
 
-TickLab のアプリケーション本体（FastAPI バックエンド、PostgreSQL / SQLAlchemy インデクサ、LeRobot v3.0+ パーサー／インポータ／エクスポータ、HTTP Range 動画ストリーミング、3 ペイン構成のフロントエンド UI）は、公開された LeRobot v3.0+ データセット仕様に準拠してフルスクラッチで開発されています。
+**TickLab** 本体のソースコードは **[Apache License, Version 2.0](./LICENSE)** の下で公開されています（Copyright 2026 PaisyaluAI）。
 
-リポジトリ内に直接配置しているサードパーティ製の汎用 UI コンポーネントは以下のとおりです：
+### サードパーティコンポーネント
+
+TickLab のアプリケーション本体は、公開された LeRobot v3.0+ データセット仕様に準拠してフルスクラッチで開発されています。リポジトリ内に直接配置しているサードパーティ製の汎用 UI コンポーネントは以下のとおりです：
 
 - **`frontend/src/components/ui/`**（`accordion.tsx`、`alert-dialog.tsx`、`badge.tsx`、`button.tsx`、`checkbox.tsx`、`dialog.tsx`、`input.tsx`、`popover.tsx`、`switch.tsx`、`tabs.tsx`、`tooltip.tsx`）および **`frontend/src/app/globals.css`** のベーステーマ CSS 変数:
   - **[shadcn/ui](https://ui.shadcn.com/)**（MIT License）により生成された標準 UI コンポーネント群です。
