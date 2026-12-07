@@ -956,7 +956,10 @@ export default function TickLabWorkspacePage() {
   }, []);
 
   const handleClearMergeSelection = useCallback(() => setSelectedMergeIds([]), []);
-  const handleOpenImport = useCallback(() => setIsImportModalOpen(true), []);
+  const handleOpenImport = useCallback(() => {
+    playbackStore.pause();
+    setIsImportModalOpen(true);
+  }, [playbackStore]);
   const handleCloseDrawer = useCallback(() => setMobileDrawer("none"), []);
   const handleToggleTelemetryGraph = useCallback(
     () => setShowTelemetryGraph((prev) => !prev),
@@ -975,9 +978,10 @@ export default function TickLabWorkspacePage() {
     [selectEpisodeImmediate],
   );
   const handleOpenImportMobile = useCallback(() => {
+    playbackStore.pause();
     setMobileDrawer("none");
     setIsImportModalOpen(true);
-  }, []);
+  }, [playbackStore]);
 
   const handleTrimEpisodeStable = useCallback(
     (episodeId: string, startFrame: number, endFrame: number) => {
@@ -1219,6 +1223,7 @@ export default function TickLabWorkspacePage() {
       <ImportDatasetModal
         open={isImportModalOpen}
         onOpenChange={setIsImportModalOpen}
+        onImportStart={playbackStore.pause}
         onImported={handleImported}
       />
     </div>
