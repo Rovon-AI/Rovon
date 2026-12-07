@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import tempfile
+import time
 import zipfile
-from fractions import Fraction
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import av
 import numpy as np
 import pandas as pd
 import pyarrow as pa
@@ -27,13 +29,22 @@ from .scanner import (
     INFO_REL_PATH,
     TASKS_REL_PATH,
 )
+from .video_export import (
+    VideoClipExtractionError,
+    VideoClipSpec,
+    probe_video_info,
+    rebuild_camera_video,
+)
 
-EXPORT_VIDEO_CODEC = "libx264"
-EXPORT_PIX_FMT = "yuv420p"
-EXPORT_GOP_SIZE = 15
+logger = logging.getLogger(__name__)
+
+# Why 4 workers: PyAV decoding/encoding releases the GIL, so independent camera shards scale cleanly.
+EXPORT_MAX_PARALLEL_CAMERAS = 4
+DEFAULT_EXPORT_FPS = 30.0
 DEFAULT_EPISODES_PATH = "meta/episodes/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet"
 STATS_REL_PATH = Path("meta") / "stats.json"
 COMPRESSED_MEDIA_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".png", ".jpg", ".jpeg"}
+NUMERIC_STAT_DTYPES = {"float32", "float64", "int64", "int32", "int16", "int8", "uint8"}
 
 
 class ExportNotFoundError(LookupError):
@@ -44,16 +55,54 @@ class ExportValidationError(ValueError):
     """Raised when no active episodes remain or curated clips cannot be exported."""
 
 
-def _load_curated_export_source(
+@dataclass(frozen=True, slots=True)
+class ExportEpisode:
+    """Detached snapshot of one active curated episode for lock-free export processing."""
+
+    task_text: str
+    clips: list[dict[str, Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class ExportSourceEpisode:
+    """Detached snapshot of physical source episode pointers for lock-free export processing."""
+
+    id: str
+    episode_index: int
+    data_relative_path: str
+    video_segments_json: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExportSnapshot:
+    """Complete DB-free input snapshot required to rebuild and package an exported dataset."""
+
+    dataset_id: str
+    dataset_root: Path
+    episodes: list[ExportEpisode]
+    sources: dict[str, ExportSourceEpisode]
+
+
+def _resolve_export_fps(info: dict[str, Any]) -> float:
+    """Parse ``info['fps']`` as a positive float without truncating fractional rates like 29.97."""
+    raw_fps = info.get("fps")
+    try:
+        fps = float(raw_fps) if raw_fps is not None else DEFAULT_EXPORT_FPS
+    except (TypeError, ValueError):
+        fps = DEFAULT_EXPORT_FPS
+    return fps if fps > 0 else DEFAULT_EXPORT_FPS
+
+
+def load_export_snapshot(
     dataset_id: str,
     session: Session | None = None,
-) -> tuple[Path, list[CuratedEpisode], dict[str, Episode]]:
-    """Fetch source dataset root, active curated episodes, and referenced source episodes."""
+) -> ExportSnapshot:
+    """Fetch a minimal DB snapshot of active episodes and close the session before heavy I/O."""
     with session_scope(session) as db:
         ds = db.get(Dataset, dataset_id)
         if ds is None:
             raise ExportNotFoundError(f"Dataset '{dataset_id}' not found.")
-        root_path = ds.root_path
+        root_path = str(ds.root_path)
 
         curated_rows = list(
             db.scalars(
@@ -67,29 +116,60 @@ def _load_curated_export_source(
                 "Cannot export dataset because all episodes are marked as deleted."
             )
 
+        episodes = [
+            ExportEpisode(
+                task_text=str(ce.task_text),
+                clips=[
+                    {
+                        "source_episode_id": str(clip["source_episode_id"]),
+                        "start_frame": int(clip["start_frame"]),
+                        "end_frame": int(clip["end_frame"]),
+                    }
+                    for clip in ce.clips
+                ],
+            )
+            for ce in curated_rows
+        ]
         source_ids = {
             str(clip["source_episode_id"])
-            for ce in curated_rows
-            for clip in ce.clips
+            for ep in episodes
+            for clip in ep.clips
         }
-        source_by_id = {
-            ep.id: ep
+        sources = {
+            str(ep.id): ExportSourceEpisode(
+                id=str(ep.id),
+                episode_index=int(ep.episode_index),
+                data_relative_path=str(ep.data_relative_path),
+                video_segments_json=str(ep.video_segments_json),
+            )
             for ep in db.scalars(select(Episode).where(Episode.id.in_(source_ids))).all()
         }
 
-    missing_sources = source_ids - set(source_by_id.keys())
+    missing_sources = source_ids - set(sources.keys())
     if missing_sources:
         raise ExportValidationError(
             f"Missing source episode records for export: {', '.join(sorted(missing_sources))}"
         )
 
-    dataset_root = resolve_dataset_root(root_path)
-    return dataset_root, curated_rows, source_by_id
+    try:
+        dataset_root = resolve_dataset_root(root_path)
+    except ValueError as exc:
+        raise ExportValidationError(str(exc)) from exc
+
+    if not (dataset_root / INFO_REL_PATH).is_file():
+        raise ExportNotFoundError(f"Dataset metadata not found for '{dataset_id}'.")
+
+    return ExportSnapshot(
+        dataset_id=dataset_id,
+        dataset_root=dataset_root,
+        episodes=episodes,
+        sources=sources,
+    )
 
 
 def _write_curated_tasks_parquet(
     dst_root: Path,
-    curated_rows: list[CuratedEpisode],
+    curated_rows: list[ExportEpisode],
 ) -> dict[str, int]:
     """Rebuild ``meta/tasks.parquet`` with contiguous ``0..T-1`` indices for active tasks."""
     ordered_tasks: list[str] = []
@@ -130,19 +210,19 @@ def _rebuild_data_parquets(
     src_root: Path,
     dst_root: Path,
     info: dict[str, Any],
-    curated_rows: list[CuratedEpisode],
-    source_by_id: dict[str, Episode],
+    curated_rows: list[ExportEpisode],
+    source_by_id: dict[str, ExportSourceEpisode],
     task_to_idx: dict[str, int],
 ) -> tuple[dict[int, dict[str, int]], int]:
     """Concatenate curated clip rows into clean Parquet shards with reindexed timestamps."""
     data_template = str(info.get("data_path") or DEFAULT_DATA_PATH)
-    fps = int(info.get("fps") or 30)
-    safe_fps = float(fps) if fps > 0 else 30.0
+    fps = _resolve_export_fps(info)
+    resolved_src_root = src_root.resolve()
 
     file_cache: dict[str, pa.Table] = {}
     ep_table_cache: dict[tuple[str, int], pa.Table] = {}
 
-    def _get_source_episode_table(src_ep: Episode) -> pa.Table:
+    def _get_source_episode_table(src_ep: ExportSourceEpisode) -> pa.Table:
         cache_key = (src_ep.data_relative_path, int(src_ep.episode_index))
         cached = ep_table_cache.get(cache_key)
         if cached is not None:
@@ -150,7 +230,11 @@ def _rebuild_data_parquets(
 
         full_tbl = file_cache.get(src_ep.data_relative_path)
         if full_tbl is None:
-            src_path = src_root / src_ep.data_relative_path
+            src_path = (resolved_src_root / src_ep.data_relative_path).resolve()
+            if not src_path.is_relative_to(resolved_src_root) or not src_path.is_file():
+                raise ExportValidationError(
+                    f"Missing source Parquet file '{src_ep.data_relative_path}' for episode {src_ep.id}."
+                )
             full_tbl = pq.read_table(src_path)
             file_cache[src_ep.data_relative_path] = full_tbl
 
@@ -200,7 +284,7 @@ def _rebuild_data_parquets(
             ep_table = _replace_column_preserving_type(ep_table, "episode_index", [new_ep_idx] * num_rows)
             ep_table = _replace_column_preserving_type(ep_table, "frame_index", list(range(num_rows)))
             ep_table = _replace_column_preserving_type(
-                ep_table, "timestamp", [i / safe_fps for i in range(num_rows)]
+                ep_table, "timestamp", [i / fps for i in range(num_rows)]
             )
             ep_table = _replace_column_preserving_type(
                 ep_table, "index", list(range(global_frame_idx, global_frame_idx + num_rows))
@@ -221,112 +305,14 @@ def _rebuild_data_parquets(
     return data_meta, global_frame_idx
 
 
-def _probe_video_info(video_path: Path, default_fps: int) -> dict[str, Any]:
-    """Probe an exported MP4 via PyAV to refresh ``meta/info.json`` video metadata."""
-    with av.open(str(video_path), mode="r") as container:
-        stream = container.streams.video[0]
-        rate = float(stream.base_rate) if stream.base_rate else float(default_fps)
-        fps_val: int | float = int(rate) if rate.is_integer() else rate
-        return {
-            "video.height": int(stream.height),
-            "video.width": int(stream.width),
-            "video.codec": str(stream.codec.canonical_name),
-            "video.pix_fmt": str(stream.pix_fmt),
-            "video.fps": fps_val,
-            "video.channels": 3,
-        }
-
-
-def _rebuild_camera_video_pyav(
-    clip_extract_specs: list[tuple[Path, int, int]],
-    output_path: Path,
-    fps: int,
-) -> None:
-    """Decode exact ``[start_frame, end_frame_exclusive)`` intervals in clip order via PyAV.
-
-    Why packet-exact decoding instead of byte/keyframe seeking: source clips can start on
-    non-keyframe offsets or reorder/merge across different MP4 files, so decoding sequentially
-    from frame 0 guarantees zero frame drift between Parquet rows and exported MP4 frames.
-    """
-    if not clip_extract_specs:
-        raise ExportValidationError("No video clips provided for export.")
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    first_src = clip_extract_specs[0][0]
-    with av.open(str(first_src), mode="r") as probe_container:
-        if not probe_container.streams.video:
-            raise ExportValidationError(f"No video stream found in {first_src.name}.")
-        probe_stream = probe_container.streams.video[0]
-        width = int(probe_stream.codec_context.width)
-        height = int(probe_stream.codec_context.height)
-
-    out_container = av.open(str(output_path), mode="w", options={"movflags": "faststart"})
-    try:
-        out_stream = out_container.add_stream(EXPORT_VIDEO_CODEC, rate=fps)
-        out_stream.width = width
-        out_stream.height = height
-        out_stream.pix_fmt = EXPORT_PIX_FMT
-        out_stream.time_base = Fraction(1, fps)
-        out_stream.options = {
-            "g": str(EXPORT_GOP_SIZE),
-            "keyint_min": str(EXPORT_GOP_SIZE),
-            "sc_threshold": "0",
-            "bf": "0",
-            "preset": "fast",
-            "crf": "23",
-        }
-
-        dst_frame_idx = 0
-        for src_path, start_f, end_f in clip_extract_specs:
-            expected_frames = end_f - start_f
-            if expected_frames <= 0:
-                continue
-
-            written_for_clip = 0
-            with av.open(str(src_path), mode="r") as in_container:
-                if not in_container.streams.video:
-                    raise ExportValidationError(f"No video stream found in {src_path.name}.")
-                in_stream = in_container.streams.video[0]
-                src_frame_idx = 0
-
-                for packet in in_container.demux(in_stream):
-                    for frame in packet.decode():
-                        if src_frame_idx >= end_f:
-                            break
-                        if src_frame_idx >= start_f:
-                            reformatted = frame.reformat(
-                                width=width, height=height, format=EXPORT_PIX_FMT
-                            )
-                            reformatted.pts = dst_frame_idx
-                            reformatted.time_base = Fraction(1, fps)
-                            for out_pkt in out_stream.encode(reformatted):
-                                out_container.mux(out_pkt)
-                            dst_frame_idx += 1
-                            written_for_clip += 1
-                        src_frame_idx += 1
-                    if src_frame_idx >= end_f:
-                        break
-
-            if written_for_clip != expected_frames:
-                raise ExportValidationError(
-                    f"Video clip frame mismatch in {src_path.name}: expected {expected_frames}, "
-                    f"decoded {written_for_clip} for [{start_f}, {end_f})."
-                )
-
-        for out_pkt in out_stream.encode():
-            out_container.mux(out_pkt)
-    finally:
-        out_container.close()
-
-
 def _rebuild_videos_for_curated(
     src_root: Path,
     dst_root: Path,
     info: dict[str, Any],
-    curated_rows: list[CuratedEpisode],
-    source_by_id: dict[str, Episode],
+    curated_rows: list[ExportEpisode],
+    source_by_id: dict[str, ExportSourceEpisode],
 ) -> tuple[dict[int, dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Rebuild concatenated MP4 shards per camera key following curated clip order."""
+    """Rebuild concatenated MP4 shards per camera key in parallel following curated clip order."""
     features: dict[str, Any] = info.get("features") or {}
     video_keys = [
         k for k, ft in features.items() if isinstance(ft, dict) and ft.get("dtype") == "video"
@@ -335,10 +321,10 @@ def _rebuild_videos_for_curated(
         return {}, {}
 
     video_template = str(info.get("video_path") or DEFAULT_VIDEO_PATH)
-    fps = int(info.get("fps") or 30)
-    safe_fps = float(fps) if fps > 0 else 30.0
+    fps = _resolve_export_fps(info)
+    resolved_src_root = src_root.resolve()
     video_meta: dict[int, dict[str, Any]] = {idx: {} for idx in range(len(curated_rows))}
-    probed_info: dict[str, dict[str, Any]] = {}
+    jobs: list[tuple[str, list[VideoClipSpec], Path]] = []
 
     for vid_key in video_keys:
         c_col = f"videos/{vid_key}/chunk_index"
@@ -346,7 +332,7 @@ def _rebuild_videos_for_curated(
         from_col = f"videos/{vid_key}/from_timestamp"
         to_col = f"videos/{vid_key}/to_timestamp"
 
-        clip_extract_specs: list[tuple[Path, int, int]] = []
+        clip_specs: list[VideoClipSpec] = []
         cum_frames = 0
 
         for new_ep_idx, ce in enumerate(curated_rows):
@@ -360,21 +346,44 @@ def _rebuild_videos_for_curated(
                     raise ExportValidationError(
                         f"Missing camera '{vid_key}' video segment on source episode {src_ep.id}."
                     )
-                src_video = src_root / str(seg["relative_path"])
-                base_frame = round(float(seg["from_timestamp"]) * safe_fps)
-                clip_start = base_frame + int(clip["start_frame"])
-                clip_end_excl = base_frame + int(clip["end_frame"]) + 1
-                clip_extract_specs.append((src_video, clip_start, clip_end_excl))
+                src_video = (resolved_src_root / str(seg["relative_path"])).resolve()
+                if not src_video.is_relative_to(resolved_src_root) or not src_video.is_file():
+                    raise ExportValidationError(
+                        f"Missing or invalid source video '{seg['relative_path']}' on episode {src_ep.id}."
+                    )
+                clip_specs.append(
+                    VideoClipSpec(
+                        source_path=src_video,
+                        segment_from_timestamp=float(seg["from_timestamp"]),
+                        start_frame=int(clip["start_frame"]),
+                        end_frame=int(clip["end_frame"]),
+                    )
+                )
 
             cum_frames += ep_len
             video_meta[new_ep_idx][c_col] = 0
             video_meta[new_ep_idx][f_col] = 0
-            video_meta[new_ep_idx][from_col] = ep_start_frame / safe_fps
-            video_meta[new_ep_idx][to_col] = cum_frames / safe_fps
+            video_meta[new_ep_idx][from_col] = ep_start_frame / fps
+            video_meta[new_ep_idx][to_col] = cum_frames / fps
 
         dst_video = dst_root / video_template.format(video_key=vid_key, chunk_index=0, file_index=0)
-        _rebuild_camera_video_pyav(clip_extract_specs, dst_video, fps)
-        probed_info[vid_key] = _probe_video_info(dst_video, fps)
+        jobs.append((vid_key, clip_specs, dst_video))
+
+    def _run_camera_job(job: tuple[str, list[VideoClipSpec], Path]) -> tuple[str, dict[str, Any]]:
+        vid_key, clip_specs, dst_video = job
+        rebuild_camera_video(clip_specs, dst_video, fps)
+        return vid_key, probe_video_info(dst_video, fps)
+
+    probed_info: dict[str, dict[str, Any]] = {}
+    max_workers = min(len(jobs), EXPORT_MAX_PARALLEL_CAMERAS)
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = [executor.submit(_run_camera_job, job) for job in jobs]
+        for future in futures:
+            try:
+                vid_key, cam_info = future.result()
+            except VideoClipExtractionError as exc:
+                raise ExportValidationError(str(exc)) from exc
+            probed_info[vid_key] = cam_info
 
     return video_meta, probed_info
 
@@ -383,23 +392,22 @@ def _compute_dataset_stats(
     dst_root: Path,
     info: dict[str, Any],
     data_meta: dict[int, dict[str, int]],
+    src_root: Path,
 ) -> dict[str, Any]:
-    """Recompute min/max/mean/std/count statistics across exported Parquet files."""
+    """Recompute numeric statistics across exported Parquets and carry over visual stats."""
     data_template = str(info.get("data_path") or DEFAULT_DATA_PATH)
     features: dict[str, Any] = info.get("features") or {}
-    vector_keys = [
+    numeric_keys = [
         k
         for k, ft in features.items()
-        if isinstance(ft, dict) and ft.get("dtype") in ("float32", "float64") and k != "timestamp"
+        if isinstance(ft, dict) and ft.get("dtype") in NUMERIC_STAT_DTYPES
     ]
-    if not vector_keys:
-        return {}
 
     unique_files = sorted(
         {(m["data/chunk_index"], m["data/file_index"]) for m in data_meta.values()}
     )
     stats_out: dict[str, Any] = {}
-    for key in vector_keys:
+    for key in numeric_keys:
         chunks: list[np.ndarray] = []
         for c_idx, f_idx in unique_files:
             pq_path = dst_root / data_template.format(chunk_index=c_idx, file_index=f_idx)
@@ -420,13 +428,28 @@ def _compute_dataset_stats(
                 "std": joined.std(axis=0).tolist(),
                 "count": [int(joined.shape[0])],
             }
+
+    src_stats_path = src_root / STATS_REL_PATH
+    if src_stats_path.is_file():
+        try:
+            src_stats = json.loads(src_stats_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            src_stats = {}
+        if isinstance(src_stats, dict):
+            for key, ft in features.items():
+                if isinstance(ft, dict) and ft.get("dtype") in ("video", "image") and key in src_stats:
+                    # Why carry over source visual stats: recomputing pixel stats requires decoding
+                    # every frame; preserving source stats approximates the visual distribution.
+                    stats_out[key] = src_stats[key]
+
     return stats_out
 
 
 def _write_reindexed_metadata(
+    src_root: Path,
     dst_root: Path,
     info: dict[str, Any],
-    curated_rows: list[CuratedEpisode],
+    curated_rows: list[ExportEpisode],
     data_meta: dict[int, dict[str, int]],
     video_meta: dict[int, dict[str, Any]],
     probed_video_info: dict[str, dict[str, Any]],
@@ -507,11 +530,15 @@ def _write_reindexed_metadata(
     updated_info["total_frames"] = total_frames
     updated_info["total_tasks"] = total_tasks
     updated_info["splits"] = {"train": f"0:{len(curated_rows)}"}
+    if "total_chunks" in updated_info:
+        updated_info["total_chunks"] = 1
+    if "total_videos" in updated_info:
+        updated_info["total_videos"] = len(video_keys)
 
     (dst_root / "meta").mkdir(parents=True, exist_ok=True)
     (dst_root / INFO_REL_PATH).write_text(json.dumps(updated_info, indent=2) + "\n", encoding="utf-8")
 
-    stats_payload = _compute_dataset_stats(dst_root, updated_info, data_meta)
+    stats_payload = _compute_dataset_stats(dst_root, updated_info, data_meta, src_root)
     if stats_payload:
         (dst_root / STATS_REL_PATH).write_text(json.dumps(stats_payload, indent=2) + "\n", encoding="utf-8")
 
@@ -541,7 +568,11 @@ def export_dataset_zip(
     Returns ``(temp_dir, zip_path, download_filename)``; caller is responsible for
     cleaning up ``temp_dir`` after streaming ``zip_path``.
     """
-    src_root, curated_rows, source_by_id = _load_curated_export_source(dataset_id, session=session)
+    started_at = time.perf_counter()
+    snapshot = load_export_snapshot(dataset_id, session=session)
+    src_root = snapshot.dataset_root
+    curated_rows = snapshot.episodes
+    source_by_id = snapshot.sources
     info = json.loads((src_root / INFO_REL_PATH).read_text(encoding="utf-8"))
 
     temp_dir = Path(tempfile.mkdtemp(prefix="ticklab_export_"))
@@ -558,6 +589,7 @@ def export_dataset_zip(
             src_root, dst_root, info, curated_rows, source_by_id
         )
         _write_reindexed_metadata(
+            src_root=src_root,
             dst_root=dst_root,
             info=info,
             curated_rows=curated_rows,
@@ -571,6 +603,15 @@ def export_dataset_zip(
         zip_filename = f"{export_root_name}.zip"
         zip_path = temp_dir / zip_filename
         _zip_directory(dst_root, zip_path, export_root_name)
+
+        elapsed_s = time.perf_counter() - started_at
+        logger.info(
+            "Exported dataset '%s' (%d episodes, %d frames) in %.2fs",
+            dataset_id,
+            len(curated_rows),
+            total_frames,
+            elapsed_s,
+        )
         return temp_dir, zip_path, zip_filename
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)
