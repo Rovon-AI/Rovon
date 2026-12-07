@@ -18,6 +18,10 @@ export const API_BASE_URL: string = (process.env.NEXT_PUBLIC_API_URL ?? "")
   .trim()
   .replace(/\/+$/, "");
 
+// Why delay object URL revocation: browsers initiate Blob downloads asynchronously after link.click();
+// revoking immediately on the same tick can cancel downloads before the stream starts.
+const OBJECT_URL_REVOKE_DELAY_MS = 60_000;
+
 async function parseErrorMessage(response: Response): Promise<string> {
   const raw = await response.text().catch(() => "");
   if (!raw) {
@@ -253,6 +257,32 @@ export async function redoEdit(
   );
 }
 
+function parseDownloadFilename(headerValue: string | null, fallback: string): string {
+  if (!headerValue) {
+    return fallback;
+  }
+  const utf8Match = headerValue.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      const decoded = decodeURIComponent(utf8Match[1].trim());
+      if (decoded.length > 0) {
+        return decoded;
+      }
+    } catch {
+      // Fall through to standard filename parsing when percent-encoding is malformed.
+    }
+  }
+  const quotedMatch = headerValue.match(/filename\s*=\s*"([^"]+)"/i);
+  if (quotedMatch?.[1]) {
+    return quotedMatch[1].trim() || fallback;
+  }
+  const plainMatch = headerValue.match(/filename\s*=\s*([^;]+)/i);
+  if (plainMatch?.[1]) {
+    return plainMatch[1].trim() || fallback;
+  }
+  return fallback;
+}
+
 export async function exportDatasetZip(datasetId: string): Promise<void> {
   const response = await fetch(
     `${API_BASE_URL}/api/datasets/${encodeURIComponent(datasetId)}/export`,
@@ -262,15 +292,20 @@ export async function exportDatasetZip(datasetId: string): Promise<void> {
     throw new Error(await parseErrorMessage(response));
   }
 
+  const fallbackFilename = `${datasetId}_exported.zip`;
+  const filename = parseDownloadFilename(
+    response.headers.get("content-disposition"),
+    fallbackFilename,
+  );
   const blob = await response.blob();
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = objectUrl;
-  link.download = `${datasetId}_exported.zip`;
+  link.download = filename;
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(objectUrl);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), OBJECT_URL_REVOKE_DELAY_MS);
 }
 
 export function getVideoStreamUrl(streamPath: string): string {

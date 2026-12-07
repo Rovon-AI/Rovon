@@ -15,6 +15,7 @@ interface EpisodeSidebarProps {
   selectedMergeIds: string[];
   searchQuery: string;
   showDeleted: boolean;
+  exportableCount: number;
   isLoadingEpisodes: boolean;
   isExporting: boolean;
   isMutating: boolean;
@@ -47,6 +48,7 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
   selectedMergeIds,
   searchQuery,
   showDeleted,
+  exportableCount,
   isLoadingEpisodes,
   isExporting,
   isMutating,
@@ -61,7 +63,6 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
   className = "",
 }: EpisodeSidebarProps) {
   const deletedCount = episodes.filter((ep) => ep.is_deleted).length;
-  const activeCount = episodes.length - deletedCount;
   const visibleEpisodes = showDeleted
     ? episodes
     : episodes.filter((ep) => !ep.is_deleted);
@@ -101,10 +102,10 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
         <Button
           variant="outline"
           size="sm"
-          disabled={!selectedDatasetId || activeCount === 0 || isExporting}
+          disabled={!selectedDatasetId || exportableCount === 0 || isExporting}
           onClick={onExportZip}
           title={
-            activeCount === 0
+            exportableCount === 0
               ? "No active episodes to export"
               : "Export curated active episodes as a clean LeRobot ZIP"
           }
