@@ -1,12 +1,19 @@
 "use client";
 
 import { Download, GitMerge, Loader2, Search, Upload, X } from "lucide-react";
-import { memo, useCallback, useEffect, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { computeScrollTargetForIndex, computeVirtualWindow } from "@/lib/virtualList";
 import type { EpisodeSummary } from "@/types/ticklab";
+
+const EPISODE_ROW_HEIGHT_PX = 58;
+const VIRTUAL_OVERSCAN_ROWS = 8;
+const LOAD_MORE_THRESHOLD_ROWS = 40;
+// Why fixed SSR fallback: ensures deterministic initial render before post-mount ResizeObserver runs.
+const DEFAULT_VIEWPORT_HEIGHT_PX = 600;
 
 interface EpisodeSidebarProps {
   episodes: EpisodeSummary[];
@@ -16,6 +23,10 @@ interface EpisodeSidebarProps {
   searchQuery: string;
   showDeleted: boolean;
   exportableCount: number;
+  totalMatchingCount: number;
+  deletedCount: number;
+  hasMore: boolean;
+  isLoadingMore: boolean;
   isLoadingEpisodes: boolean;
   isExporting: boolean;
   isMutating: boolean;
@@ -26,11 +37,19 @@ interface EpisodeSidebarProps {
   onMergeSelected: () => void;
   onOpenImport: () => void;
   onExportZip: () => void;
+  onLoadMore: () => void;
   onClose?: () => void;
   className?: string;
 }
 
-const SCROLL_EDGE_PADDING_PX = 8;
+interface EpisodeRowProps {
+  episode: EpisodeSummary;
+  isSelected: boolean;
+  isCheckedForMerge: boolean;
+  isMutating: boolean;
+  onSelectEpisode: (episodeId: string) => void;
+  onToggleMergeId: (episodeId: string) => void;
+}
 
 function formatEpisodeNumber(index: number): string {
   return `#${String(index).padStart(2, "0")}`;
@@ -43,7 +62,100 @@ function formatEpisodeStatsLabel(total: number, deleted: number): string {
   return `${total} episodes (${deleted} deleted)`;
 }
 
-export const EpisodeSidebar = memo(function EpisodeSidebar({
+function EpisodeRowInner({
+  episode,
+  isSelected,
+  isCheckedForMerge,
+  isMutating,
+  onSelectEpisode,
+  onToggleMergeId,
+}: EpisodeRowProps) {
+  const rowStyle = isSelected
+    ? "border-l-blue-600 bg-blue-50/80 text-blue-700"
+    : episode.is_deleted
+      ? "border-l-transparent bg-slate-50 text-slate-400 opacity-65 hover:bg-slate-100"
+      : "border-l-transparent bg-white text-slate-900 hover:bg-slate-100";
+
+  return (
+    <div
+      className={`flex h-[58px] items-start gap-2.5 border-b border-l-2 border-b-slate-100 px-3 py-2 transition-colors ${rowStyle}`}
+    >
+      <div className="pt-0.5">
+        <Checkbox
+          checked={isCheckedForMerge}
+          disabled={isMutating}
+          aria-label={`Select episode ${episode.episode_index} for merge`}
+          onCheckedChange={() => onToggleMergeId(episode.id)}
+        />
+      </div>
+
+      <button
+        type="button"
+        onClick={() => onSelectEpisode(episode.id)}
+        className="min-w-0 flex-1 cursor-pointer text-left"
+      >
+        <span className="flex items-center justify-between gap-1.5">
+          <span className="flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden">
+            <span
+              className={`shrink-0 font-mono text-xs font-semibold tabular-nums ${
+                episode.is_deleted ? "line-through" : ""
+              }`}
+            >
+              {formatEpisodeNumber(episode.episode_index)}
+            </span>
+            {episode.is_merged && (
+              <Badge
+                variant="outline"
+                className="shrink-0 border-amber-200 bg-amber-50 px-1 py-0 text-[10px] text-amber-700"
+              >
+                Merged ×{episode.clip_count}
+              </Badge>
+            )}
+            {episode.is_trimmed && (
+              <Badge
+                variant="outline"
+                className="shrink-0 border-blue-200 bg-blue-50 px-1 py-0 text-[10px] text-blue-700"
+              >
+                Trimmed
+              </Badge>
+            )}
+            {episode.is_deleted && (
+              <Badge
+                variant="outline"
+                className="shrink-0 border-slate-300 bg-white px-1 py-0 text-[10px] text-slate-500"
+              >
+                Deleted
+              </Badge>
+            )}
+          </span>
+          <span
+            className={`shrink-0 font-mono text-xs tabular-nums ${
+              isSelected ? "text-blue-700" : "text-slate-400"
+            }`}
+          >
+            {episode.duration_s.toFixed(1)}s
+          </span>
+        </span>
+        <span
+          className={`mt-1 block truncate text-xs ${
+            episode.is_deleted
+              ? "text-slate-400 line-through"
+              : isSelected
+                ? "text-blue-700"
+                : "text-slate-600"
+          }`}
+        >
+          {episode.task_summary}
+        </span>
+      </button>
+    </div>
+  );
+}
+
+const EpisodeRow = memo(EpisodeRowInner);
+EpisodeRow.displayName = "EpisodeRow";
+
+function EpisodeSidebarInner({
   episodes,
   selectedEpisodeId,
   selectedDatasetId,
@@ -51,6 +163,10 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
   searchQuery,
   showDeleted,
   exportableCount,
+  totalMatchingCount,
+  deletedCount,
+  hasMore,
+  isLoadingMore,
   isLoadingEpisodes,
   isExporting,
   isMutating,
@@ -61,47 +177,125 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
   onMergeSelected,
   onOpenImport,
   onExportZip,
+  onLoadMore,
   onClose,
   className = "",
 }: EpisodeSidebarProps) {
-  const deletedCount = episodes.filter((ep) => ep.is_deleted).length;
-  const visibleEpisodes = showDeleted
-    ? episodes
-    : episodes.filter((ep) => !ep.is_deleted);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const [scrollTop, setScrollTop] = useState<number>(0);
+  const [viewportHeight, setViewportHeight] = useState<number>(DEFAULT_VIEWPORT_HEIGHT_PX);
 
-  const listContainerRef = useRef<HTMLDivElement | null>(null);
-  const rowElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const selectedMergeSet = useMemo(() => new Set(selectedMergeIds), [selectedMergeIds]);
+  const visibleEpisodes = useMemo(
+    () => (showDeleted ? episodes : episodes.filter((ep) => !ep.is_deleted)),
+    [episodes, showDeleted],
+  );
+  const visibleEpisodesRef = useRef<EpisodeSummary[]>(visibleEpisodes);
+  visibleEpisodesRef.current = visibleEpisodes;
 
-  const registerRowElement = useCallback((episodeId: string, node: HTMLDivElement | null) => {
-    if (node) {
-      rowElementsRef.current.set(episodeId, node);
-    } else {
-      rowElementsRef.current.delete(episodeId);
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
     }
+    const updateHeight = () => {
+      const nextHeight = container.clientHeight;
+      if (nextHeight > 0) {
+        setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+      }
+    };
+    updateHeight();
+
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+    };
   }, []);
 
-  // Keep the active episode visible inside the sidebar list on keyboard/programmatic navigation
-  // without scrolling outer containers or snapping during merge checkbox toggles.
   useEffect(() => {
-    if (!selectedEpisodeId || isLoadingEpisodes) {
+    return () => {
+      if (scrollRafRef.current !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    if (scrollRafRef.current !== null || typeof window === "undefined") {
       return;
     }
-    const container = listContainerRef.current;
-    const row = rowElementsRef.current.get(selectedEpisodeId);
-    if (!container || !row) {
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const container = scrollContainerRef.current;
+      if (!container) {
+        return;
+      }
+      const nextTop = container.scrollTop;
+      setScrollTop((prev) => (prev === nextTop ? prev : nextTop));
+    });
+  }, []);
+
+  const virtualWindow = useMemo(
+    () =>
+      computeVirtualWindow(
+        scrollTop,
+        viewportHeight,
+        visibleEpisodes.length,
+        EPISODE_ROW_HEIGHT_PX,
+        VIRTUAL_OVERSCAN_ROWS,
+      ),
+    [scrollTop, viewportHeight, visibleEpisodes.length],
+  );
+
+  const visibleRows = useMemo(
+    () => visibleEpisodes.slice(virtualWindow.startIndex, virtualWindow.endIndex),
+    [visibleEpisodes, virtualWindow.startIndex, virtualWindow.endIndex],
+  );
+
+  useEffect(() => {
+    if (
+      hasMore &&
+      !isLoadingMore &&
+      !isLoadingEpisodes &&
+      visibleEpisodes.length > 0 &&
+      virtualWindow.endIndex >= visibleEpisodes.length - LOAD_MORE_THRESHOLD_ROWS
+    ) {
+      onLoadMore();
+    }
+  }, [
+    hasMore,
+    isLoadingEpisodes,
+    isLoadingMore,
+    onLoadMore,
+    virtualWindow.endIndex,
+    visibleEpisodes.length,
+  ]);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container || !selectedEpisodeId) {
       return;
     }
-    const containerRect = container.getBoundingClientRect();
-    if (containerRect.height <= 0) {
+    const idx = visibleEpisodesRef.current.findIndex((ep) => ep.id === selectedEpisodeId);
+    if (idx < 0) {
       return;
     }
-    const rowRect = row.getBoundingClientRect();
-    if (rowRect.top < containerRect.top + SCROLL_EDGE_PADDING_PX) {
-      container.scrollTop -= containerRect.top + SCROLL_EDGE_PADDING_PX - rowRect.top;
-    } else if (rowRect.bottom > containerRect.bottom - SCROLL_EDGE_PADDING_PX) {
-      container.scrollTop += rowRect.bottom - (containerRect.bottom - SCROLL_EDGE_PADDING_PX);
+    const targetTop = computeScrollTargetForIndex(
+      idx,
+      container.scrollTop,
+      container.clientHeight || viewportHeight,
+      EPISODE_ROW_HEIGHT_PX,
+    );
+    if (targetTop !== null) {
+      container.scrollTop = targetTop;
+      setScrollTop(targetTop);
     }
-  }, [selectedEpisodeId, isLoadingEpisodes, showDeleted, searchQuery, visibleEpisodes.length]);
+  }, [selectedEpisodeId, viewportHeight]);
 
   return (
     <aside
@@ -169,12 +363,16 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
           />
         </div>
         <div className="mt-2 font-mono text-xs tabular-nums text-slate-500">
-          {formatEpisodeStatsLabel(visibleEpisodes.length, showDeleted ? deletedCount : 0)}
+          {formatEpisodeStatsLabel(totalMatchingCount, showDeleted ? deletedCount : 0)}
         </div>
       </div>
 
-      {/* Episode list */}
-      <div ref={listContainerRef} className="flex-1 divide-y divide-slate-100 overflow-y-auto">
+      {/* Virtualized episode list */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto"
+      >
         {isLoadingEpisodes ? (
           <div className="px-4 py-6 text-center text-xs text-slate-500">
             Loading...
@@ -184,94 +382,39 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
             No matching episodes
           </div>
         ) : (
-          visibleEpisodes.map((ep) => {
-            const isSelected = ep.id === selectedEpisodeId;
-            const isCheckedForMerge = selectedMergeIds.includes(ep.id);
-            const rowStyle = isSelected
-              ? "border-l-blue-600 bg-blue-50/80 text-blue-700"
-              : ep.is_deleted
-                ? "border-l-transparent bg-slate-50 text-slate-400 opacity-65 hover:bg-slate-100"
-                : "border-l-transparent bg-white text-slate-900 hover:bg-slate-100";
-
-            return (
-              <div
-                key={ep.id}
-                ref={(node) => registerRowElement(ep.id, node)}
-                className={`flex items-start gap-2.5 border-l-2 px-3 py-2.5 transition-colors ${rowStyle}`}
-              >
-                <div className="pt-0.5">
-                  <Checkbox
-                    checked={isCheckedForMerge}
-                    disabled={isMutating}
-                    aria-label={`Select episode ${ep.episode_index} for merge`}
-                    onCheckedChange={() => onToggleMergeId(ep.id)}
+          <div
+            className="relative w-full"
+            style={{ height: `${virtualWindow.totalHeight}px` }}
+          >
+            {visibleRows.map((ep, offsetIdx) => {
+              const rowIdx = virtualWindow.startIndex + offsetIdx;
+              return (
+                <div
+                  key={ep.id}
+                  className="absolute inset-x-0 top-0"
+                  style={{ transform: `translateY(${rowIdx * EPISODE_ROW_HEIGHT_PX}px)` }}
+                >
+                  <EpisodeRow
+                    episode={ep}
+                    isSelected={ep.id === selectedEpisodeId}
+                    isCheckedForMerge={selectedMergeSet.has(ep.id)}
+                    isMutating={isMutating}
+                    onSelectEpisode={onSelectEpisode}
+                    onToggleMergeId={onToggleMergeId}
                   />
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => onSelectEpisode(ep.id)}
-                  className="min-w-0 flex-1 cursor-pointer text-left"
-                >
-                  <span className="flex items-center justify-between gap-1.5">
-                    <span className="flex flex-wrap items-center gap-1">
-                      <span
-                        className={`font-mono text-xs font-semibold tabular-nums ${
-                          ep.is_deleted ? "line-through" : ""
-                        }`}
-                      >
-                        {formatEpisodeNumber(ep.episode_index)}
-                      </span>
-                      {ep.is_merged && (
-                        <Badge
-                          variant="outline"
-                          className="border-amber-200 bg-amber-50 px-1 py-0 text-[10px] text-amber-700"
-                        >
-                          Merged ×{ep.clip_count}
-                        </Badge>
-                      )}
-                      {ep.is_trimmed && (
-                        <Badge
-                          variant="outline"
-                          className="border-blue-200 bg-blue-50 px-1 py-0 text-[10px] text-blue-700"
-                        >
-                          Trimmed
-                        </Badge>
-                      )}
-                      {ep.is_deleted && (
-                        <Badge
-                          variant="outline"
-                          className="border-slate-300 bg-white px-1 py-0 text-[10px] text-slate-500"
-                        >
-                          Deleted
-                        </Badge>
-                      )}
-                    </span>
-                    <span
-                      className={`shrink-0 font-mono text-xs tabular-nums ${
-                        isSelected ? "text-blue-700" : "text-slate-400"
-                      }`}
-                    >
-                      {ep.duration_s.toFixed(1)}s
-                    </span>
-                  </span>
-                  <span
-                    className={`mt-1 block truncate text-xs ${
-                      ep.is_deleted
-                        ? "text-slate-400 line-through"
-                        : isSelected
-                          ? "text-blue-700"
-                          : "text-slate-600"
-                    }`}
-                  >
-                    {ep.task_summary}
-                  </span>
-                </button>
-              </div>
-            );
-          })
+              );
+            })}
+          </div>
         )}
       </div>
+
+      {isLoadingMore && (
+        <div className="flex items-center justify-center gap-1.5 border-t border-slate-100 py-2 text-[11px] text-slate-400">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          <span>Loading more...</span>
+        </div>
+      )}
 
       {/* Compact Merge bar when 2+ episodes are checked */}
       {selectedMergeIds.length >= 2 && (
@@ -300,4 +443,7 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
       )}
     </aside>
   );
-});
+}
+
+export const EpisodeSidebar = memo(EpisodeSidebarInner);
+EpisodeSidebar.displayName = "EpisodeSidebar";

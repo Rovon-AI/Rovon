@@ -9,9 +9,11 @@ import type {
   ImportDatasetResult,
   ImportUploadProgress,
   LocalImportRequest,
+  PaginatedDatasetEpisodesResponse,
   ParquetPreviewResponse,
   ResolvedDatasetEpisodesResponse,
   ScanResult,
+  WorkspaceBootstrapResponse,
 } from "@/types/ticklab";
 
 // Default to same-origin relative paths so Next.js proxies /api/* to the local backend.
@@ -93,10 +95,70 @@ export async function fetchEpisodes(
 export async function fetchEpisodeDetail(
   episodeId: string,
   signal?: AbortSignal,
+  options?: { includePreview?: boolean },
 ): Promise<EpisodeDetail> {
-  return requestJson<EpisodeDetail>(`/api/episodes/${encodeURIComponent(episodeId)}`, {
-    signal,
-  });
+  const query = options?.includePreview === false ? "?include_preview=false" : "";
+  return requestJson<EpisodeDetail>(
+    `/api/episodes/${encodeURIComponent(episodeId)}${query}`,
+    { signal },
+  );
+}
+
+export async function fetchPaginatedDatasetEpisodes(
+  datasetId: string,
+  options?: {
+    offset?: number;
+    limit?: number;
+    query?: string;
+    includeDeleted?: boolean;
+    includeFirstPlayback?: boolean;
+    signal?: AbortSignal;
+  },
+): Promise<PaginatedDatasetEpisodesResponse> {
+  const params = new URLSearchParams();
+  if (options?.offset !== undefined) {
+    params.set("offset", String(Math.max(0, options.offset)));
+  }
+  if (options?.limit !== undefined) {
+    params.set("limit", String(Math.max(1, options.limit)));
+  }
+  if (options?.query && options.query.trim().length > 0) {
+    params.set("q", options.query.trim());
+  }
+  if (options?.includeDeleted !== undefined) {
+    params.set("include_deleted", String(options.includeDeleted));
+  }
+  if (options?.includeFirstPlayback !== undefined) {
+    params.set("include_first_playback", String(options.includeFirstPlayback));
+  }
+  const suffix = params.toString();
+  return requestJson<PaginatedDatasetEpisodesResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/episodes/page${suffix ? `?${suffix}` : ""}`,
+    { signal: options?.signal },
+  );
+}
+
+export async function fetchWorkspaceBootstrap(options?: {
+  datasetId?: string;
+  limit?: number;
+  includeDeleted?: boolean;
+  signal?: AbortSignal;
+}): Promise<WorkspaceBootstrapResponse> {
+  const params = new URLSearchParams();
+  if (options?.datasetId) {
+    params.set("dataset_id", options.datasetId);
+  }
+  if (options?.limit !== undefined) {
+    params.set("limit", String(Math.max(1, options.limit)));
+  }
+  if (options?.includeDeleted !== undefined) {
+    params.set("include_deleted", String(options.includeDeleted));
+  }
+  const suffix = params.toString();
+  return requestJson<WorkspaceBootstrapResponse>(
+    `/api/workspace/bootstrap${suffix ? `?${suffix}` : ""}`,
+    { signal: options?.signal },
+  );
 }
 
 export async function fetchResolvedDatasetEpisodes(

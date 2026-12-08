@@ -15,7 +15,7 @@ from urllib.parse import quote
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
-from sqlalchemy import String, cast, or_, select
+from sqlalchemy import String, cast, func, or_, select, text
 from sqlalchemy.orm import Session, joinedload
 
 from .database import CuratedEpisode, Dataset, Episode, resolve_dataset_root, session_scope
@@ -37,19 +37,23 @@ from .models import (
     EpisodeSummary,
     EpisodeTelemetryResponse,
     EpisodeVideoSegment,
+    PaginatedDatasetEpisodesResponse,
     ParquetColumnInfo,
     ParquetPreviewResponse,
     ResolvedClipCamera,
     ResolvedClipItem,
     ResolvedDatasetEpisodeItem,
     ResolvedDatasetEpisodesResponse,
+    WorkspaceBootstrapResponse,
 )
 from .scanner import resolve_video_rel_path
 
 PREVIEW_ROW_LIMIT = 10
 PREVIEW_CACHE_CAPACITY = 128
 TELEMETRY_CACHE_CAPACITY = 128
-PARQUET_SHARD_TELEMETRY_CACHE_CAPACITY = 32
+EPISODE_TELEMETRY_CACHE_CAPACITY = 256
+DEFAULT_EPISODE_PAGE_LIMIT = 200
+MAX_EPISODE_PAGE_LIMIT = 1000
 TELEMETRY_ROUND_DECIMALS = 6
 EPISODE_INDEX_COLUMN = "episode_index"
 STATE_FEATURE_KEY = "observation.state"
@@ -60,12 +64,12 @@ _V = TypeVar("_V")
 
 
 @dataclass(frozen=True)
-class _CachedTelemetryShard:
-    """In-memory state/action sequences grouped by source ``episode_index`` for one Parquet shard."""
+class _CachedEpisodeTelemetry:
+    """In-memory transposed state/action sequences for one source episode."""
 
-    by_episode_index: dict[
-        int, tuple[list[list[float | None]], list[list[float | None]], int, int]
-    ]
+    state_series: list[list[float | None]]
+    action_series: list[list[float | None]]
+    frame_count: int
 
 
 class _BoundedLruCache(Generic[_K, _V]):
@@ -99,8 +103,28 @@ _preview_cache: _BoundedLruCache[tuple[str, str, int], tuple[list[ParquetColumnI
 _telemetry_cache: _BoundedLruCache[tuple[str, str, int], EpisodeTelemetryResponse] = _BoundedLruCache(
     TELEMETRY_CACHE_CAPACITY
 )
-_shard_telemetry_cache: _BoundedLruCache[tuple[str, int, int], _CachedTelemetryShard] = _BoundedLruCache(
-    PARQUET_SHARD_TELEMETRY_CACHE_CAPACITY
+_episode_telemetry_cache: _BoundedLruCache[tuple[str, int, int, int], _CachedEpisodeTelemetry] = _BoundedLruCache(
+    EPISODE_TELEMETRY_CACHE_CAPACITY
+)
+
+_DATASET_STATS_SQL = text(
+    """
+    SELECT
+        ce.dataset_id,
+        COUNT(*) FILTER (WHERE NOT ce.is_deleted) AS active_episodes,
+        COUNT(*) FILTER (WHERE ce.is_deleted) AS deleted_episodes,
+        COUNT(DISTINCT ce.task_text) FILTER (WHERE NOT ce.is_deleted) AS total_tasks,
+        COALESCE(SUM(cf.frames) FILTER (WHERE NOT ce.is_deleted), 0) AS total_frames
+    FROM curated_episodes AS ce
+    LEFT JOIN LATERAL (
+        SELECT COALESCE(
+            SUM((elem->>'end_frame')::bigint - (elem->>'start_frame')::bigint + 1),
+            0
+        ) AS frames
+        FROM jsonb_array_elements(ce.clips) AS elem
+    ) AS cf ON NOT ce.is_deleted
+    GROUP BY ce.dataset_id
+    """
 )
 
 
@@ -140,42 +164,30 @@ def _is_clip_trimmed(clip: dict[str, Any], source_ep: Episode | None) -> bool:
 
 
 def list_datasets(session: Session | None = None) -> list[DatasetSummary]:
-    """Return all indexed datasets ordered by ID with curated active/deleted counts."""
+    """Return all indexed datasets ordered by ID with SQL-aggregated active/deleted counts."""
     with session_scope(session) as db:
         datasets = list(db.scalars(select(Dataset).order_by(Dataset.id.asc())).all())
-        curated_rows = list(
-            db.execute(
-                select(
-                    CuratedEpisode.dataset_id,
-                    CuratedEpisode.is_deleted,
-                    CuratedEpisode.clips,
-                    CuratedEpisode.task_text,
-                )
-            ).all()
-        )
+        agg_rows = list(db.execute(_DATASET_STATS_SQL).all())
 
-    stats_by_ds: dict[str, dict[str, Any]] = {}
-    for ds_id, is_deleted, clips, task_text in curated_rows:
-        bucket = stats_by_ds.setdefault(
-            str(ds_id),
-            {"active": 0, "deleted": 0, "frames": 0, "tasks": set()},
-        )
-        if bool(is_deleted):
-            bucket["deleted"] += 1
-        else:
-            bucket["active"] += 1
-            bucket["frames"] += compute_total_frames(clips)
-            bucket["tasks"].add(str(task_text))
+    stats_by_ds: dict[str, dict[str, int]] = {
+        str(ds_id): {
+            "active": int(active or 0),
+            "deleted": int(deleted or 0),
+            "tasks": int(tasks or 0),
+            "frames": int(frames or 0),
+        }
+        for ds_id, active, deleted, tasks, frames in agg_rows
+    }
 
     summaries: list[DatasetSummary] = []
     for ds in datasets:
         ds_stats = stats_by_ds.get(ds.id)
         if ds_stats is not None:
-            active_eps = int(ds_stats["active"])
-            deleted_eps = int(ds_stats["deleted"])
+            active_eps = ds_stats["active"]
+            deleted_eps = ds_stats["deleted"]
             total_eps = active_eps + deleted_eps
-            total_frames = int(ds_stats["frames"])
-            total_tasks = len(ds_stats["tasks"])
+            total_frames = ds_stats["frames"]
+            total_tasks = ds_stats["tasks"]
         else:
             active_eps = 0
             deleted_eps = 0
@@ -201,6 +213,34 @@ def list_datasets(session: Session | None = None) -> list[DatasetSummary]:
             )
         )
     return summaries
+
+
+def _build_episode_summary(
+    ce: CuratedEpisode,
+    fps: int,
+    source_by_id: dict[str, Episode],
+) -> EpisodeSummary:
+    """Build a lightweight ``EpisodeSummary`` from a curated episode row."""
+    length = compute_total_frames(ce.clips)
+    clip_count = len(ce.clips)
+    is_trimmed, is_merged, is_edited = _compute_episode_curation_flags(
+        ce.clips, ce.task_text, source_by_id
+    )
+    return EpisodeSummary(
+        id=str(ce.id),
+        dataset_id=ce.dataset_id,
+        display_order=int(ce.display_order),
+        episode_index=int(ce.display_order),
+        length=length,
+        duration_s=length / float(fps),
+        tasks=[ce.task_text],
+        task_summary=ce.task_text,
+        is_deleted=bool(ce.is_deleted),
+        clip_count=clip_count,
+        is_trimmed=is_trimmed,
+        is_merged=is_merged,
+        is_edited=is_edited,
+    )
 
 
 def list_episodes(
@@ -235,32 +275,149 @@ def list_episodes(
             for ep in db.scalars(select(Episode).where(Episode.dataset_id == dataset_id)).all()
         }
 
-    summaries: list[EpisodeSummary] = []
-    for ce in curated_rows:
-        length = compute_total_frames(ce.clips)
-        clip_count = len(ce.clips)
-        is_trimmed, is_merged, is_edited = _compute_episode_curation_flags(
-            ce.clips, ce.task_text, source_by_id
+    return [_build_episode_summary(ce, fps, source_by_id) for ce in curated_rows]
+
+
+def list_paginated_dataset_episodes(
+    dataset_id: str,
+    offset: int = 0,
+    limit: int = DEFAULT_EPISODE_PAGE_LIMIT,
+    query: str | None = None,
+    include_deleted: bool = True,
+    include_first_playback: bool = False,
+    session: Session | None = None,
+) -> PaginatedDatasetEpisodesResponse | None:
+    """Return one paginated slice of curated episodes with server-side search and totals."""
+    safe_offset = max(0, int(offset))
+    safe_limit = max(1, min(MAX_EPISODE_PAGE_LIMIT, int(limit)))
+
+    with session_scope(session) as db:
+        dataset = db.get(Dataset, dataset_id)
+        if dataset is None:
+            return None
+
+        counts_row = db.execute(
+            select(
+                func.count().filter(CuratedEpisode.is_deleted.is_(False)),
+                func.count().filter(CuratedEpisode.is_deleted.is_(True)),
+            ).where(CuratedEpisode.dataset_id == dataset_id)
+        ).one()
+        active_count = int(counts_row[0] or 0)
+        deleted_count = int(counts_row[1] or 0)
+
+        page_stmt = select(CuratedEpisode).where(CuratedEpisode.dataset_id == dataset_id)
+        count_stmt = (
+            select(func.count())
+            .select_from(CuratedEpisode)
+            .where(CuratedEpisode.dataset_id == dataset_id)
+        )
+        if not include_deleted:
+            page_stmt = page_stmt.where(CuratedEpisode.is_deleted.is_(False))
+            count_stmt = count_stmt.where(CuratedEpisode.is_deleted.is_(False))
+
+        trimmed = query.strip() if query else ""
+        if trimmed:
+            like_pattern = f"%{trimmed}%"
+            search_filter = or_(
+                CuratedEpisode.task_text.ilike(like_pattern),
+                cast(CuratedEpisode.display_order, String).like(like_pattern),
+            )
+            page_stmt = page_stmt.where(search_filter)
+            count_stmt = count_stmt.where(search_filter)
+
+        total_count = int(db.scalar(count_stmt) or 0)
+        curated_rows = list(
+            db.scalars(
+                page_stmt.order_by(CuratedEpisode.display_order.asc())
+                .offset(safe_offset)
+                .limit(safe_limit)
+            ).all()
         )
 
-        summaries.append(
-            EpisodeSummary(
-                id=str(ce.id),
-                dataset_id=ce.dataset_id,
-                display_order=int(ce.display_order),
-                episode_index=int(ce.display_order),
-                length=length,
-                duration_s=length / float(fps),
-                tasks=[ce.task_text],
-                task_summary=ce.task_text,
-                is_deleted=bool(ce.is_deleted),
-                clip_count=clip_count,
-                is_trimmed=is_trimmed,
-                is_merged=is_merged,
-                is_edited=is_edited,
-            )
+        page_source_ids = {
+            str(clip["source_episode_id"])
+            for ce in curated_rows
+            for clip in ce.clips
+        }
+        source_by_id = (
+            {
+                ep.id: ep
+                for ep in db.scalars(
+                    select(Episode).where(Episode.id.in_(page_source_ids))
+                ).all()
+            }
+            if page_source_ids
+            else {}
         )
-    return summaries
+        history = get_history_state(dataset_id, session=db)
+
+        fps = int(dataset.fps) if int(dataset.fps) > 0 else 30
+        robot_type = dataset.robot_type
+        cameras = [CameraInfo.model_validate(c) for c in json.loads(dataset.cameras_json)]
+        state_info = _parse_axis_info(dataset.state_info_json)
+        action_info = _parse_axis_info(dataset.action_info_json)
+
+        initial_detail = (
+            get_episode_detail(str(curated_rows[0].id), session=db, include_preview=False)
+            if include_first_playback and curated_rows
+            else None
+        )
+
+    summaries = [_build_episode_summary(ce, fps, source_by_id) for ce in curated_rows]
+    url_template = (
+        f"/api/datasets/{quote(dataset_id, safe='')}/videos/{{camera_key}}/{{chunk_index}}/{{file_index}}"
+    )
+    return PaginatedDatasetEpisodesResponse(
+        dataset_id=dataset_id,
+        robot_type=robot_type,
+        fps=fps,
+        video_stream_url_template=url_template,
+        cameras=cameras,
+        state_info=state_info,
+        action_info=action_info,
+        history=history,
+        total_count=total_count,
+        active_count=active_count,
+        deleted_count=deleted_count,
+        offset=safe_offset,
+        limit=safe_limit,
+        has_more=(safe_offset + len(summaries)) < total_count,
+        episodes=summaries,
+        initial_episode_detail=initial_detail,
+    )
+
+
+def get_workspace_bootstrap(
+    dataset_id: str | None = None,
+    limit: int = DEFAULT_EPISODE_PAGE_LIMIT,
+    include_deleted: bool = True,
+    session: Session | None = None,
+) -> WorkspaceBootstrapResponse:
+    """Return datasets and the initial episode page + playback detail in one DB roundtrip."""
+    with session_scope(session) as db:
+        datasets = list_datasets(session=db)
+        selected_id = (
+            dataset_id
+            if dataset_id and any(ds.id == dataset_id for ds in datasets)
+            else (datasets[0].id if datasets else None)
+        )
+        initial_page = (
+            list_paginated_dataset_episodes(
+                dataset_id=selected_id,
+                offset=0,
+                limit=limit,
+                include_deleted=include_deleted,
+                include_first_playback=True,
+                session=db,
+            )
+            if selected_id
+            else None
+        )
+    return WorkspaceBootstrapResponse(
+        datasets=datasets,
+        selected_dataset_id=selected_id,
+        initial_page=initial_page,
+    )
 
 
 def _load_curated_parquet_preview(
@@ -507,14 +664,63 @@ def _build_axis_names(axis_info: AxisGroupInfo | None, dimension: int, prefix: s
     return names + [f"{prefix}_{idx}" for idx in range(len(names), dimension)]
 
 
-def _get_or_load_telemetry_shard(parquet_path: Path) -> _CachedTelemetryShard:
-    """Read and LRU-cache an entire Parquet shard's state/action columns grouped by episode."""
+def _arrow_column_to_series(
+    col: pa.ChunkedArray,
+    expected_rows: int,
+) -> list[list[float | None]]:
+    """Convert an Arrow state/action column to ``[dim][frame]`` series via vectorized NumPy."""
+    if expected_rows <= 0:
+        return []
+
+    if (
+        pa.types.is_fixed_size_list(col.type)
+        and col.null_count == 0
+        and (pa.types.is_integer(col.type.value_type) or pa.types.is_floating(col.type.value_type))
+    ):
+        dim = int(col.type.list_size)
+        if dim <= 0:
+            return []
+        combined = col.combine_chunks()
+        if combined.values.null_count == 0:
+            arr = (
+                combined.values.to_numpy(zero_copy_only=False)
+                .astype(np.float64, copy=False)
+                .reshape(expected_rows, dim)
+            )
+            transposed = np.round(arr, TELEMETRY_ROUND_DECIMALS).T
+            if np.isfinite(transposed).all():
+                return transposed.tolist()
+            return [
+                [None if not math.isfinite(val) else float(val) for val in row]
+                for row in transposed.tolist()
+            ]
+
+    if (
+        (pa.types.is_integer(col.type) or pa.types.is_floating(col.type))
+        and col.null_count == 0
+    ):
+        arr = col.combine_chunks().to_numpy(zero_copy_only=False).astype(np.float64, copy=False)
+        rounded = np.round(arr, TELEMETRY_ROUND_DECIMALS)
+        if np.isfinite(rounded).all():
+            return [rounded.tolist()]
+        return [[None if not math.isfinite(val) else float(val) for val in rounded.tolist()]]
+
+    rows = [_extract_numeric_vector(raw_val) for raw_val in col.to_pylist()]
+    dim = max((len(row) for row in rows), default=0)
+    return _transpose_series(rows, dim)
+
+
+def _get_or_load_episode_telemetry(
+    parquet_path: Path,
+    episode_index: int,
+) -> _CachedEpisodeTelemetry:
+    """Read and LRU-cache state/action series for one source ``episode_index`` via Arrow filter."""
     if not parquet_path.is_file():
-        return _CachedTelemetryShard(by_episode_index={})
+        return _CachedEpisodeTelemetry(state_series=[], action_series=[], frame_count=0)
 
     stat_res = parquet_path.stat()
-    cache_key = (str(parquet_path), stat_res.st_mtime_ns, stat_res.st_size)
-    cached = _shard_telemetry_cache.get(cache_key)
+    cache_key = (str(parquet_path), stat_res.st_mtime_ns, stat_res.st_size, int(episode_index))
+    cached = _episode_telemetry_cache.get(cache_key)
     if cached is not None:
         return cached
 
@@ -522,41 +728,59 @@ def _get_or_load_telemetry_shard(parquet_path: Path) -> _CachedTelemetryShard:
     has_state = STATE_FEATURE_KEY in schema_names
     has_action = ACTION_FEATURE_KEY in schema_names
     if EPISODE_INDEX_COLUMN not in schema_names or (not has_state and not has_action):
-        empty_shard = _CachedTelemetryShard(by_episode_index={})
-        _shard_telemetry_cache.set(cache_key, empty_shard)
-        return empty_shard
+        empty_ep = _CachedEpisodeTelemetry(state_series=[], action_series=[], frame_count=0)
+        _episode_telemetry_cache.set(cache_key, empty_ep)
+        return empty_ep
 
-    read_cols = [EPISODE_INDEX_COLUMN]
+    read_cols: list[str] = []
     if has_state:
         read_cols.append(STATE_FEATURE_KEY)
     if has_action:
         read_cols.append(ACTION_FEATURE_KEY)
 
-    table = pq.read_table(parquet_path, columns=read_cols)
-    ep_indices = table.column(EPISODE_INDEX_COLUMN).to_pylist()
-    raw_states = table.column(STATE_FEATURE_KEY).to_pylist() if has_state else []
-    raw_actions = table.column(ACTION_FEATURE_KEY).to_pylist() if has_action else []
+    table = pq.read_table(
+        parquet_path,
+        columns=read_cols,
+        filters=[(EPISODE_INDEX_COLUMN, "==", int(episode_index))],
+    )
+    frame_count = table.num_rows
+    state_series = (
+        _arrow_column_to_series(table.column(STATE_FEATURE_KEY), frame_count) if has_state else []
+    )
+    action_series = (
+        _arrow_column_to_series(table.column(ACTION_FEATURE_KEY), frame_count) if has_action else []
+    )
+    ep_telemetry = _CachedEpisodeTelemetry(
+        state_series=state_series,
+        action_series=action_series,
+        frame_count=frame_count,
+    )
+    _episode_telemetry_cache.set(cache_key, ep_telemetry)
+    return ep_telemetry
 
-    buckets: dict[int, tuple[list[list[float | None]], list[list[float | None]], int, int]] = {}
-    for idx, raw_ep_idx in enumerate(ep_indices):
-        if raw_ep_idx is None:
-            continue
-        ep_key = int(raw_ep_idx)
-        entry = buckets.get(ep_key)
-        if entry is None:
-            entry = ([], [], 0, 0)
-            buckets[ep_key] = entry
-        s_rows, a_rows, max_s, max_a = entry
-        s_vec = _extract_numeric_vector(raw_states[idx]) if idx < len(raw_states) else []
-        a_vec = _extract_numeric_vector(raw_actions[idx]) if idx < len(raw_actions) else []
-        s_rows.append(s_vec)
-        a_rows.append(a_vec)
-        if len(s_vec) > max_s or len(a_vec) > max_a:
-            buckets[ep_key] = (s_rows, a_rows, max(max_s, len(s_vec)), max(max_a, len(a_vec)))
 
-    shard = _CachedTelemetryShard(by_episode_index=buckets)
-    _shard_telemetry_cache.set(cache_key, shard)
-    return shard
+def _append_clip_series(
+    target_series: list[list[float | None]],
+    clip_src_series: list[list[float | None]],
+    start_frame: int,
+    stop_frame: int,
+    clip_len: int,
+    prev_cursor: int,
+) -> None:
+    """Append one clip's sliced channels to ``target_series``, padding missing dimensions/tail."""
+    if len(clip_src_series) > len(target_series):
+        extra_dims = len(clip_src_series) - len(target_series)
+        target_series.extend([[None] * prev_cursor for _ in range(extra_dims)])
+
+    take_len = max(0, stop_frame - start_frame)
+    missing_tail = clip_len - take_len
+    for dim_idx in range(len(target_series)):
+        if dim_idx < len(clip_src_series) and take_len > 0:
+            target_series[dim_idx].extend(clip_src_series[dim_idx][start_frame:stop_frame])
+        elif take_len > 0:
+            target_series[dim_idx].extend([None] * take_len)
+        if missing_tail > 0:
+            target_series[dim_idx].extend([None] * missing_tail)
 
 
 def _load_curated_telemetry(
@@ -568,13 +792,11 @@ def _load_curated_telemetry(
     state_info: AxisGroupInfo | None,
     action_info: AxisGroupInfo | None,
 ) -> EpisodeTelemetryResponse:
-    """Slice concatenated ``observation.state`` / ``action`` series from shard-level LRU caches."""
-    state_rows: list[list[float | None]] = []
-    action_rows: list[list[float | None]] = []
+    """Slice concatenated ``observation.state`` / ``action`` series from episode LRU caches."""
+    state_series: list[list[float | None]] = []
+    action_series: list[list[float | None]] = []
     clip_boundaries: list[int] = []
-    local_shards: dict[str, _CachedTelemetryShard] = {}
-    max_state_dim = 0
-    max_action_dim = 0
+    local_episodes: dict[tuple[str, int], _CachedEpisodeTelemetry] = {}
     cursor = 0
 
     for clip_idx, clip in enumerate(raw_clips):
@@ -583,7 +805,7 @@ def _load_curated_telemetry(
         if src_ep is None:
             continue
 
-        start_frame = int(clip["start_frame"])
+        start_frame = max(0, int(clip["start_frame"]))
         end_frame = int(clip["end_frame"])
         clip_len = max(0, end_frame - start_frame + 1)
         if clip_len <= 0:
@@ -592,37 +814,33 @@ def _load_curated_telemetry(
             clip_boundaries.append(cursor)
 
         rel_path = src_ep.data_relative_path
-        shard = local_shards.get(rel_path)
-        if shard is None:
-            shard = _get_or_load_telemetry_shard(dataset_root / rel_path)
-            local_shards[rel_path] = shard
+        src_ep_idx = int(src_ep.episode_index)
+        cache_key = (rel_path, src_ep_idx)
+        ep_tel = local_episodes.get(cache_key)
+        if ep_tel is None:
+            ep_tel = _get_or_load_episode_telemetry(dataset_root / rel_path, src_ep_idx)
+            local_episodes[cache_key] = ep_tel
 
-        ep_bucket = shard.by_episode_index.get(int(src_ep.episode_index))
-        if ep_bucket is not None:
-            ep_states, ep_actions, _, _ = ep_bucket
-            stop_frame = min(len(ep_states), start_frame + clip_len)
-            if start_frame < stop_frame:
-                sliced_states = ep_states[start_frame:stop_frame]
-                sliced_actions = ep_actions[start_frame:stop_frame]
-                for s_vec, a_vec in zip(sliced_states, sliced_actions):
-                    max_state_dim = max(max_state_dim, len(s_vec))
-                    max_action_dim = max(max_action_dim, len(a_vec))
-                    state_rows.append(s_vec)
-                    action_rows.append(a_vec)
-                missing_tail = clip_len - len(sliced_states)
-            else:
-                missing_tail = clip_len
-        else:
-            missing_tail = clip_len
+        stop_frame = min(ep_tel.frame_count, start_frame + clip_len)
+        if stop_frame < start_frame:
+            stop_frame = start_frame
 
-        for _ in range(missing_tail):
-            state_rows.append([])
-            action_rows.append([])
-
+        _append_clip_series(state_series, ep_tel.state_series, start_frame, stop_frame, clip_len, cursor)
+        _append_clip_series(action_series, ep_tel.action_series, start_frame, stop_frame, clip_len, cursor)
         cursor += clip_len
 
-    resolved_state_dim = max(max_state_dim, state_info.dimension if state_info else 0) if state_rows else 0
-    resolved_action_dim = max(max_action_dim, action_info.dimension if action_info else 0) if action_rows else 0
+    if cursor > 0:
+        resolved_state_dim = max(len(state_series), state_info.dimension if state_info else 0)
+        if resolved_state_dim > len(state_series):
+            state_series.extend([[None] * cursor for _ in range(resolved_state_dim - len(state_series))])
+        resolved_action_dim = max(len(action_series), action_info.dimension if action_info else 0)
+        if resolved_action_dim > len(action_series):
+            action_series.extend([[None] * cursor for _ in range(resolved_action_dim - len(action_series))])
+    else:
+        resolved_state_dim = 0
+        resolved_action_dim = 0
+        state_series = []
+        action_series = []
 
     return EpisodeTelemetryResponse(
         episode_id=episode_id,
@@ -631,8 +849,8 @@ def _load_curated_telemetry(
         clip_boundaries=clip_boundaries,
         state_axis_names=_build_axis_names(state_info, resolved_state_dim, "state"),
         action_axis_names=_build_axis_names(action_info, resolved_action_dim, "action"),
-        state_series=_transpose_series(state_rows, resolved_state_dim),
-        action_series=_transpose_series(action_rows, resolved_action_dim),
+        state_series=state_series,
+        action_series=action_series,
     )
 
 
@@ -858,8 +1076,9 @@ def get_episode_telemetry(
 def get_episode_detail(
     episode_id: str,
     session: Session | None = None,
+    include_preview: bool = True,
 ) -> CuratedEpisodeDetail | None:
-    """Return full curated episode metadata, resolved clips, Parquet preview, and history."""
+    """Return curated episode metadata, resolved clips, optional Parquet preview, and history."""
     try:
         curated_uuid = parse_curated_id(episode_id)
     except EditNotFoundError:
@@ -894,18 +1113,21 @@ def get_episode_detail(
         ce_is_deleted = bool(ce.is_deleted)
         raw_clips = list(ce.clips)
 
-    try:
-        dataset_root = resolve_dataset_root(dataset_root_path)
-    except ValueError:
-        return None
+    if include_preview:
+        try:
+            dataset_root = resolve_dataset_root(dataset_root_path)
+        except ValueError:
+            return None
 
-    parquet_columns, preview_rows = _get_cached_parquet_preview(
-        dataset_root=dataset_root,
-        episode_id=ce_id_str,
-        raw_clips=raw_clips,
-        source_by_id=source_by_id,
-        fps=dataset_fps,
-    )
+        parquet_columns, preview_rows = _get_cached_parquet_preview(
+            dataset_root=dataset_root,
+            episode_id=ce_id_str,
+            raw_clips=raw_clips,
+            source_by_id=source_by_id,
+            fps=dataset_fps,
+        )
+    else:
+        parquet_columns, preview_rows = [], []
     resolved_clips, clip_boundaries, is_trimmed = _resolve_clips_metadata(
         dataset_id=dataset_id,
         fps=dataset_fps,

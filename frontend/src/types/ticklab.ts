@@ -260,6 +260,31 @@ export interface ResolvedDatasetEpisodesResponse {
   episodes: ResolvedDatasetEpisodeItem[];
 }
 
+export interface PaginatedDatasetEpisodesResponse {
+  dataset_id: string;
+  robot_type: string | null;
+  fps: number;
+  video_stream_url_template: string;
+  cameras: CameraInfo[];
+  state_info: AxisGroupInfo | null;
+  action_info: AxisGroupInfo | null;
+  history: EditHistoryState;
+  total_count: number;
+  active_count: number;
+  deleted_count: number;
+  offset: number;
+  limit: number;
+  has_more: boolean;
+  episodes: EpisodeSummary[];
+  initial_episode_detail: EpisodeDetail | null;
+}
+
+export interface WorkspaceBootstrapResponse {
+  datasets: DatasetSummary[];
+  selected_dataset_id: string | null;
+  initial_page: PaginatedDatasetEpisodesResponse | null;
+}
+
 export interface ParquetPreviewResponse {
   episode_id: string;
   parquet_columns: ParquetColumnInfo[];
