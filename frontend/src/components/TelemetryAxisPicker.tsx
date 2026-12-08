@@ -22,11 +22,8 @@ export const TelemetryAxisPicker = memo(function TelemetryAxisPicker({
   onSelectAll,
   onClearAll,
 }: TelemetryAxisPickerProps) {
-  if (axes.length === 0) {
-    return null;
-  }
-
-  const allSelected = selectedSet.size >= axes.length;
+  const isDisabled = axes.length === 0;
+  const allSelected = !isDisabled && selectedSet.size >= axes.length;
   const noneSelected = selectedSet.size === 0;
 
   return (
@@ -36,8 +33,9 @@ export const TelemetryAxisPicker = memo(function TelemetryAxisPicker({
           <Button
             variant="outline"
             size="xs"
+            disabled={isDisabled}
             aria-label="Select telemetry graph axes"
-            className="h-6 gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+            className="h-6 min-w-[5.75rem] justify-between gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
           />
         }
       >
