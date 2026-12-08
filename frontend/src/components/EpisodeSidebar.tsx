@@ -1,7 +1,7 @@
 "use client";
 
 import { Download, GitMerge, Loader2, Search, Upload, X } from "lucide-react";
-import { memo } from "react";
+import { memo, useCallback, useEffect, useRef } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -29,6 +29,8 @@ interface EpisodeSidebarProps {
   onClose?: () => void;
   className?: string;
 }
+
+const SCROLL_EDGE_PADDING_PX = 8;
 
 function formatEpisodeNumber(index: number): string {
   return `#${String(index).padStart(2, "0")}`;
@@ -66,6 +68,40 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
   const visibleEpisodes = showDeleted
     ? episodes
     : episodes.filter((ep) => !ep.is_deleted);
+
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const rowElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  const registerRowElement = useCallback((episodeId: string, node: HTMLDivElement | null) => {
+    if (node) {
+      rowElementsRef.current.set(episodeId, node);
+    } else {
+      rowElementsRef.current.delete(episodeId);
+    }
+  }, []);
+
+  // Keep the active episode visible inside the sidebar list on keyboard/programmatic navigation
+  // without scrolling outer containers or snapping during merge checkbox toggles.
+  useEffect(() => {
+    if (!selectedEpisodeId || isLoadingEpisodes) {
+      return;
+    }
+    const container = listContainerRef.current;
+    const row = rowElementsRef.current.get(selectedEpisodeId);
+    if (!container || !row) {
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    if (containerRect.height <= 0) {
+      return;
+    }
+    const rowRect = row.getBoundingClientRect();
+    if (rowRect.top < containerRect.top + SCROLL_EDGE_PADDING_PX) {
+      container.scrollTop -= containerRect.top + SCROLL_EDGE_PADDING_PX - rowRect.top;
+    } else if (rowRect.bottom > containerRect.bottom - SCROLL_EDGE_PADDING_PX) {
+      container.scrollTop += rowRect.bottom - (containerRect.bottom - SCROLL_EDGE_PADDING_PX);
+    }
+  }, [selectedEpisodeId, isLoadingEpisodes, showDeleted, searchQuery, visibleEpisodes.length]);
 
   return (
     <aside
@@ -138,7 +174,7 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
       </div>
 
       {/* Episode list */}
-      <div className="flex-1 divide-y divide-slate-100 overflow-y-auto">
+      <div ref={listContainerRef} className="flex-1 divide-y divide-slate-100 overflow-y-auto">
         {isLoadingEpisodes ? (
           <div className="px-4 py-6 text-center text-xs text-slate-500">
             Loading...
@@ -160,6 +196,7 @@ export const EpisodeSidebar = memo(function EpisodeSidebar({
             return (
               <div
                 key={ep.id}
+                ref={(node) => registerRowElement(ep.id, node)}
                 className={`flex items-start gap-2.5 border-l-2 px-3 py-2.5 transition-colors ${rowStyle}`}
               >
                 <div className="pt-0.5">
