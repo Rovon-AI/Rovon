@@ -2,17 +2,23 @@
 
 import "uplot/dist/uPlot.min.css";
 import { Loader2 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type uPlot from "uplot";
+import { TelemetryAxisPicker } from "@/components/TelemetryAxisPicker";
+import { TelemetryValueStrip } from "@/components/TelemetryValueStrip";
 import { fetchEpisodeTelemetry, isAbortError } from "@/lib/api";
 import { clampNumber } from "@/lib/clipPlayback";
 import { LruCache } from "@/lib/lruCache";
 import type { PlaybackStore } from "@/lib/playbackStore";
+import {
+  extractTelemetryAxes,
+  formatTelemetryValue,
+  type TelemetryReadoutMode,
+  toggleDimensionSelection,
+} from "@/lib/telemetry";
 import type { EpisodeTelemetryResponse } from "@/types/ticklab";
 
 const TELEMETRY_CACHE_CAPACITY = 64;
-const STATE_STROKE_COLOR = "#2563eb";
-const ACTION_STROKE_COLOR = "#f97316";
 const PLAYHEAD_COLOR = "#ef4444";
 const BOUNDARY_COLOR = "#f59e0b";
 const DEFAULT_CHART_HEIGHT_PX = 96;
@@ -46,6 +52,9 @@ export const TelemetryGraph = memo(function TelemetryGraph({
   const boundariesRef = useRef<number[]>(clipBoundaries);
   const maxFrameRef = useRef<number>(Math.max(1, totalFrames - 1));
 
+  const stateValueNodesRef = useRef<Map<number, HTMLSpanElement>>(new Map());
+  const actionValueNodesRef = useRef<Map<number, HTMLSpanElement>>(new Map());
+
   boundariesRef.current = clipBoundaries;
 
   const cacheKey = episodeId ? `${episodeId}:${clipsSignature}` : "";
@@ -53,11 +62,75 @@ export const TelemetryGraph = memo(function TelemetryGraph({
   const [telemetry, setTelemetry] = useState<EpisodeTelemetryResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>("");
-  const [selectedDim, setSelectedDim] = useState<number>(0);
+  const [selectedDims, setSelectedDims] = useState<number[]>([0]);
+  const [readoutMode, setReadoutMode] = useState<TelemetryReadoutMode>("all");
+
+  const telemetryRef = useRef<EpisodeTelemetryResponse | null>(null);
+  telemetryRef.current = telemetry;
+
+  const registerStateNode = useCallback((dim: number, node: HTMLSpanElement | null) => {
+    if (node) {
+      stateValueNodesRef.current.set(dim, node);
+    } else {
+      stateValueNodesRef.current.delete(dim);
+    }
+  }, []);
+
+  const registerActionNode = useCallback((dim: number, node: HTMLSpanElement | null) => {
+    if (node) {
+      actionValueNodesRef.current.set(dim, node);
+    } else {
+      actionValueNodesRef.current.delete(dim);
+    }
+  }, []);
+
+  // Mutate numeric value spans directly on 60fps playhead ticks without triggering React renders.
+  const syncReadoutDom = useCallback((frame: number) => {
+    const currentTelemetry = telemetryRef.current;
+    if (!currentTelemetry || currentTelemetry.total_frames <= 0) {
+      stateValueNodesRef.current.forEach((node) => {
+        node.textContent = formatTelemetryValue(null);
+      });
+      actionValueNodesRef.current.forEach((node) => {
+        node.textContent = formatTelemetryValue(null);
+      });
+      return;
+    }
+
+    const maxFrame = Math.max(0, currentTelemetry.total_frames - 1);
+    const frameIndex = clampNumber(Math.round(frame), 0, maxFrame);
+
+    stateValueNodesRef.current.forEach((node, dim) => {
+      const value = currentTelemetry.state_series[dim]?.[frameIndex];
+      node.textContent = formatTelemetryValue(value);
+    });
+    actionValueNodesRef.current.forEach((node, dim) => {
+      const value = currentTelemetry.action_series[dim]?.[frameIndex];
+      node.textContent = formatTelemetryValue(value);
+    });
+  }, []);
+
+  const destroyPlot = useCallback(() => {
+    resizeObserverRef.current?.disconnect();
+    resizeObserverRef.current = null;
+    pointerCleanupRef.current?.();
+    pointerCleanupRef.current = null;
+    if (plotRef.current) {
+      plotRef.current.destroy();
+      plotRef.current = null;
+    }
+    mountedSeriesKeyRef.current = "";
+  }, []);
 
   // Pull from client LRU cache or fetch on demand with immediate AbortController cleanup.
   useEffect(() => {
-    if (!visible || !episodeId || !cacheKey) {
+    if (!episodeId || !cacheKey) {
+      setTelemetry(null);
+      setErrorMessage("");
+      setIsLoading(false);
+      return;
+    }
+    if (!visible) {
       setIsLoading(false);
       return;
     }
@@ -96,63 +169,68 @@ export const TelemetryGraph = memo(function TelemetryGraph({
     };
   }, [visible, episodeId, cacheKey]);
 
-  const axisCount = useMemo(() => {
-    if (!telemetry) {
-      return 0;
-    }
-    return Math.max(
-      telemetry.state_axis_names.length,
-      telemetry.action_axis_names.length,
-      telemetry.state_series.length,
-      telemetry.action_series.length,
-    );
-  }, [telemetry]);
-
-  const activeDim = axisCount > 0 ? clampNumber(selectedDim, 0, axisCount - 1) : 0;
+  const axes = useMemo(() => extractTelemetryAxes(telemetry), [telemetry]);
+  const axisCount = axes.length;
+  const selectedSet = useMemo(() => new Set(selectedDims), [selectedDims]);
 
   useEffect(() => {
-    if (axisCount > 0 && selectedDim >= axisCount) {
-      setSelectedDim(0);
+    if (axisCount <= 0) {
+      return;
     }
-  }, [axisCount, selectedDim]);
+    setSelectedDims((prev) => {
+      const valid = prev.filter((dim) => dim >= 0 && dim < axisCount);
+      if (valid.length === prev.length) {
+        return prev;
+      }
+      return valid.length > 0 ? valid : [0];
+    });
+  }, [axisCount]);
+
+  const plottedAxes = useMemo(
+    () => axes.filter((axis) => selectedSet.has(axis.index) && (axis.hasState || axis.hasAction)),
+    [axes, selectedSet],
+  );
+  const readoutAxes = useMemo(
+    () => (readoutMode === "all" ? axes : axes.filter((axis) => selectedSet.has(axis.index))),
+    [axes, readoutMode, selectedSet],
+  );
+  const hasAnyState = useMemo(() => axes.some((axis) => axis.hasState), [axes]);
+  const hasAnyAction = useMemo(() => axes.some((axis) => axis.hasAction), [axes]);
+
+  const handleToggleAxis = useCallback((dim: number) => {
+    setSelectedDims((prev) => toggleDimensionSelection(prev, dim));
+  }, []);
+
+  const handleSelectAllAxes = useCallback(() => {
+    setSelectedDims(axes.map((axis) => axis.index));
+  }, [axes]);
+
+  const handleClearAllAxes = useCallback(() => {
+    setSelectedDims([]);
+  }, []);
 
   // Tear down uPlot instance only when hidden or unmounted (reused across episodes via setData).
   useEffect(() => {
-    if (visible) {
-      return;
+    if (!visible) {
+      destroyPlot();
     }
-    resizeObserverRef.current?.disconnect();
-    resizeObserverRef.current = null;
-    pointerCleanupRef.current?.();
-    pointerCleanupRef.current = null;
-    if (plotRef.current) {
-      plotRef.current.destroy();
-      plotRef.current = null;
-    }
-    mountedSeriesKeyRef.current = "";
-  }, [visible]);
+  }, [visible, destroyPlot]);
 
   useEffect(() => {
     return () => {
-      resizeObserverRef.current?.disconnect();
-      resizeObserverRef.current = null;
-      pointerCleanupRef.current?.();
-      pointerCleanupRef.current = null;
-      if (plotRef.current) {
-        plotRef.current.destroy();
-        plotRef.current = null;
-      }
-      mountedSeriesKeyRef.current = "";
+      destroyPlot();
     };
-  }, []);
+  }, [destroyPlot]);
 
-  // Reuse existing uPlot instance with setData()/setScale() across episode & axis changes.
+  // Reuse existing uPlot instance with setData()/setScale() across episode changes;
+  // recreate series cleanly when the plotted axis subset changes.
   useEffect(() => {
     if (!visible) {
       return;
     }
     const container = containerRef.current;
-    if (!container || !telemetry || telemetry.total_frames <= 0 || axisCount === 0) {
+    if (!container || !telemetry || telemetry.total_frames <= 0 || plottedAxes.length === 0) {
+      destroyPlot();
       return;
     }
 
@@ -163,42 +241,51 @@ export const TelemetryGraph = memo(function TelemetryGraph({
     boundariesRef.current = telemetry.clip_boundaries;
 
     const xValues = Array.from({ length: frameCount }, (_, idx) => idx);
-    const stateValues = telemetry.state_series[activeDim] ?? null;
-    const actionValues = telemetry.action_series[activeDim] ?? null;
+    const seriesConfig: uPlot.Series[] = [{}];
+    const alignedData: uPlot.AlignedData = [xValues];
+    const keyParts: string[] = [];
 
-    const hasState = Boolean(stateValues && stateValues.length > 0);
-    const hasAction = Boolean(actionValues && actionValues.length > 0);
-    if (!hasState && !hasAction) {
+    for (const axis of plottedAxes) {
+      const stateValues = axis.hasState ? telemetry.state_series[axis.index] : null;
+      const actionValues = axis.hasAction ? telemetry.action_series[axis.index] : null;
+      const hasS = Boolean(stateValues && stateValues.length > 0);
+      const hasA = Boolean(actionValues && actionValues.length > 0);
+
+      if (hasS && stateValues) {
+        seriesConfig.push({
+          label: `${axis.label} (state)`,
+          stroke: axis.color,
+          width: 1.75,
+          spanGaps: true,
+          points: { show: false },
+        });
+        alignedData.push(stateValues);
+      }
+
+      if (hasA && actionValues) {
+        seriesConfig.push({
+          label: `${axis.label} (action)`,
+          stroke: axis.color,
+          width: 1.5,
+          dash: [5, 3],
+          alpha: 0.78,
+          spanGaps: true,
+          points: { show: false },
+        });
+        alignedData.push(actionValues);
+      }
+
+      if (hasS || hasA) {
+        keyParts.push(`${axis.index}:${hasS ? "s" : ""}${hasA ? "a" : ""}`);
+      }
+    }
+
+    if (alignedData.length <= 1) {
+      destroyPlot();
       return;
     }
 
-    const seriesKey = `${hasState ? "s" : ""}:${hasAction ? "a" : ""}`;
-    const seriesConfig: uPlot.Series[] = [{}];
-    const alignedData: uPlot.AlignedData = [xValues];
-
-    if (hasState && stateValues) {
-      seriesConfig.push({
-        label: "state",
-        stroke: STATE_STROKE_COLOR,
-        width: 1.5,
-        spanGaps: true,
-        points: { show: false },
-      });
-      alignedData.push(stateValues);
-    }
-
-    if (hasAction && actionValues) {
-      seriesConfig.push({
-        label: "action",
-        stroke: ACTION_STROKE_COLOR,
-        width: 1.5,
-        dash: [5, 3],
-        spanGaps: true,
-        points: { show: false },
-      });
-      alignedData.push(actionValues);
-    }
-
+    const seriesKey = keyParts.join(",");
     if (plotRef.current && mountedSeriesKeyRef.current === seriesKey) {
       plotRef.current.setData(alignedData, true);
       plotRef.current.setScale("x", { min: 0, max: xMax });
@@ -206,15 +293,7 @@ export const TelemetryGraph = memo(function TelemetryGraph({
     }
 
     // Schema changed or initial mount: create one uPlot instance cleanly.
-    resizeObserverRef.current?.disconnect();
-    resizeObserverRef.current = null;
-    pointerCleanupRef.current?.();
-    pointerCleanupRef.current = null;
-    if (plotRef.current) {
-      plotRef.current.destroy();
-      plotRef.current = null;
-    }
-    mountedSeriesKeyRef.current = "";
+    destroyPlot();
 
     let cancelled = false;
 
@@ -385,9 +464,17 @@ export const TelemetryGraph = memo(function TelemetryGraph({
     return () => {
       cancelled = true;
     };
-  }, [visible, telemetry, activeDim, axisCount, playbackStore]);
+  }, [visible, telemetry, plottedAxes, playbackStore, destroyPlot]);
 
-  // 60fps canvas playhead redraw driven directly by PlaybackStore (zero React re-renders).
+  // Immediately populate readout spans whenever telemetry or readout filter changes while paused.
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
+    syncReadoutDom(playbackStore.getCurrentFrame());
+  }, [visible, telemetry, readoutAxes, syncReadoutDom, playbackStore]);
+
+  // 60fps canvas playhead & numeric readout updates driven directly by PlaybackStore.
   useEffect(() => {
     if (!visible) {
       return;
@@ -395,14 +482,23 @@ export const TelemetryGraph = memo(function TelemetryGraph({
     return playbackStore.subscribeFrame((frame) => {
       playheadFrameRef.current = frame;
       plotRef.current?.redraw(false, false);
+      syncReadoutDom(frame);
     });
-  }, [visible, playbackStore]);
+  }, [visible, playbackStore, syncReadoutDom]);
 
   if (!visible) {
     return null;
   }
 
-  const showEmptyOverlay = axisCount === 0 && !isLoading;
+  const emptyMessage = isLoading
+    ? ""
+    : axisCount === 0
+      ? episodeId
+        ? "No state / action telemetry available"
+        : "Select an episode"
+      : plottedAxes.length === 0
+        ? "Select one or more axes to plot"
+        : "";
 
   return (
     <section
@@ -412,14 +508,18 @@ export const TelemetryGraph = memo(function TelemetryGraph({
       <div className="flex h-8 items-center justify-between gap-2 border-b border-slate-100 px-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-3 text-xs">
           <span className="font-semibold tracking-tight text-slate-700">Telemetry</span>
-          <span className="flex items-center gap-1 text-[11px] text-slate-500">
-            <span className="inline-block h-0.5 w-3 bg-blue-600" />
-            <span>state</span>
-          </span>
-          <span className="flex items-center gap-1 text-[11px] text-slate-500">
-            <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-orange-500" />
-            <span>action</span>
-          </span>
+          {hasAnyState && (
+            <span className="hidden items-center gap-1 text-[11px] text-slate-500 sm:flex">
+              <span className="inline-block h-0.5 w-3 bg-slate-600" />
+              <span>state</span>
+            </span>
+          )}
+          {hasAnyAction && (
+            <span className="hidden items-center gap-1 text-[11px] text-slate-500 sm:flex">
+              <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-slate-400" />
+              <span>action</span>
+            </span>
+          )}
           {isLoading && <Loader2 className="h-3 w-3 animate-spin text-slate-400" />}
         </div>
 
@@ -429,33 +529,67 @@ export const TelemetryGraph = memo(function TelemetryGraph({
               {errorMessage}
             </span>
           )}
+
           {axisCount > 0 && (
-            <select
-              aria-label="Telemetry axis selector"
-              value={activeDim}
-              onChange={(event) => setSelectedDim(Number(event.target.value))}
-              className="h-6 max-w-44 cursor-pointer truncate rounded border border-slate-200 bg-slate-50 px-1.5 font-mono text-[11px] text-slate-700 outline-none hover:bg-slate-100"
-            >
-              {Array.from({ length: axisCount }).map((_, idx) => {
-                const stateLabel = telemetry?.state_axis_names[idx];
-                const actionLabel = telemetry?.action_axis_names[idx];
-                const label = stateLabel ?? actionLabel ?? `axis_${idx}`;
-                return (
-                  <option key={idx} value={idx}>
-                    [{idx}] {label}
-                  </option>
-                );
-              })}
-            </select>
+            <>
+              <div
+                role="group"
+                aria-label="Live value display scope"
+                className="inline-flex h-6 items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px]"
+              >
+                <button
+                  type="button"
+                  onClick={() => setReadoutMode("all")}
+                  aria-pressed={readoutMode === "all"}
+                  title="すべての次元の現在値を表示"
+                  className={`cursor-pointer rounded px-1.5 py-0.5 leading-none transition-colors ${
+                    readoutMode === "all"
+                      ? "bg-white font-medium text-slate-900 shadow-xs"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReadoutMode("plotted")}
+                  aria-pressed={readoutMode === "plotted"}
+                  title="グラフ表示中の軸の現在値のみ表示"
+                  className={`cursor-pointer rounded px-1.5 py-0.5 leading-none transition-colors ${
+                    readoutMode === "plotted"
+                      ? "bg-white font-medium text-slate-900 shadow-xs"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  Graph
+                </button>
+              </div>
+
+              <TelemetryAxisPicker
+                axes={axes}
+                selectedSet={selectedSet}
+                onToggleAxis={handleToggleAxis}
+                onSelectAll={handleSelectAllAxes}
+                onClearAll={handleClearAllAxes}
+              />
+            </>
           )}
         </div>
       </div>
 
+      <TelemetryValueStrip
+        axes={readoutAxes}
+        plottedSet={selectedSet}
+        onToggleAxis={handleToggleAxis}
+        onRegisterStateNode={registerStateNode}
+        onRegisterActionNode={registerActionNode}
+      />
+
       <div className="relative h-24 w-full min-w-0 overflow-hidden sm:h-28">
         <div ref={containerRef} className="h-full w-full min-w-0 overflow-hidden" />
-        {showEmptyOverlay && (
+        {emptyMessage && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white text-xs text-slate-400">
-            {episodeId ? "No state / action telemetry available" : "Select an episode"}
+            {emptyMessage}
           </div>
         )}
       </div>
