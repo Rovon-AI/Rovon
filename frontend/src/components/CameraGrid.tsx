@@ -209,7 +209,7 @@ export const CameraGrid = memo(function CameraGrid({
 }: CameraGridProps) {
   if (isLoadingMetadata) {
     return (
-      <div className="flex flex-1 min-h-0 flex-col items-center overflow-y-auto bg-slate-50 p-2.5 sm:p-4 lg:p-6">
+      <div className="flex flex-1 min-h-0 flex-col items-center overflow-y-auto bg-slate-50 p-2.5 [scrollbar-gutter:stable] sm:p-4 lg:p-6">
         <div className={`${getGridContainerClass(SKELETON_PLACEHOLDER_COUNT)} my-auto`}>
           {Array.from({ length: SKELETON_PLACEHOLDER_COUNT }).map((_, idx) => (
             <div
@@ -245,7 +245,7 @@ export const CameraGrid = memo(function CameraGrid({
   );
 
   return (
-    <div className="relative flex flex-1 min-h-0 flex-col items-center overflow-y-auto bg-slate-50 p-2.5 sm:p-4 lg:p-6">
+    <div className="relative flex flex-1 min-h-0 flex-col items-center overflow-y-auto bg-slate-50 p-2.5 [scrollbar-gutter:stable] sm:p-4 lg:p-6">
       {isWaitingForSyncBarrier && (
         <div className="absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-3 py-1 text-xs font-medium text-slate-700 shadow-sm sm:right-4 sm:top-4">
           <Loader2 className="h-3 w-3 animate-spin text-blue-600" />

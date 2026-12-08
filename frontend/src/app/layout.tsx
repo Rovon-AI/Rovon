@@ -23,7 +23,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
     <html lang="ja" suppressHydrationWarning>
       <body
         suppressHydrationWarning
-        className="overflow-x-hidden bg-slate-50 text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900"
+        className="overflow-hidden bg-slate-50 text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900"
       >
         {children}
       </body>

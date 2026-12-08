@@ -585,17 +585,17 @@ export default function TickLabWorkspacePage() {
           setHasMoreEpisodes(false);
         }
         bootstrapCompletedRef.current = true;
+        setIsLoadingDataset(false);
       })
       .catch((err) => {
-        if (!controller.signal.aborted && !isAbortError(err)) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        if (!isAbortError(err)) {
           setErrorMessage(err instanceof Error ? err.message : "Failed to load datasets");
         }
         bootstrapCompletedRef.current = true;
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setIsLoadingDataset(false);
-        }
+        setIsLoadingDataset(false);
       });
 
     return () => {
@@ -1427,7 +1427,7 @@ export default function TickLabWorkspacePage() {
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {showLeftPane && (
-          <div className="hidden lg:flex lg:shrink-0">
+          <div className="hidden lg:flex lg:w-64 lg:shrink-0">
             <EpisodeSidebar
               {...sharedSidebarProps}
               onSelectEpisode={handleSelectEpisodeDesktop}
@@ -1436,7 +1436,7 @@ export default function TickLabWorkspacePage() {
           </div>
         )}
 
-        <main className="flex min-w-0 flex-1 flex-col bg-slate-50">
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-slate-50">
           <CameraGrid
             datasetId={selectedDatasetId}
             datasetCameras={datasetCameras}
@@ -1474,7 +1474,7 @@ export default function TickLabWorkspacePage() {
         </main>
 
         {showRightPane && (
-          <div className="hidden lg:flex lg:shrink-0">
+          <div className="hidden lg:flex lg:w-80 lg:shrink-0">
             <InspectorPane {...sharedInspectorProps} />
           </div>
         )}

@@ -177,7 +177,7 @@ export const TimelineControls = memo(function TimelineControls({
 
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 md:grid md:grid-cols-[1fr_auto_1fr] md:items-center md:gap-3">
           {/* Left (desktop) / Row 2 (mobile): Playback transport + spaced curation edit icon toolbar */}
-          <div className="order-3 flex w-full items-center justify-between sm:justify-start md:order-1 md:w-auto">
+          <div className="order-3 flex w-full items-center justify-between sm:justify-start md:order-1 md:w-auto md:justify-self-start">
             <div className="flex items-center gap-1 sm:gap-1.5">
               <Button
                 ref={stepBackBtnRef}
@@ -297,14 +297,14 @@ export const TimelineControls = memo(function TimelineControls({
           </div>
 
           {/* Center (desktop) / Row 1 left (mobile): Directly-mutated 60fps counters */}
-          <div className="order-1 flex items-center gap-2 font-mono text-[11px] tabular-nums text-slate-600 sm:gap-3 sm:text-xs md:order-2 md:justify-center md:gap-4">
+          <div className="order-1 flex items-center gap-2 whitespace-nowrap font-mono text-[11px] tabular-nums text-slate-600 sm:gap-3 sm:text-xs md:order-2 md:justify-center md:gap-4">
             <span ref={frameLabelRef}>{formatFrameLabel(0, totalFrames)}</span>
             <span className="text-slate-300">|</span>
             <span ref={secondsLabelRef}>{formatSecondsPair(0, totalFrames, fps)}</span>
           </div>
 
           {/* Right (desktop) / Row 1 right (mobile): Telemetry graph toggle + Speed selector */}
-          <div className="order-2 flex items-center justify-end gap-1.5 md:order-3">
+          <div className="order-2 flex items-center justify-end gap-1.5 md:order-3 md:justify-self-end">
             <Tooltip>
               <TooltipTrigger render={<span className="inline-flex" />}>
                 <Button

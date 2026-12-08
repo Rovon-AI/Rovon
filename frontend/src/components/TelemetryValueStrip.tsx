@@ -6,6 +6,7 @@ import { TELEMETRY_EMPTY_VALUE, type TelemetryAxisMeta } from "@/lib/telemetry";
 interface TelemetryValueStripProps {
   axes: readonly TelemetryAxisMeta[];
   plottedSet: ReadonlySet<number>;
+  isLoading?: boolean;
   onToggleAxis: (dim: number) => void;
   onRegisterStateNode: (dim: number, node: HTMLSpanElement | null) => void;
   onRegisterActionNode: (dim: number, node: HTMLSpanElement | null) => void;
@@ -14,82 +15,85 @@ interface TelemetryValueStripProps {
 export const TelemetryValueStrip = memo(function TelemetryValueStrip({
   axes,
   plottedSet,
+  isLoading = false,
   onToggleAxis,
   onRegisterStateNode,
   onRegisterActionNode,
 }: TelemetryValueStripProps) {
-  if (axes.length === 0) {
-    return null;
-  }
-
   return (
     <div
       aria-label="Live telemetry values at playhead"
-      className="max-h-24 shrink-0 overflow-y-auto border-b border-slate-100 bg-slate-50/50 px-3 py-1.5 sm:px-4"
+      className="h-[52px] shrink-0 overflow-x-auto overflow-y-hidden border-b border-slate-100 bg-slate-50/50 px-3 sm:px-4"
     >
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
-        {axes.map((axis) => {
-          const isPlotted = plottedSet.has(axis.index);
-          const minWidthClass =
-            axis.hasState && axis.hasAction ? "min-w-[6.75rem]" : "min-w-[4.25rem]";
-          return (
-            <button
-              key={axis.index}
-              type="button"
-              onClick={() => onToggleAxis(axis.index)}
-              aria-pressed={isPlotted}
-              title={
-                isPlotted
-                  ? `${axis.label} をグラフから非表示`
-                  : `${axis.label} をグラフに表示`
-              }
-              className={`group cursor-pointer rounded px-1.5 py-0.5 text-left transition-colors hover:bg-slate-200/50 ${minWidthClass}`}
-            >
-              <span className="flex items-center gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className="h-1.5 w-1.5 shrink-0 rounded-full transition-colors"
-                  style={{ backgroundColor: isPlotted ? axis.color : "#cbd5e1" }}
-                />
-                <span
-                  className={`max-w-28 truncate text-[10px] leading-tight ${
-                    isPlotted
-                      ? "font-medium text-slate-700"
-                      : "text-slate-400 group-hover:text-slate-600"
-                  }`}
-                >
-                  {axis.label}
+      <div className="flex h-full flex-nowrap items-center gap-x-2">
+        {axes.length === 0 ? (
+          <span className="text-[11px] text-slate-400">
+            {isLoading ? "Loading values..." : "No live values"}
+          </span>
+        ) : (
+          axes.map((axis) => {
+            const isPlotted = plottedSet.has(axis.index);
+            const minWidthClass =
+              axis.hasState && axis.hasAction ? "min-w-[6.75rem]" : "min-w-[4.25rem]";
+            return (
+              <button
+                key={axis.index}
+                type="button"
+                onClick={() => onToggleAxis(axis.index)}
+                aria-pressed={isPlotted}
+                title={
+                  isPlotted
+                    ? `${axis.label} をグラフから非表示`
+                    : `${axis.label} をグラフに表示`
+                }
+                className={`group shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-left transition-colors hover:bg-slate-200/50 ${minWidthClass}`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full transition-colors"
+                    style={{ backgroundColor: isPlotted ? axis.color : "#cbd5e1" }}
+                  />
+                  <span
+                    className={`max-w-28 truncate text-[10px] leading-tight ${
+                      isPlotted
+                        ? "font-medium text-slate-700"
+                        : "text-slate-400 group-hover:text-slate-600"
+                    }`}
+                  >
+                    {axis.label}
+                  </span>
                 </span>
-              </span>
 
-              {(axis.hasState || axis.hasAction) && (
-                <span className="mt-0.5 flex items-center gap-1 pl-3 font-mono text-[11px] leading-tight tabular-nums">
-                  {axis.hasState && (
-                    <span
-                      ref={(node) => onRegisterStateNode(axis.index, node)}
-                      className={isPlotted ? "text-slate-900" : "text-slate-600"}
-                    >
-                      {TELEMETRY_EMPTY_VALUE}
-                    </span>
-                  )}
-                  {axis.hasState && axis.hasAction && (
-                    <span aria-hidden="true" className="text-slate-300">
-                      /
-                    </span>
-                  )}
-                  {axis.hasAction && (
-                    <span
-                      ref={(node) => onRegisterActionNode(axis.index, node)}
-                      className="text-slate-400"
-                    >
-                      {TELEMETRY_EMPTY_VALUE}
-                    </span>
-                  )}
-                </span>
-              )}
-            </button>
-          );
-        })}
+                {(axis.hasState || axis.hasAction) && (
+                  <span className="mt-0.5 flex items-center gap-1 pl-3 font-mono text-[11px] leading-tight tabular-nums">
+                    {axis.hasState && (
+                      <span
+                        ref={(node) => onRegisterStateNode(axis.index, node)}
+                        className={isPlotted ? "text-slate-900" : "text-slate-600"}
+                      >
+                        {TELEMETRY_EMPTY_VALUE}
+                      </span>
+                    )}
+                    {axis.hasState && axis.hasAction && (
+                      <span aria-hidden="true" className="text-slate-300">
+                        /
+                      </span>
+                    )}
+                    {axis.hasAction && (
+                      <span
+                        ref={(node) => onRegisterActionNode(axis.index, node)}
+                        className="text-slate-400"
+                      >
+                        {TELEMETRY_EMPTY_VALUE}
+                      </span>
+                    )}
+                  </span>
+                )}
+              </button>
+            );
+          })
+        )}
       </div>
     </div>
   );
