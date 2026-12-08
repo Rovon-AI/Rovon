@@ -371,7 +371,7 @@ function EpisodeSidebarInner({
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto"
+        className="flex-1 overflow-y-auto [scrollbar-gutter:stable]"
       >
         {isLoadingEpisodes ? (
           <div className="px-4 py-6 text-center text-xs text-slate-500">

@@ -156,16 +156,17 @@ function HeaderBarInner({
         )}
       </div>
 
-      {/* Right: Error notice, Undo/Redo, Rescan, Help, Settings, Panel toggles */}
+      {/* Right: Error notice (isolated sibling so button bar never shifts), Undo/Redo, Rescan, Help, Settings, Panel toggles */}
+      {errorMessage && (
+        <span
+          title={errorMessage}
+          className="ml-auto hidden max-w-xs min-w-0 truncate rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs text-rose-700 md:inline-block"
+        >
+          {errorMessage}
+        </span>
+      )}
+
       <div className="flex shrink-0 items-center gap-1 sm:gap-1.5 md:gap-2">
-        {errorMessage && (
-          <span
-            title={errorMessage}
-            className="hidden max-w-xs truncate rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs text-rose-700 md:inline-block"
-          >
-            {errorMessage}
-          </span>
-        )}
 
         <div className="flex items-center gap-1 border-r border-slate-200 pr-1.5 sm:pr-2">
           <Button
@@ -208,7 +209,7 @@ function HeaderBarInner({
           disabled={isScanning}
           title={isScanning ? "Rescanning..." : "Rescan datasets"}
           aria-label={isScanning ? "Rescanning datasets" : "Rescan datasets"}
-          className="h-8 border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:bg-slate-100 sm:px-2.5"
+          className="h-8 border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:bg-slate-100 sm:min-w-[5.5rem] sm:px-2.5"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? "animate-spin" : ""}`} />
           <span className="hidden sm:inline">{isScanning ? "Rescanning..." : "Rescan"}</span>
