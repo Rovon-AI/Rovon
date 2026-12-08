@@ -16,8 +16,8 @@ It provides fast indexing for local **LeRobot v3.0+** datasets, 60fps synchroniz
 - **Reference-Separated LeRobot v3.0+ Loader**: Reads metadata, time-series data, and concatenated camera MP4 shards directly using standard Parquet, MP4, and JSON specifications—without depending on `lerobot` or `torch`.
 - **Two-Layer Non-Destructive Curation on PostgreSQL**: Separates immutable source episode metadata from curated edit states (Trim / Split / Merge / Soft Delete). Re-scanning datasets preserves all existing edits and history.
 - **Zero-Latency Switching & 60fps Synchronized Playback**:
-  - Pre-resolves all episode boundaries per dataset for instant episode switching and client-side filtering (including rapid arrow-key navigation).
-  - Reuses camera video elements with HTTP Range streaming and multi-clip synchronization barriers for smooth playback.
+  - Loads workspace datasets and paginated episode slices (`200` per page) in a single bootstrap request with SQL-aggregated dataset counts, virtualized sidebar rendering, and neighbor prefetching—keeping DOM size constant and arrow-key navigation responsive even at 10,000–100,000 episodes.
+  - Reuses camera video elements with HTTP Range streaming (`preload="metadata"`) and multi-clip synchronization barriers for smooth playback.
 - **Responsive 3-Pane Robotics Inspection UI** (Desktop 3-pane layout & mobile/tablet slide-over drawers):
   - **Header**: Dataset switcher, Undo / Redo (up to 30 steps), dataset rescan, keyboard shortcut reference, and playback settings (autoplay on select, show deleted episodes, delete confirmation).
   - **Left Pane (Episode List & Import)**: LeRobot v3.0+ ZIP archive upload import (with archive security validation and automatic indexing), clean ZIP export, instant search filter, and multi-episode selection for merging.

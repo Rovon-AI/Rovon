@@ -58,6 +58,7 @@ from .models import (
     ImportDatasetResult,
     LocalImportRequest,
     MergeEpisodesRequest,
+    PaginatedDatasetEpisodesResponse,
     ParquetPreviewResponse,
     ReorderClipsRequest,
     ResolvedDatasetEpisodesResponse,
@@ -66,14 +67,19 @@ from .models import (
     TrimEpisodeRequest,
     UnmergeClipRequest,
     UpdateTaskRequest,
+    WorkspaceBootstrapResponse,
 )
 from .scanner import scan_datasets
 from .services import (
+    DEFAULT_EPISODE_PAGE_LIMIT,
+    MAX_EPISODE_PAGE_LIMIT,
     get_episode_detail,
     get_episode_parquet_preview,
     get_episode_telemetry,
+    get_workspace_bootstrap,
     list_datasets,
     list_episodes,
+    list_paginated_dataset_episodes,
     list_resolved_dataset_episodes,
     resolve_dataset_video_path,
     resolve_episode_video_path,
@@ -161,6 +167,22 @@ async def _index_staged_dataset(
 def post_scan(db: Session = Depends(get_db)) -> ScanResult:
     """Scan local datasets directory and synchronize PostgreSQL index."""
     return scan_datasets(session=db)
+
+
+@router.get("/workspace/bootstrap", response_model=WorkspaceBootstrapResponse)
+def get_bootstrap_workspace(
+    dataset_id: str | None = Query(default=None),
+    limit: int = Query(default=DEFAULT_EPISODE_PAGE_LIMIT, ge=1, le=MAX_EPISODE_PAGE_LIMIT),
+    include_deleted: bool = Query(default=True),
+    db: Session = Depends(get_db),
+) -> WorkspaceBootstrapResponse:
+    """Fetch datasets, initial episode page, and first episode playback metadata in one roundtrip."""
+    return get_workspace_bootstrap(
+        dataset_id=dataset_id,
+        limit=limit,
+        include_deleted=include_deleted,
+        session=db,
+    )
 
 
 @router.get("/datasets", response_model=list[DatasetSummary])
@@ -276,6 +298,34 @@ def get_dataset_episodes(
 
 
 @router.get(
+    "/datasets/{dataset_id}/episodes/page",
+    response_model=PaginatedDatasetEpisodesResponse,
+)
+def get_paginated_dataset_episodes(
+    dataset_id: str,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=DEFAULT_EPISODE_PAGE_LIMIT, ge=1, le=MAX_EPISODE_PAGE_LIMIT),
+    q: str | None = Query(default=None, description="Optional filter on task text or episode index"),
+    include_deleted: bool = Query(default=True),
+    include_first_playback: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> PaginatedDatasetEpisodesResponse:
+    """Fetch a paginated slice of curated episodes with server-side filtering."""
+    payload = list_paginated_dataset_episodes(
+        dataset_id=dataset_id,
+        offset=offset,
+        limit=limit,
+        query=q,
+        include_deleted=include_deleted,
+        include_first_playback=include_first_playback,
+        session=db,
+    )
+    if payload is None:
+        raise HTTPException(status_code=404, detail=f"Dataset '{dataset_id}' not found")
+    return payload
+
+
+@router.get(
     "/datasets/{dataset_id}/episodes/resolved",
     response_model=ResolvedDatasetEpisodesResponse,
 )
@@ -303,9 +353,13 @@ def get_dataset_history(
 
 
 def _attach_episode_detail(result: EditMutationResult, db: Session) -> EditMutationResult:
-    """Populate ``episode_detail`` in-band so the frontend can merge edits without extra round-trips."""
+    """Populate ``episode_detail`` in-band without Parquet preview I/O for fast edit roundtrips."""
     if result.selected_episode_id:
-        result.episode_detail = get_episode_detail(result.selected_episode_id, session=db)
+        result.episode_detail = get_episode_detail(
+            result.selected_episode_id,
+            session=db,
+            include_preview=False,
+        )
     return result
 
 
@@ -363,10 +417,11 @@ def post_redo_edit(
 @router.get("/episodes/{episode_id}", response_model=CuratedEpisodeDetail)
 def get_episode(
     episode_id: str,
+    include_preview: bool = Query(default=True),
     db: Session = Depends(get_db),
 ) -> CuratedEpisodeDetail:
-    """Fetch curated episode metadata, resolved clips, Parquet preview, and history."""
-    detail = get_episode_detail(episode_id, session=db)
+    """Fetch curated episode metadata, resolved clips, optional Parquet preview, and history."""
+    detail = get_episode_detail(episode_id, session=db, include_preview=include_preview)
     if detail is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
     return detail

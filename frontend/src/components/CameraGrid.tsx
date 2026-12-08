@@ -181,9 +181,10 @@ const CameraVideoTile = memo(function CameraVideoTile({
       </div>
 
       <div className="relative flex aspect-video items-center justify-center bg-slate-900">
+        {/* Why preload="metadata": avoids competing multi-camera full-shard downloads at startup so LCP renders first. */}
         <video
           ref={videoRef}
-          preload="auto"
+          preload="metadata"
           playsInline
           muted
           onLoadedMetadata={handleLoadedMetadata}
