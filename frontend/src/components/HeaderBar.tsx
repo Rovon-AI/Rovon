@@ -9,6 +9,7 @@ import {
   Settings,
   Undo2,
 } from "lucide-react";
+import { memo } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -61,7 +62,7 @@ const KEYBOARD_SHORTCUT_ITEMS: ReadonlyArray<{ keys: string; action: string }> =
   { keys: "Ctrl + Y / ⌘⇧Z", action: "Redo curation edit" },
 ];
 
-export function HeaderBar({
+function HeaderBarInner({
   datasets,
   selectedDatasetId,
   selectedEpisodeIndex,
@@ -349,3 +350,6 @@ export function HeaderBar({
     </header>
   );
 }
+
+export const HeaderBar = memo(HeaderBarInner);
+HeaderBar.displayName = "HeaderBar";

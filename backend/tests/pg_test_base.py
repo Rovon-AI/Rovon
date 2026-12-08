@@ -8,7 +8,7 @@ from collections.abc import Iterator
 
 from sqlalchemy.orm import Session
 
-from ticklab_server.database import get_db, get_engine, init_db
+from ticklab_server.database import dispose_engine, get_db, get_engine, init_db
 from ticklab_server.main import app
 
 
@@ -23,15 +23,16 @@ async def asgi_request(
         (key.lower().encode("latin-1"), val.encode("latin-1"))
         for key, val in (headers or {}).items()
     ]
+    path_only, _, query_str = path.partition("?")
     scope = {
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": "2.3"},
         "http_version": "1.1",
         "method": method,
         "scheme": "http",
-        "path": path,
-        "raw_path": path.encode("ascii"),
-        "query_string": b"",
+        "path": path_only,
+        "raw_path": path_only.encode("ascii"),
+        "query_string": query_str.encode("ascii"),
         "root_path": "",
         "headers": raw_headers,
         "client": ("127.0.0.1", 12345),
@@ -86,6 +87,13 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
         super().setUpClass()
         init_db()
 
+    @classmethod
+    def tearDownClass(cls) -> None:
+        try:
+            dispose_engine()
+        finally:
+            super().tearDownClass()
+
     def setUp(self) -> None:
         super().setUp()
         self.connection = get_engine().connect()
@@ -109,10 +117,16 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
 
     def tearDown(self) -> None:
         app.dependency_overrides.pop(get_db, None)
-        self.db.close()
-        self.outer_tx.rollback()
-        self.connection.close()
-        super().tearDown()
+        try:
+            try:
+                self.db.close()
+            finally:
+                try:
+                    self.outer_tx.rollback()
+                finally:
+                    self.connection.close()
+        finally:
+            super().tearDown()
 
     def request(
         self,

@@ -216,6 +216,35 @@ class ResolvedDatasetEpisodesResponse(BaseModel):
     episodes: list[ResolvedDatasetEpisodeItem] = Field(default_factory=list)
 
 
+class PaginatedDatasetEpisodesResponse(BaseModel):
+    """Paginated curated episode page with dataset metadata and optional initial episode detail."""
+
+    dataset_id: str
+    robot_type: str | None = None
+    fps: int
+    video_stream_url_template: str
+    cameras: list[CameraInfo] = Field(default_factory=list)
+    state_info: AxisGroupInfo | None = None
+    action_info: AxisGroupInfo | None = None
+    history: EditHistoryState = Field(default_factory=EditHistoryState)
+    total_count: int
+    active_count: int
+    deleted_count: int
+    offset: int
+    limit: int
+    has_more: bool
+    episodes: list[EpisodeSummary] = Field(default_factory=list)
+    initial_episode_detail: CuratedEpisodeDetail | None = None
+
+
+class WorkspaceBootstrapResponse(BaseModel):
+    """Single-roundtrip initial workspace payload combining datasets and first episode page."""
+
+    datasets: list[DatasetSummary] = Field(default_factory=list)
+    selected_dataset_id: str | None = None
+    initial_page: PaginatedDatasetEpisodesResponse | None = None
+
+
 class ParquetPreviewResponse(BaseModel):
     """On-demand Parquet table preview returned when inspecting the Data tab."""
 

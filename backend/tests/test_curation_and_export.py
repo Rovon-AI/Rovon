@@ -565,6 +565,71 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
         self.assertFalse(created_temp_dirs[0].exists())
         self.assertEqual(status_404, 404)
 
+    def test_workspace_bootstrap_pagination_and_sql_dataset_stats(self) -> None:
+        st_boot, _, body_boot = self.request(
+            "GET", f"/api/workspace/bootstrap?dataset_id={self.dataset_id}&limit=2"
+        )
+        self.assertEqual(st_boot, 200)
+        boot = json.loads(body_boot)
+        self.assertEqual(boot["selected_dataset_id"], self.dataset_id)
+        self.assertGreaterEqual(len(boot["datasets"]), 1)
+
+        page0 = boot["initial_page"]
+        self.assertIsNotNone(page0)
+        self.assertEqual(len(page0["episodes"]), 2)
+        self.assertTrue(page0["has_more"])
+        self.assertEqual(page0["total_count"], 3)
+        self.assertEqual(page0["active_count"], 3)
+        self.assertEqual(page0["deleted_count"], 0)
+        self.assertIsNotNone(page0["initial_episode_detail"])
+        self.assertEqual(page0["initial_episode_detail"]["preview_rows"], [])
+
+        st_p1, _, body_p1 = self.request(
+            "GET", f"/api/datasets/{self.dataset_id}/episodes/page?offset=2&limit=2"
+        )
+        self.assertEqual(st_p1, 200)
+        page1 = json.loads(body_p1)
+        self.assertEqual(len(page1["episodes"]), 1)
+        self.assertFalse(page1["has_more"])
+        self.assertEqual(page1["total_count"], 3)
+
+        st_q, _, body_q = self.request(
+            "GET", f"/api/datasets/{self.dataset_id}/episodes/page?q=task_1"
+        )
+        self.assertEqual(st_q, 200)
+        page_q = json.loads(body_q)
+        self.assertEqual(len(page_q["episodes"]), 1)
+        self.assertEqual(page_q["episodes"][0]["task_summary"], "task_1")
+
+        ep1_id = str(page0["episodes"][1]["id"])
+        st_del, _, _ = self.request("DELETE", f"/api/episodes/{ep1_id}")
+        self.assertEqual(st_del, 200)
+
+        st_act, _, body_act = self.request(
+            "GET",
+            f"/api/datasets/{self.dataset_id}/episodes/page?include_deleted=false&limit=10",
+        )
+        self.assertEqual(st_act, 200)
+        page_act = json.loads(body_act)
+        self.assertEqual(len(page_act["episodes"]), 2)
+        self.assertEqual(page_act["active_count"], 2)
+        self.assertEqual(page_act["deleted_count"], 1)
+
+        st_ds, _, body_ds = self.request("GET", "/api/datasets")
+        self.assertEqual(st_ds, 200)
+        ds_entry = next(d for d in json.loads(body_ds) if d["id"] == self.dataset_id)
+        self.assertEqual(ds_entry["active_episodes"], 2)
+        self.assertEqual(ds_entry["deleted_episodes"], 1)
+        self.assertEqual(ds_entry["total_frames"], 38)  # 20 + 18 active frames
+        self.assertEqual(ds_entry["total_tasks"], 2)
+
+        ep0_id = str(page0["episodes"][0]["id"])
+        st_det, _, body_det = self.request("GET", f"/api/episodes/{ep0_id}?include_preview=false")
+        self.assertEqual(st_det, 200)
+        det_no_prev = json.loads(body_det)
+        self.assertEqual(det_no_prev["preview_rows"], [])
+        self.assertEqual(len(det_no_prev["clips"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

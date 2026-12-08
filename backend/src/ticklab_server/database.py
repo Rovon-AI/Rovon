@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import os
 import uuid
 from collections.abc import Iterator
@@ -223,6 +224,7 @@ class CuratedEpisode(Base):
     __tablename__ = "curated_episodes"
     __table_args__ = (
         Index("idx_curated_episodes_dataset_order", "dataset_id", "display_order"),
+        Index("idx_curated_episodes_dataset_deleted_order", "dataset_id", "is_deleted", "display_order"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -317,6 +319,12 @@ def dispose_engine() -> None:
     _engine = None
     _engine_url = None
     _session_factory = None
+
+
+# Why atexit: SQLAlchemy's QueuePool retains idle psycopg connections until disposed;
+# registering the idempotent cleanup avoids ResourceWarning when scripts or tests exit
+# without running FastAPI's lifespan shutdown.
+atexit.register(dispose_engine)
 
 
 @contextmanager
