@@ -45,7 +45,7 @@ import {
   getClipsSignature,
 } from "@/lib/clipPlayback";
 import { LruCache } from "@/lib/lruCache";
-import { formatMessage, useLocale } from "@/lib/i18n";
+import { formatMessage, translateAuthApiError, useLocale } from "@/lib/i18n";
 import { PlaybackStore } from "@/lib/playbackStore";
 import { SpritePreviewStore } from "@/lib/spritePreviewStore";
 import { TelemetryBlockStore } from "@/lib/telemetryBlockStore";
@@ -209,12 +209,14 @@ const DEFAULT_AUTH_CONFIG: AuthConfig = {
 interface TickLabWorkspaceProps {
   authSession: AuthSession;
   isLoggingOut: boolean;
+  logoutError: string;
   onLogout: () => void;
 }
 
 function TickLabWorkspace({
   authSession,
   isLoggingOut,
+  logoutError,
   onLogout,
 }: TickLabWorkspaceProps) {
   const { settings, setShowDeleted, setConfirmBeforeDelete, setAutoPlay } = useTickLabSettings();
@@ -1813,6 +1815,7 @@ function TickLabWorkspace({
         autoPlay={settings.autoPlay}
         authSession={authSession}
         isLoggingOut={isLoggingOut}
+        logoutError={logoutError}
         onSelectDataset={handleSelectDataset}
         onRescan={handleRescan}
         onUndo={handleUndoClick}
@@ -1944,12 +1947,18 @@ type AuthNoticeState =
   | { kind: "connection_failed"; detail: string }
   | null;
 
+type LogoutErrorState =
+  | { kind: "timeout" }
+  | { kind: "failed"; raw: string }
+  | null;
+
 export default function TickLabApp() {
   const { locale, messages } = useLocale();
   const [authConfig, setAuthConfig] = useState<AuthConfig>(DEFAULT_AUTH_CONFIG);
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
   const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
+  const [logoutErrorState, setLogoutErrorState] = useState<LogoutErrorState>(null);
   const [authNotice, setAuthNotice] = useState<AuthNoticeState>(null);
   const authAbortRef = useRef<AbortController | null>(null);
 
@@ -2019,6 +2028,7 @@ export default function TickLabApp() {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setAuthSession(null);
+      setLogoutErrorState(null);
       setAuthNotice({ kind: "session_expired" });
     });
     return () => setUnauthorizedHandler(null);
@@ -2026,6 +2036,7 @@ export default function TickLabApp() {
 
   const handleAuthenticated = useCallback((session: AuthSession) => {
     setAuthSession(session);
+    setLogoutErrorState(null);
     setAuthNotice(null);
   }, []);
 
@@ -2034,16 +2045,39 @@ export default function TickLabApp() {
       return;
     }
     setIsLoggingOut(true);
+    setLogoutErrorState(null);
     try {
       await logoutAccount();
-    } catch {
-      // Clear local session state even if server session already expired.
-    } finally {
       setAuthSession(null);
       setAuthNotice(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        // Only treat explicit 401 as already signed out; network/5xx/403 failures
+        // leave the DB session and HttpOnly cookie intact and must not fake logout.
+        setAuthSession(null);
+        setAuthNotice({ kind: "session_expired" });
+      } else if (err instanceof RequestTimeoutError) {
+        setLogoutErrorState({ kind: "timeout" });
+      } else {
+        setLogoutErrorState({
+          kind: "failed",
+          raw: err instanceof Error ? err.message : "",
+        });
+      }
+    } finally {
       setIsLoggingOut(false);
     }
   }, [isLoggingOut]);
+
+  const resolvedLogoutError = logoutErrorState
+    ? logoutErrorState.kind === "timeout"
+      ? messages.account.logoutFailedFallback
+      : logoutErrorState.raw
+        ? formatMessage(messages.account.logoutFailed, {
+            detail: translateAuthApiError(logoutErrorState.raw, locale),
+          })
+        : messages.account.logoutFailedFallback
+    : "";
 
   const resolvedNoticeMessage = authNotice
     ? authNotice.kind === "session_expired"
@@ -2091,6 +2125,7 @@ export default function TickLabApp() {
       key={authSession.user.id}
       authSession={authSession}
       isLoggingOut={isLoggingOut}
+      logoutError={resolvedLogoutError}
       onLogout={() => {
         void handleLogout();
       }}

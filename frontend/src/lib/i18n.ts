@@ -76,6 +76,8 @@ export interface AppMessages {
     languageLabel: string;
     logout: string;
     loggingOut: string;
+    logoutFailed: string;
+    logoutFailedFallback: string;
   };
   status: {
     checkingAuth: string;
@@ -171,6 +173,8 @@ const MESSAGES: Record<Locale, AppMessages> = {
       languageLabel: "表示言語",
       logout: "ログアウト",
       loggingOut: "ログアウト中...",
+      logoutFailed: "ログアウトに失敗しました: {detail}",
+      logoutFailedFallback: "ログアウトに失敗しました。通信状況を確認して再度お試しください。",
     },
     status: {
       checkingAuth: "認証状態を確認しています...",
@@ -269,6 +273,8 @@ const MESSAGES: Record<Locale, AppMessages> = {
       languageLabel: "Language",
       logout: "Sign out",
       loggingOut: "Signing out...",
+      logoutFailed: "Failed to sign out: {detail}",
+      logoutFailedFallback: "Failed to sign out. Please check your connection and try again.",
     },
     status: {
       checkingAuth: "Checking authentication status...",
