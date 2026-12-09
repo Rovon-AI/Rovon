@@ -46,6 +46,7 @@ class TestConcurrentEditing(PostgreSQLTransactionTestCase):
         )
         self.env_patch.start()
         scan_datasets(datasets_dir=self.datasets_dir, session=self.db)
+        self.authenticate_test_user()
 
     def tearDown(self) -> None:
         self.env_patch.stop()
@@ -590,7 +591,11 @@ class TestConcurrentEditing(PostgreSQLTransactionTestCase):
 
         async def _consume_one_event() -> tuple[int, dict[str, str], bytes]:
             task = asyncio.create_task(
-                asgi_request("GET", f"/api/datasets/{self.dataset_id}/events?max_events=1")
+                asgi_request(
+                    "GET",
+                    f"/api/datasets/{self.dataset_id}/events?max_events=1",
+                    headers=self.auth_headers,
+                )
             )
             # Wait briefly until the SSE handler registers its subscriber queue.
             for _ in range(50):
