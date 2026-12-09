@@ -29,6 +29,7 @@ interface EpisodeSidebarProps {
   isLoadingMore: boolean;
   isLoadingEpisodes: boolean;
   isExporting: boolean;
+  exportProgress?: number | null;
   isMutating: boolean;
   onSearchChange: (query: string) => void;
   onSelectEpisode: (episodeId: string) => void;
@@ -169,6 +170,7 @@ function EpisodeSidebarInner({
   isLoadingMore,
   isLoadingEpisodes,
   isExporting,
+  exportProgress = null,
   isMutating,
   onSearchChange,
   onSelectEpisode,
@@ -346,7 +348,13 @@ function EpisodeSidebarInner({
           ) : (
             <Download className="h-3.5 w-3.5" />
           )}
-          <span>{isExporting ? "Exporting" : "Export"}</span>
+          <span>
+            {isExporting
+              ? exportProgress !== null
+                ? `Exporting ${exportProgress}%`
+                : "Exporting"
+              : "Export"}
+          </span>
         </Button>
       </div>
 

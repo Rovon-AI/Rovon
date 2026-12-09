@@ -1,4 +1,4 @@
-"""LeRobot v3.0+ dataset exporter reflecting curated clips, tasks, and soft deletions."""
+"""LeRobot v3.0+ sharded, memory-bounded dataset exporter reflecting curated edits."""
 
 from __future__ import annotations
 
@@ -8,10 +8,12 @@ import shutil
 import tempfile
 import time
 import zipfile
-from concurrent.futures import ThreadPoolExecutor
+from collections import OrderedDict
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 import numpy as np
 import pandas as pd
@@ -24,6 +26,7 @@ from sqlalchemy.orm import Session
 from .database import CuratedEpisode, Dataset, Episode, resolve_dataset_root, session_scope
 from .editor import compute_total_frames
 from .scanner import (
+    DEFAULT_CHUNK_SIZE,
     DEFAULT_DATA_PATH,
     DEFAULT_VIDEO_PATH,
     INFO_REL_PATH,
@@ -45,6 +48,16 @@ DEFAULT_EPISODES_PATH = "meta/episodes/chunk-{chunk_index:03d}/file-{file_index:
 STATS_REL_PATH = Path("meta") / "stats.json"
 COMPRESSED_MEDIA_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".png", ".jpg", ".jpeg"}
 NUMERIC_STAT_DTYPES = {"float32", "float64", "int64", "int32", "int16", "int8", "uint8"}
+
+DEFAULT_EXPORT_EPISODES_PER_SHARD = 500
+EXPORT_SOURCE_PARQUET_CACHE_SIZE = 4
+EXPORT_EPISODE_TABLE_CACHE_SIZE = 32
+STATS_STREAM_BATCH_SIZE = 65536
+
+ExportProgressCallback = Callable[[str, int, int, int], None]
+
+_K = TypeVar("_K")
+_V = TypeVar("_V")
 
 
 class ExportNotFoundError(LookupError):
@@ -83,6 +96,38 @@ class ExportSnapshot:
     sources: dict[str, ExportSourceEpisode]
 
 
+@dataclass(frozen=True, slots=True)
+class _ExportShardSpec:
+    """Shard index coordinates and contiguous slice of curated episodes."""
+
+    shard_index: int
+    chunk_index: int
+    file_index: int
+    start_ep_idx: int
+    episodes: list[ExportEpisode]
+
+
+class _BoundedLruDict(Generic[_K, _V]):
+    """Small bounded LRU dictionary to cap Arrow table memory during 100k-episode export."""
+
+    def __init__(self, max_entries: int) -> None:
+        self._max_entries = max(1, max_entries)
+        self._entries: OrderedDict[_K, _V] = OrderedDict()
+
+    def get(self, key: _K) -> _V | None:
+        val = self._entries.get(key)
+        if val is not None:
+            self._entries.move_to_end(key)
+        return val
+
+    def set(self, key: _K, value: _V) -> None:
+        if key in self._entries:
+            self._entries.move_to_end(key)
+        self._entries[key] = value
+        while len(self._entries) > self._max_entries:
+            self._entries.popitem(last=False)
+
+
 def _resolve_export_fps(info: dict[str, Any]) -> float:
     """Parse ``info['fps']`` as a positive float without truncating fractional rates like 29.97."""
     raw_fps = info.get("fps")
@@ -91,6 +136,64 @@ def _resolve_export_fps(info: dict[str, Any]) -> float:
     except (TypeError, ValueError):
         fps = DEFAULT_EXPORT_FPS
     return fps if fps > 0 else DEFAULT_EXPORT_FPS
+
+
+def _resolve_chunks_size(info: dict[str, Any]) -> int:
+    try:
+        chunks_size = int(info.get("chunks_size", DEFAULT_CHUNK_SIZE))
+    except (TypeError, ValueError):
+        chunks_size = DEFAULT_CHUNK_SIZE
+    return max(1, chunks_size)
+
+
+def _build_export_shards(
+    curated_rows: list[ExportEpisode],
+    info: dict[str, Any],
+    episodes_per_shard: int | None,
+) -> list[_ExportShardSpec]:
+    chunks_size = _resolve_chunks_size(info)
+    shard_size = max(1, episodes_per_shard or min(chunks_size, DEFAULT_EXPORT_EPISODES_PER_SHARD))
+    shards: list[_ExportShardSpec] = []
+    for shard_idx, start in enumerate(range(0, len(curated_rows), shard_size)):
+        shards.append(
+            _ExportShardSpec(
+                shard_index=shard_idx,
+                chunk_index=shard_idx // chunks_size,
+                file_index=shard_idx % chunks_size,
+                start_ep_idx=start,
+                episodes=curated_rows[start : start + shard_size],
+            )
+        )
+    return shards
+
+
+def validate_exportable_dataset(
+    dataset_id: str,
+    session: Session | None = None,
+) -> int:
+    """Verify ``dataset_id`` exists on disk and has active episodes, returning active count."""
+    with session_scope(session) as db:
+        ds = db.get(Dataset, dataset_id)
+        if ds is None:
+            raise ExportNotFoundError(f"Dataset '{dataset_id}' not found.")
+        root_path = str(ds.root_path)
+        active_ids = list(
+            db.scalars(
+                select(CuratedEpisode.id)
+                .where(CuratedEpisode.dataset_id == dataset_id, CuratedEpisode.is_deleted.is_(False))
+            ).all()
+        )
+    if not active_ids:
+        raise ExportValidationError(
+            "Cannot export dataset because all episodes are marked as deleted."
+        )
+    try:
+        dataset_root = resolve_dataset_root(root_path)
+    except ValueError as exc:
+        raise ExportValidationError(str(exc)) from exc
+    if not (dataset_root / INFO_REL_PATH).is_file():
+        raise ExportNotFoundError(f"Dataset metadata not found for '{dataset_id}'.")
+    return len(active_ids)
 
 
 def load_export_snapshot(
@@ -210,17 +313,21 @@ def _rebuild_data_parquets(
     src_root: Path,
     dst_root: Path,
     info: dict[str, Any],
-    curated_rows: list[ExportEpisode],
+    shards: list[_ExportShardSpec],
     source_by_id: dict[str, ExportSourceEpisode],
     task_to_idx: dict[str, int],
+    total_episodes: int,
+    on_progress: ExportProgressCallback | None = None,
 ) -> tuple[dict[int, dict[str, int]], int]:
-    """Concatenate curated clip rows into clean Parquet shards with reindexed timestamps."""
+    """Concatenate curated clip rows into bounded Parquet shards with reindexed timestamps."""
     data_template = str(info.get("data_path") or DEFAULT_DATA_PATH)
     fps = _resolve_export_fps(info)
     resolved_src_root = src_root.resolve()
 
-    file_cache: dict[str, pa.Table] = {}
-    ep_table_cache: dict[tuple[str, int], pa.Table] = {}
+    file_cache: _BoundedLruDict[str, pa.Table] = _BoundedLruDict(EXPORT_SOURCE_PARQUET_CACHE_SIZE)
+    ep_table_cache: _BoundedLruDict[tuple[str, int], pa.Table] = _BoundedLruDict(
+        EXPORT_EPISODE_TABLE_CACHE_SIZE
+    )
 
     def _get_source_episode_table(src_ep: ExportSourceEpisode) -> pa.Table:
         cache_key = (src_ep.data_relative_path, int(src_ep.episode_index))
@@ -236,7 +343,7 @@ def _rebuild_data_parquets(
                     f"Missing source Parquet file '{src_ep.data_relative_path}' for episode {src_ep.id}."
                 )
             full_tbl = pq.read_table(src_path)
-            file_cache[src_ep.data_relative_path] = full_tbl
+            file_cache.set(src_ep.data_relative_path, full_tbl)
 
         ep_col_type = full_tbl.schema.field("episode_index").type
         filtered = full_tbl.filter(
@@ -245,62 +352,80 @@ def _rebuild_data_parquets(
                 pa.scalar(int(src_ep.episode_index), type=ep_col_type),
             )
         )
-        ep_table_cache[cache_key] = filtered
+        ep_table_cache.set(cache_key, filtered)
         return filtered
 
-    dst_path = dst_root / data_template.format(chunk_index=0, file_index=0)
-    dst_path.parent.mkdir(parents=True, exist_ok=True)
-
-    first_src_ep = source_by_id[str(curated_rows[0].clips[0]["source_episode_id"])]
+    first_src_ep = source_by_id[str(shards[0].episodes[0].clips[0]["source_episode_id"])]
     output_schema = _get_source_episode_table(first_src_ep).schema
 
     data_meta: dict[int, dict[str, int]] = {}
     global_frame_idx = 0
+    processed_episodes = 0
+    num_shards = len(shards)
 
-    writer = pq.ParquetWriter(dst_path, schema=output_schema, compression="snappy", use_dictionary=True)
-    try:
-        for new_ep_idx, ce in enumerate(curated_rows):
-            clip_tables: list[pa.Table] = []
-            for clip in ce.clips:
-                src_ep = source_by_id[str(clip["source_episode_id"])]
-                src_table = _get_source_episode_table(src_ep)
-                start_f = int(clip["start_frame"])
-                end_f = int(clip["end_frame"])
-                clip_len = end_f - start_f + 1
-                if start_f < 0 or clip_len <= 0 or start_f + clip_len > src_table.num_rows:
-                    raise ExportValidationError(
-                        f"Clip [{start_f}..{end_f}] exceeds Parquet rows ({src_table.num_rows}) "
-                        f"for source episode {src_ep.id}."
-                    )
-                sliced = src_table.slice(start_f, clip_len)
-                if sliced.schema != output_schema:
-                    sliced = sliced.cast(output_schema)
-                clip_tables.append(sliced)
+    for shard in shards:
+        dst_path = dst_root / data_template.format(
+            chunk_index=shard.chunk_index,
+            file_index=shard.file_index,
+        )
+        dst_path.parent.mkdir(parents=True, exist_ok=True)
+        writer = pq.ParquetWriter(
+            dst_path, schema=output_schema, compression="snappy", use_dictionary=True
+        )
+        try:
+            for offset_idx, ce in enumerate(shard.episodes):
+                new_ep_idx = shard.start_ep_idx + offset_idx
+                clip_tables: list[pa.Table] = []
+                for clip in ce.clips:
+                    src_ep = source_by_id[str(clip["source_episode_id"])]
+                    src_table = _get_source_episode_table(src_ep)
+                    start_f = int(clip["start_frame"])
+                    end_f = int(clip["end_frame"])
+                    clip_len = end_f - start_f + 1
+                    if start_f < 0 or clip_len <= 0 or start_f + clip_len > src_table.num_rows:
+                        raise ExportValidationError(
+                            f"Clip [{start_f}..{end_f}] exceeds Parquet rows ({src_table.num_rows}) "
+                            f"for source episode {src_ep.id}."
+                        )
+                    sliced = src_table.slice(start_f, clip_len)
+                    if sliced.schema != output_schema:
+                        sliced = sliced.cast(output_schema)
+                    clip_tables.append(sliced)
 
-            ep_table = clip_tables[0] if len(clip_tables) == 1 else pa.concat_tables(clip_tables)
-            num_rows = ep_table.num_rows
-            task_idx = task_to_idx[ce.task_text.strip() or "(unlabeled task)"]
+                ep_table = clip_tables[0] if len(clip_tables) == 1 else pa.concat_tables(clip_tables)
+                num_rows = ep_table.num_rows
+                task_idx = task_to_idx[ce.task_text.strip() or "(unlabeled task)"]
 
-            ep_table = _replace_column_preserving_type(ep_table, "episode_index", [new_ep_idx] * num_rows)
-            ep_table = _replace_column_preserving_type(ep_table, "frame_index", list(range(num_rows)))
-            ep_table = _replace_column_preserving_type(
-                ep_table, "timestamp", [i / fps for i in range(num_rows)]
-            )
-            ep_table = _replace_column_preserving_type(
-                ep_table, "index", list(range(global_frame_idx, global_frame_idx + num_rows))
-            )
-            ep_table = _replace_column_preserving_type(ep_table, "task_index", [task_idx] * num_rows)
+                ep_table = _replace_column_preserving_type(
+                    ep_table, "episode_index", [new_ep_idx] * num_rows
+                )
+                ep_table = _replace_column_preserving_type(
+                    ep_table, "frame_index", list(range(num_rows))
+                )
+                ep_table = _replace_column_preserving_type(
+                    ep_table, "timestamp", [i / fps for i in range(num_rows)]
+                )
+                ep_table = _replace_column_preserving_type(
+                    ep_table, "index", list(range(global_frame_idx, global_frame_idx + num_rows))
+                )
+                ep_table = _replace_column_preserving_type(
+                    ep_table, "task_index", [task_idx] * num_rows
+                )
 
-            writer.write_table(ep_table, row_group_size=max(1, num_rows))
-            data_meta[new_ep_idx] = {
-                "data/chunk_index": 0,
-                "data/file_index": 0,
-                "dataset_from_index": global_frame_idx,
-                "dataset_to_index": global_frame_idx + num_rows,
-            }
-            global_frame_idx += num_rows
-    finally:
-        writer.close()
+                writer.write_table(ep_table, row_group_size=max(1, num_rows))
+                data_meta[new_ep_idx] = {
+                    "data/chunk_index": shard.chunk_index,
+                    "data/file_index": shard.file_index,
+                    "dataset_from_index": global_frame_idx,
+                    "dataset_to_index": global_frame_idx + num_rows,
+                }
+                global_frame_idx += num_rows
+                processed_episodes += 1
+        finally:
+            writer.close()
+
+        if on_progress is not None:
+            on_progress("writing_parquet", processed_episodes, total_episodes, num_shards)
 
     return data_meta, global_frame_idx
 
@@ -309,10 +434,12 @@ def _rebuild_videos_for_curated(
     src_root: Path,
     dst_root: Path,
     info: dict[str, Any],
-    curated_rows: list[ExportEpisode],
+    shards: list[_ExportShardSpec],
     source_by_id: dict[str, ExportSourceEpisode],
+    total_episodes: int,
+    on_progress: ExportProgressCallback | None = None,
 ) -> tuple[dict[int, dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Rebuild concatenated MP4 shards per camera key in parallel following curated clip order."""
+    """Rebuild sharded MP4 files per camera key in parallel following curated clip order."""
     features: dict[str, Any] = info.get("features") or {}
     video_keys = [
         k for k, ft in features.items() if isinstance(ft, dict) and ft.get("dtype") == "video"
@@ -323,8 +450,8 @@ def _rebuild_videos_for_curated(
     video_template = str(info.get("video_path") or DEFAULT_VIDEO_PATH)
     fps = _resolve_export_fps(info)
     resolved_src_root = src_root.resolve()
-    video_meta: dict[int, dict[str, Any]] = {idx: {} for idx in range(len(curated_rows))}
-    jobs: list[tuple[str, list[VideoClipSpec], Path]] = []
+    video_meta: dict[int, dict[str, Any]] = {idx: {} for idx in range(total_episodes)}
+    jobs: list[tuple[str, int, list[VideoClipSpec], Path]] = []
 
     for vid_key in video_keys:
         c_col = f"videos/{vid_key}/chunk_index"
@@ -332,58 +459,77 @@ def _rebuild_videos_for_curated(
         from_col = f"videos/{vid_key}/from_timestamp"
         to_col = f"videos/{vid_key}/to_timestamp"
 
-        clip_specs: list[VideoClipSpec] = []
-        cum_frames = 0
+        for shard in shards:
+            clip_specs: list[VideoClipSpec] = []
+            # Each shard MP4 file starts at timestamp 0.0.
+            shard_cum_frames = 0
 
-        for new_ep_idx, ce in enumerate(curated_rows):
-            ep_start_frame = cum_frames
-            ep_len = compute_total_frames(ce.clips)
-            for clip in ce.clips:
-                src_ep = source_by_id[str(clip["source_episode_id"])]
-                segments: list[dict[str, Any]] = json.loads(src_ep.video_segments_json)
-                seg = next((s for s in segments if str(s["camera_key"]) == vid_key), None)
-                if seg is None:
-                    raise ExportValidationError(
-                        f"Missing camera '{vid_key}' video segment on source episode {src_ep.id}."
+            for offset_idx, ce in enumerate(shard.episodes):
+                new_ep_idx = shard.start_ep_idx + offset_idx
+                ep_start_frame = shard_cum_frames
+                ep_len = compute_total_frames(ce.clips)
+                for clip in ce.clips:
+                    src_ep = source_by_id[str(clip["source_episode_id"])]
+                    segments: list[dict[str, Any]] = json.loads(src_ep.video_segments_json)
+                    seg = next((s for s in segments if str(s["camera_key"]) == vid_key), None)
+                    if seg is None:
+                        raise ExportValidationError(
+                            f"Missing camera '{vid_key}' video segment on source episode {src_ep.id}."
+                        )
+                    src_video = (resolved_src_root / str(seg["relative_path"])).resolve()
+                    if not src_video.is_relative_to(resolved_src_root) or not src_video.is_file():
+                        raise ExportValidationError(
+                            f"Missing or invalid source video '{seg['relative_path']}' on episode {src_ep.id}."
+                        )
+                    clip_specs.append(
+                        VideoClipSpec(
+                            source_path=src_video,
+                            segment_from_timestamp=float(seg["from_timestamp"]),
+                            start_frame=int(clip["start_frame"]),
+                            end_frame=int(clip["end_frame"]),
+                        )
                     )
-                src_video = (resolved_src_root / str(seg["relative_path"])).resolve()
-                if not src_video.is_relative_to(resolved_src_root) or not src_video.is_file():
-                    raise ExportValidationError(
-                        f"Missing or invalid source video '{seg['relative_path']}' on episode {src_ep.id}."
-                    )
-                clip_specs.append(
-                    VideoClipSpec(
-                        source_path=src_video,
-                        segment_from_timestamp=float(seg["from_timestamp"]),
-                        start_frame=int(clip["start_frame"]),
-                        end_frame=int(clip["end_frame"]),
-                    )
-                )
 
-            cum_frames += ep_len
-            video_meta[new_ep_idx][c_col] = 0
-            video_meta[new_ep_idx][f_col] = 0
-            video_meta[new_ep_idx][from_col] = ep_start_frame / fps
-            video_meta[new_ep_idx][to_col] = cum_frames / fps
+                shard_cum_frames += ep_len
+                video_meta[new_ep_idx][c_col] = shard.chunk_index
+                video_meta[new_ep_idx][f_col] = shard.file_index
+                video_meta[new_ep_idx][from_col] = ep_start_frame / fps
+                video_meta[new_ep_idx][to_col] = shard_cum_frames / fps
 
-        dst_video = dst_root / video_template.format(video_key=vid_key, chunk_index=0, file_index=0)
-        jobs.append((vid_key, clip_specs, dst_video))
+            dst_video = dst_root / video_template.format(
+                video_key=vid_key,
+                chunk_index=shard.chunk_index,
+                file_index=shard.file_index,
+            )
+            jobs.append((vid_key, shard.shard_index, clip_specs, dst_video))
 
-    def _run_camera_job(job: tuple[str, list[VideoClipSpec], Path]) -> tuple[str, dict[str, Any]]:
-        vid_key, clip_specs, dst_video = job
+    def _run_camera_job(
+        job: tuple[str, int, list[VideoClipSpec], Path],
+    ) -> tuple[str, int, dict[str, Any] | None]:
+        vid_key, shard_idx, clip_specs, dst_video = job
         rebuild_camera_video(clip_specs, dst_video, fps)
-        return vid_key, probe_video_info(dst_video, fps)
+        cam_info = probe_video_info(dst_video, fps) if shard_idx == 0 else None
+        return vid_key, shard_idx, cam_info
 
     probed_info: dict[str, dict[str, Any]] = {}
-    max_workers = min(len(jobs), EXPORT_MAX_PARALLEL_CAMERAS)
+    num_shards = len(shards)
+    total_jobs = len(jobs)
+    completed_jobs = 0
+    max_workers = min(total_jobs, EXPORT_MAX_PARALLEL_CAMERAS)
+
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = [executor.submit(_run_camera_job, job) for job in jobs]
-        for future in futures:
+        for future in as_completed(futures):
             try:
-                vid_key, cam_info = future.result()
+                vid_key, _shard_idx, cam_info = future.result()
             except VideoClipExtractionError as exc:
                 raise ExportValidationError(str(exc)) from exc
-            probed_info[vid_key] = cam_info
+            if cam_info is not None:
+                probed_info[vid_key] = cam_info
+            completed_jobs += 1
+            if on_progress is not None and total_jobs > 0:
+                scaled_eps = int((completed_jobs * total_episodes) / total_jobs)
+                on_progress("encoding_videos", scaled_eps, total_episodes, num_shards)
 
     return video_meta, probed_info
 
@@ -394,7 +540,7 @@ def _compute_dataset_stats(
     data_meta: dict[int, dict[str, int]],
     src_root: Path,
 ) -> dict[str, Any]:
-    """Recompute numeric statistics across exported Parquets and carry over visual stats."""
+    """Compute numeric statistics via streaming Chan's parallel variance across Parquet shards."""
     data_template = str(info.get("data_path") or DEFAULT_DATA_PATH)
     features: dict[str, Any] = info.get("features") or {}
     numeric_keys = [
@@ -408,25 +554,60 @@ def _compute_dataset_stats(
     )
     stats_out: dict[str, Any] = {}
     for key in numeric_keys:
-        chunks: list[np.ndarray] = []
+        total_count = 0
+        agg_mean: np.ndarray | None = None
+        agg_m2: np.ndarray | None = None
+        agg_min: np.ndarray | None = None
+        agg_max: np.ndarray | None = None
+
         for c_idx, f_idx in unique_files:
             pq_path = dst_root / data_template.format(chunk_index=c_idx, file_index=f_idx)
-            schema = pq.read_schema(pq_path)
-            if key not in schema.names:
+            pf = pq.ParquetFile(pq_path)
+            if key not in pf.schema_arrow.names:
                 continue
-            col_vals = pq.read_table(pq_path, columns=[key])[key].to_pylist()
-            arr = np.asarray(col_vals, dtype=np.float64)
-            if arr.ndim == 1:
-                arr = arr.reshape(-1, 1)
-            chunks.append(arr)
-        if chunks:
-            joined = np.concatenate(chunks, axis=0)
+
+            for batch in pf.iter_batches(columns=[key], batch_size=STATS_STREAM_BATCH_SIZE):
+                col_vals = batch.column(0).to_pylist()
+                if not col_vals:
+                    continue
+                arr = np.asarray(col_vals, dtype=np.float64)
+                if arr.ndim == 1:
+                    arr = arr.reshape(-1, 1)
+                batch_count = int(arr.shape[0])
+                if batch_count <= 0:
+                    continue
+
+                batch_min = arr.min(axis=0)
+                batch_max = arr.max(axis=0)
+                batch_mean = arr.mean(axis=0)
+                batch_m2 = ((arr - batch_mean) ** 2).sum(axis=0)
+
+                if total_count == 0:
+                    total_count = batch_count
+                    agg_mean = batch_mean
+                    agg_m2 = batch_m2
+                    agg_min = batch_min
+                    agg_max = batch_max
+                else:
+                    assert agg_mean is not None and agg_m2 is not None
+                    assert agg_min is not None and agg_max is not None
+                    new_total = total_count + batch_count
+                    delta = batch_mean - agg_mean
+                    agg_mean = agg_mean + delta * (batch_count / new_total)
+                    agg_m2 = agg_m2 + batch_m2 + (delta ** 2) * (total_count * batch_count / new_total)
+                    agg_min = np.minimum(agg_min, batch_min)
+                    agg_max = np.maximum(agg_max, batch_max)
+                    total_count = new_total
+
+        if total_count > 0 and agg_mean is not None and agg_m2 is not None:
+            assert agg_min is not None and agg_max is not None
+            std_arr = np.sqrt(np.maximum(0.0, agg_m2 / total_count))
             stats_out[key] = {
-                "min": joined.min(axis=0).tolist(),
-                "max": joined.max(axis=0).tolist(),
-                "mean": joined.mean(axis=0).tolist(),
-                "std": joined.std(axis=0).tolist(),
-                "count": [int(joined.shape[0])],
+                "min": agg_min.tolist(),
+                "max": agg_max.tolist(),
+                "mean": agg_mean.tolist(),
+                "std": std_arr.tolist(),
+                "count": [total_count],
             }
 
     src_stats_path = src_root / STATS_REL_PATH
@@ -449,30 +630,20 @@ def _write_reindexed_metadata(
     src_root: Path,
     dst_root: Path,
     info: dict[str, Any],
-    curated_rows: list[ExportEpisode],
+    shards: list[_ExportShardSpec],
     data_meta: dict[int, dict[str, int]],
     video_meta: dict[int, dict[str, Any]],
     probed_video_info: dict[str, dict[str, Any]],
+    total_episodes: int,
     total_frames: int,
     total_tasks: int,
 ) -> None:
-    """Write clean ``meta/episodes/*/*.parquet``, ``meta/info.json``, and ``meta/stats.json``."""
+    """Write sharded ``meta/episodes/*/*.parquet``, ``meta/info.json``, and ``meta/stats.json``."""
     features: dict[str, Any] = json.loads(json.dumps(info.get("features") or {}))
     video_keys = [
         k for k, ft in features.items() if isinstance(ft, dict) and ft.get("dtype") == "video"
     ]
 
-    columns: dict[str, list[Any]] = {
-        "episode_index": [],
-        "tasks": [],
-        "length": [],
-        "data/chunk_index": [],
-        "data/file_index": [],
-        "dataset_from_index": [],
-        "dataset_to_index": [],
-        "meta/episodes/chunk_index": [],
-        "meta/episodes/file_index": [],
-    }
     schema_fields: list[pa.Field] = [
         pa.field("episode_index", pa.int64()),
         pa.field("tasks", pa.list_(pa.string())),
@@ -491,31 +662,39 @@ def _write_reindexed_metadata(
             ("from_timestamp", pa.float64()),
             ("to_timestamp", pa.float64()),
         ):
-            col_name = f"videos/{vid_key}/{suffix}"
-            columns[col_name] = []
-            schema_fields.append(pa.field(col_name, arrow_t))
-
-    for new_ep_idx, ce in enumerate(curated_rows):
-        ep_len = compute_total_frames(ce.clips)
-        columns["episode_index"].append(new_ep_idx)
-        columns["tasks"].append([ce.task_text.strip() or "(unlabeled task)"])
-        columns["length"].append(ep_len)
-        columns["data/chunk_index"].append(data_meta[new_ep_idx]["data/chunk_index"])
-        columns["data/file_index"].append(data_meta[new_ep_idx]["data/file_index"])
-        columns["dataset_from_index"].append(data_meta[new_ep_idx]["dataset_from_index"])
-        columns["dataset_to_index"].append(data_meta[new_ep_idx]["dataset_to_index"])
-        columns["meta/episodes/chunk_index"].append(0)
-        columns["meta/episodes/file_index"].append(0)
-
-        for vid_key in video_keys:
-            for suffix in ("chunk_index", "file_index", "from_timestamp", "to_timestamp"):
-                col_name = f"videos/{vid_key}/{suffix}"
-                columns[col_name].append(video_meta[new_ep_idx][col_name])
-
-    ep_out_path = dst_root / DEFAULT_EPISODES_PATH.format(chunk_index=0, file_index=0)
-    ep_out_path.parent.mkdir(parents=True, exist_ok=True)
+            schema_fields.append(pa.field(f"videos/{vid_key}/{suffix}", arrow_t))
     ep_schema = pa.schema(schema_fields)
-    pq.write_table(pa.Table.from_pydict(columns, schema=ep_schema), ep_out_path, compression="snappy")
+
+    for shard in shards:
+        columns: dict[str, list[Any]] = {field.name: [] for field in schema_fields}
+        for offset_idx, ce in enumerate(shard.episodes):
+            new_ep_idx = shard.start_ep_idx + offset_idx
+            ep_len = compute_total_frames(ce.clips)
+            columns["episode_index"].append(new_ep_idx)
+            columns["tasks"].append([ce.task_text.strip() or "(unlabeled task)"])
+            columns["length"].append(ep_len)
+            columns["data/chunk_index"].append(data_meta[new_ep_idx]["data/chunk_index"])
+            columns["data/file_index"].append(data_meta[new_ep_idx]["data/file_index"])
+            columns["dataset_from_index"].append(data_meta[new_ep_idx]["dataset_from_index"])
+            columns["dataset_to_index"].append(data_meta[new_ep_idx]["dataset_to_index"])
+            columns["meta/episodes/chunk_index"].append(shard.chunk_index)
+            columns["meta/episodes/file_index"].append(shard.file_index)
+
+            for vid_key in video_keys:
+                for suffix in ("chunk_index", "file_index", "from_timestamp", "to_timestamp"):
+                    col_name = f"videos/{vid_key}/{suffix}"
+                    columns[col_name].append(video_meta[new_ep_idx][col_name])
+
+        ep_out_path = dst_root / DEFAULT_EPISODES_PATH.format(
+            chunk_index=shard.chunk_index,
+            file_index=shard.file_index,
+        )
+        ep_out_path.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(
+            pa.Table.from_pydict(columns, schema=ep_schema),
+            ep_out_path,
+            compression="snappy",
+        )
 
     for vid_key, probed in probed_video_info.items():
         existing_info = dict(features[vid_key].get("info") or {})
@@ -524,16 +703,17 @@ def _write_reindexed_metadata(
         existing_info.setdefault("is_depth_map", False)
         features[vid_key]["info"] = existing_info
 
+    max_chunk_index = max((shard.chunk_index for shard in shards), default=0)
     updated_info = dict(info)
     updated_info["features"] = features
-    updated_info["total_episodes"] = len(curated_rows)
+    updated_info["total_episodes"] = total_episodes
     updated_info["total_frames"] = total_frames
     updated_info["total_tasks"] = total_tasks
-    updated_info["splits"] = {"train": f"0:{len(curated_rows)}"}
-    if "total_chunks" in updated_info:
-        updated_info["total_chunks"] = 1
-    if "total_videos" in updated_info:
-        updated_info["total_videos"] = len(video_keys)
+    updated_info["splits"] = {"train": f"0:{total_episodes}"}
+    if len(shards) > 1 or "total_chunks" in updated_info:
+        updated_info["total_chunks"] = max_chunk_index + 1
+    if len(shards) > 1 or "total_videos" in updated_info:
+        updated_info["total_videos"] = len(video_keys) * len(shards)
 
     (dst_root / "meta").mkdir(parents=True, exist_ok=True)
     (dst_root / INFO_REL_PATH).write_text(json.dumps(updated_info, indent=2) + "\n", encoding="utf-8")
@@ -562,8 +742,11 @@ def _zip_directory(src_dir: Path, zip_path: Path, archive_root_name: str) -> Non
 def export_dataset_zip(
     dataset_id: str,
     session: Session | None = None,
+    *,
+    episodes_per_shard: int | None = None,
+    on_progress: ExportProgressCallback | None = None,
 ) -> tuple[Path, Path, str]:
-    """Rebuild a clean LeRobot v3.0+ dataset from active ``curated_episodes`` and zip it.
+    """Rebuild a clean sharded LeRobot v3.0+ dataset from active ``curated_episodes`` and zip it.
 
     Returns ``(temp_dir, zip_path, download_filename)``; caller is responsible for
     cleaning up ``temp_dir`` after streaming ``zip_path``.
@@ -575,6 +758,13 @@ def export_dataset_zip(
     source_by_id = snapshot.sources
     info = json.loads((src_root / INFO_REL_PATH).read_text(encoding="utf-8"))
 
+    shards = _build_export_shards(curated_rows, info, episodes_per_shard)
+    total_episodes = len(curated_rows)
+    num_shards = len(shards)
+
+    if on_progress is not None:
+        on_progress("writing_parquet", 0, total_episodes, num_shards)
+
     temp_dir = Path(tempfile.mkdtemp(prefix="ticklab_export_"))
     try:
         export_root_name = f"{dataset_id}_exported"
@@ -583,32 +773,51 @@ def export_dataset_zip(
 
         task_to_idx = _write_curated_tasks_parquet(dst_root, curated_rows)
         data_meta, total_frames = _rebuild_data_parquets(
-            src_root, dst_root, info, curated_rows, source_by_id, task_to_idx
+            src_root,
+            dst_root,
+            info,
+            shards,
+            source_by_id,
+            task_to_idx,
+            total_episodes,
+            on_progress=on_progress,
         )
         video_meta, probed_video_info = _rebuild_videos_for_curated(
-            src_root, dst_root, info, curated_rows, source_by_id
+            src_root,
+            dst_root,
+            info,
+            shards,
+            source_by_id,
+            total_episodes,
+            on_progress=on_progress,
         )
+        if on_progress is not None:
+            on_progress("writing_metadata", total_episodes, total_episodes, num_shards)
         _write_reindexed_metadata(
             src_root=src_root,
             dst_root=dst_root,
             info=info,
-            curated_rows=curated_rows,
+            shards=shards,
             data_meta=data_meta,
             video_meta=video_meta,
             probed_video_info=probed_video_info,
+            total_episodes=total_episodes,
             total_frames=total_frames,
             total_tasks=len(task_to_idx),
         )
 
+        if on_progress is not None:
+            on_progress("packaging_zip", total_episodes, total_episodes, num_shards)
         zip_filename = f"{export_root_name}.zip"
         zip_path = temp_dir / zip_filename
         _zip_directory(dst_root, zip_path, export_root_name)
 
         elapsed_s = time.perf_counter() - started_at
         logger.info(
-            "Exported dataset '%s' (%d episodes, %d frames) in %.2fs",
+            "Exported dataset '%s' (%d episodes, %d shards, %d frames) in %.2fs",
             dataset_id,
-            len(curated_rows),
+            total_episodes,
+            num_shards,
             total_frames,
             elapsed_s,
         )

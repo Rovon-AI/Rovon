@@ -7,20 +7,21 @@ export rebuilding, and HTTP Range calculations live in dedicated service modules
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
+import json
 import shutil
 import threading
 from pathlib import Path
 from typing import TypeVar
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
-from .database import get_db
+from .database import Dataset, get_db, session_scope
 from .editor import (
     EditConflictError,
     EditNotFoundError,
@@ -37,6 +38,7 @@ from .editor import (
     unmerge_clip,
     update_episode_task,
 )
+from .export_jobs import ExportJobNotReadyError, export_job_manager
 from .exporter import ExportNotFoundError, ExportValidationError, export_dataset_zip
 from .importer import (
     DatasetConflictError,
@@ -57,6 +59,8 @@ from .models import (
     EpisodeStatusResult,
     EpisodeSummary,
     EpisodeTelemetryResponse,
+    ExportJobCreateRequest,
+    ExportJobStatus,
     ImportDatasetResult,
     LocalImportRequest,
     MergeEpisodesRequest,
@@ -71,6 +75,7 @@ from .models import (
     UpdateTaskRequest,
     WorkspaceBootstrapResponse,
 )
+from .realtime import SSE_HEARTBEAT_INTERVAL_S, dataset_event_hub
 from .scanner import scan_datasets
 from .services import (
     DEFAULT_EPISODE_PAGE_LIMIT,
@@ -274,14 +279,20 @@ class _TempDirFileResponse(FileResponse):
 
 
 @router.get("/datasets/{dataset_id}/export")
-def get_export_dataset(dataset_id: str) -> FileResponse:
+def get_export_dataset(
+    dataset_id: str,
+    episodes_per_shard: int | None = Query(default=None, ge=1, le=10000),
+) -> FileResponse:
     """Rebuild a clean LeRobot v3.0+ ZIP reflecting curated edits and stream it.
 
     Why no Depends(get_db): export_dataset_zip loads a short-lived DB snapshot and closes the
     session before running heavy PyAV re-encoding and ZIP packaging.
     """
     try:
-        temp_dir, zip_path, download_filename = export_dataset_zip(dataset_id)
+        temp_dir, zip_path, download_filename = export_dataset_zip(
+            dataset_id,
+            episodes_per_shard=episodes_per_shard,
+        )
     except ExportNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ExportValidationError as exc:
@@ -293,6 +304,131 @@ def get_export_dataset(dataset_id: str) -> FileResponse:
         filename=download_filename,
         headers={"Cache-Control": "no-store"},
         cleanup_dir=temp_dir,
+    )
+
+
+@router.post("/datasets/{dataset_id}/export/jobs", response_model=ExportJobStatus, status_code=202)
+def post_start_export_job(
+    dataset_id: str,
+    payload: ExportJobCreateRequest | None = None,
+    db: Session = Depends(get_db),
+) -> ExportJobStatus:
+    """Start an asynchronous sharded export job for ``dataset_id``."""
+    try:
+        return export_job_manager.start_job(
+            dataset_id,
+            episodes_per_shard=payload.episodes_per_shard if payload else None,
+            session=db,
+        )
+    except ExportNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ExportValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/datasets/{dataset_id}/export/jobs/{job_id}", response_model=ExportJobStatus)
+def get_export_job_status(
+    dataset_id: str,
+    job_id: str,
+) -> ExportJobStatus:
+    """Poll progress and download readiness of an asynchronous export job."""
+    status = export_job_manager.get_status(dataset_id, job_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail=f"Export job '{job_id}' not found")
+    return status
+
+
+@router.get("/datasets/{dataset_id}/export/jobs/{job_id}/download")
+def download_export_job(
+    dataset_id: str,
+    job_id: str,
+) -> FileResponse:
+    """Stream the completed ZIP archive produced by an asynchronous export job."""
+    try:
+        artifact = export_job_manager.get_download_artifact(dataset_id, job_id)
+    except ExportJobNotReadyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if artifact is None:
+        raise HTTPException(status_code=404, detail=f"Export job '{job_id}' not found")
+
+    zip_path, download_filename = artifact
+    return FileResponse(
+        path=zip_path,
+        media_type="application/zip",
+        filename=download_filename,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _check_dataset_exists(app: FastAPI, dataset_id: str) -> bool:
+    """Verify dataset existence in a short-lived DB session (respecting test overrides)."""
+    override = app.dependency_overrides.get(get_db)
+    if override is None:
+        with session_scope() as db:
+            return db.get(Dataset, dataset_id) is not None
+
+    db_gen = override()
+    session = next(db_gen)
+    try:
+        exists = session.get(Dataset, dataset_id) is not None
+    except BaseException as exc:
+        try:
+            db_gen.throw(exc)
+        except StopIteration:
+            pass
+        raise
+    else:
+        try:
+            next(db_gen)
+        except StopIteration:
+            pass
+        return exists
+
+
+@router.get("/datasets/{dataset_id}/events")
+async def stream_dataset_events(
+    dataset_id: str,
+    request: Request,
+    max_events: int | None = Query(default=None, ge=1, le=100),
+) -> StreamingResponse:
+    """Stream real-time dataset mutation notifications over Server-Sent Events (SSE).
+
+    Why no Depends(get_db): keeping a DB session open for the lifetime of an SSE stream
+    would exhaust PostgreSQL connection pools under many concurrent clients.
+    """
+    exists = await run_in_threadpool(_check_dataset_exists, request.app, dataset_id)
+    if not exists:
+        raise HTTPException(status_code=404, detail=f"Dataset '{dataset_id}' not found")
+
+    entry = dataset_event_hub.register(dataset_id)
+    _, queue = entry
+
+    async def _event_stream() -> AsyncIterator[str]:
+        sent_events = 0
+        try:
+            yield ": connected\n\n"
+            while max_events is None or sent_events < max_events:
+                if await request.is_disconnected():
+                    break
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=SSE_HEARTBEAT_INTERVAL_S)
+                    yield f"event: dataset_mutated\ndata: {json.dumps(event, separators=(',', ':'))}\n\n"
+                    sent_events += 1
+                except TimeoutError:
+                    if await request.is_disconnected():
+                        break
+                    yield ": ping\n\n"
+        finally:
+            dataset_event_hub.unregister(dataset_id, entry)
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
@@ -320,10 +456,11 @@ def get_paginated_dataset_episodes(
     q: str | None = Query(default=None, description="Optional filter on task text or episode index"),
     include_deleted: bool = Query(default=True),
     include_first_playback: bool = Query(default=False),
+    after_sort_key: str | None = Query(default=None),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> PaginatedDatasetEpisodesResponse:
-    """Fetch a paginated slice of curated episodes with server-side filtering."""
+    """Fetch a paginated slice of curated episodes with keyset cursor & server-side filtering."""
     payload = list_paginated_dataset_episodes(
         dataset_id=dataset_id,
         offset=offset,
@@ -331,6 +468,7 @@ def get_paginated_dataset_episodes(
         query=q,
         include_deleted=include_deleted,
         include_first_playback=include_first_playback,
+        after_sort_key=after_sort_key,
         actor_id=actor_id,
         session=db,
     )
@@ -394,7 +532,13 @@ def post_merge_episodes(
     """Concatenate 2+ curated episodes into a single unified episode."""
     try:
         return _attach_episode_detail(
-            merge_episodes(dataset_id, payload.episode_ids, actor_id=actor_id, session=db),
+            merge_episodes(
+                dataset_id,
+                payload.episode_ids,
+                expected_versions=payload.expected_versions,
+                actor_id=actor_id,
+                session=db,
+            ),
             db,
             actor_id,
         )
@@ -507,6 +651,7 @@ def patch_trim_episode(
                 episode_id,
                 payload.start_frame,
                 payload.end_frame,
+                expected_version=payload.expected_version,
                 actor_id=actor_id,
                 session=db,
             ),
@@ -524,13 +669,19 @@ def patch_trim_episode(
 @router.post("/episodes/{episode_id}/trim/reset", response_model=EditMutationResult)
 def post_reset_trim_episode(
     episode_id: str,
+    expected_version: int | None = Query(default=None, ge=1),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
     """Restore each clip in a curated episode to its full underlying source length."""
     try:
         return _attach_episode_detail(
-            reset_episode_trim(episode_id, actor_id=actor_id, session=db),
+            reset_episode_trim(
+                episode_id,
+                expected_version=expected_version,
+                actor_id=actor_id,
+                session=db,
+            ),
             db,
             actor_id,
         )
@@ -552,7 +703,13 @@ def patch_update_episode_task(
     """Update the natural-language task instruction for a curated episode."""
     try:
         return _attach_episode_detail(
-            update_episode_task(episode_id, payload.task_text, actor_id=actor_id, session=db),
+            update_episode_task(
+                episode_id,
+                payload.task_text,
+                expected_version=payload.expected_version,
+                actor_id=actor_id,
+                session=db,
+            ),
             db,
             actor_id,
         )
@@ -574,7 +731,13 @@ def post_split_episode(
     """Split a curated episode into two consecutive curated episodes at ``split_at_frame``."""
     try:
         return _attach_episode_detail(
-            split_episode(episode_id, payload.split_at_frame, actor_id=actor_id, session=db),
+            split_episode(
+                episode_id,
+                payload.split_at_frame,
+                expected_version=payload.expected_version,
+                actor_id=actor_id,
+                session=db,
+            ),
             db,
             actor_id,
         )
@@ -596,7 +759,13 @@ def patch_reorder_episode_clips(
     """Reorder clips inside a multi-clip curated episode."""
     try:
         return _attach_episode_detail(
-            reorder_episode_clips(episode_id, payload.clip_indices, actor_id=actor_id, session=db),
+            reorder_episode_clips(
+                episode_id,
+                payload.clip_indices,
+                expected_version=payload.expected_version,
+                actor_id=actor_id,
+                session=db,
+            ),
             db,
             actor_id,
         )
@@ -618,7 +787,13 @@ def post_unmerge_clip(
     """Extract one clip from a merged episode into a standalone curated episode."""
     try:
         return _attach_episode_detail(
-            unmerge_clip(episode_id, payload.clip_index, actor_id=actor_id, session=db),
+            unmerge_clip(
+                episode_id,
+                payload.clip_index,
+                expected_version=payload.expected_version,
+                actor_id=actor_id,
+                session=db,
+            ),
             db,
             actor_id,
         )
@@ -633,11 +808,21 @@ def post_unmerge_clip(
 @router.delete("/episodes/{episode_id}", response_model=EpisodeStatusResult)
 def delete_episode(
     episode_id: str,
+    expected_version: int | None = Query(default=None, ge=1),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EpisodeStatusResult:
     """Logically mark a curated episode as deleted (non-destructive; reversible via restore)."""
-    result = set_episode_deleted(episode_id, is_deleted=True, actor_id=actor_id, session=db)
+    try:
+        result = set_episode_deleted(
+            episode_id,
+            is_deleted=True,
+            expected_version=expected_version,
+            actor_id=actor_id,
+            session=db,
+        )
+    except EditConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
     return result
@@ -646,11 +831,21 @@ def delete_episode(
 @router.post("/episodes/{episode_id}/restore", response_model=EpisodeStatusResult)
 def restore_episode(
     episode_id: str,
+    expected_version: int | None = Query(default=None, ge=1),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EpisodeStatusResult:
     """Restore a logically deleted curated episode (Undo)."""
-    result = set_episode_deleted(episode_id, is_deleted=False, actor_id=actor_id, session=db)
+    try:
+        result = set_episode_deleted(
+            episode_id,
+            is_deleted=False,
+            expected_version=expected_version,
+            actor_id=actor_id,
+            session=db,
+        )
+    except EditConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
     return result

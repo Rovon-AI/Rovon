@@ -115,15 +115,8 @@ _DATASET_STATS_SQL = text(
         COUNT(*) FILTER (WHERE NOT ce.is_deleted) AS active_episodes,
         COUNT(*) FILTER (WHERE ce.is_deleted) AS deleted_episodes,
         COUNT(DISTINCT ce.task_text) FILTER (WHERE NOT ce.is_deleted) AS total_tasks,
-        COALESCE(SUM(cf.frames) FILTER (WHERE NOT ce.is_deleted), 0) AS total_frames
+        COALESCE(SUM(ce.frame_count) FILTER (WHERE NOT ce.is_deleted), 0) AS total_frames
     FROM curated_episodes AS ce
-    LEFT JOIN LATERAL (
-        SELECT COALESCE(
-            SUM((elem->>'end_frame')::bigint - (elem->>'start_frame')::bigint + 1),
-            0
-        ) AS frames
-        FROM jsonb_array_elements(ce.clips) AS elem
-    ) AS cf ON NOT ce.is_deleted
     GROUP BY ce.dataset_id
     """
 )
@@ -232,6 +225,7 @@ def _build_episode_summary(
         id=str(ce.id),
         dataset_id=ce.dataset_id,
         sort_key=str(ce.sort_key),
+        version=int(ce.version),
         display_order=ordinal_index,
         episode_index=ordinal_index,
         length=length,
@@ -324,12 +318,14 @@ def list_paginated_dataset_episodes(
     query: str | None = None,
     include_deleted: bool = True,
     include_first_playback: bool = False,
+    after_sort_key: str | None = None,
     actor_id: str | None = None,
     session: Session | None = None,
 ) -> PaginatedDatasetEpisodesResponse | None:
-    """Return one paginated slice of curated episodes with server-side search and totals."""
+    """Return one paginated slice of curated episodes with keyset cursor & server-side search."""
     safe_offset = max(0, int(offset))
     safe_limit = max(1, min(MAX_EPISODE_PAGE_LIMIT, int(limit)))
+    cursor = after_sort_key.strip() if after_sort_key and after_sort_key.strip() else None
 
     with session_scope(session) as db:
         dataset = db.get(Dataset, dataset_id)
@@ -348,16 +344,60 @@ def list_paginated_dataset_episodes(
         trimmed = query.strip() if query else ""
         if not trimmed and include_deleted:
             total_count = active_count + deleted_count
-            curated_rows = list(
-                db.scalars(
-                    select(CuratedEpisode)
-                    .where(CuratedEpisode.dataset_id == dataset_id)
-                    .order_by(CuratedEpisode.sort_key.asc())
-                    .offset(safe_offset)
-                    .limit(safe_limit)
-                ).all()
+            stmt = select(CuratedEpisode).where(CuratedEpisode.dataset_id == dataset_id)
+            if cursor is not None:
+                stmt = stmt.where(CuratedEpisode.sort_key > cursor)
+            stmt = stmt.order_by(CuratedEpisode.sort_key.asc())
+            if cursor is None and safe_offset > 0:
+                stmt = stmt.offset(safe_offset)
+            fetched = list(db.scalars(stmt.limit(safe_limit + 1)).all())
+            has_more = len(fetched) > safe_limit
+            page_rows = fetched[:safe_limit]
+            if cursor is not None:
+                base_ordinal = (
+                    compute_episode_ordinal_index(db, dataset_id, str(page_rows[0].sort_key))
+                    if page_rows
+                    else total_count
+                )
+                ordered_pairs = [(ce, base_ordinal + idx) for idx, ce in enumerate(page_rows)]
+            else:
+                ordered_pairs = [(ce, safe_offset + idx) for idx, ce in enumerate(page_rows)]
+        elif not trimmed and not include_deleted:
+            total_count = active_count
+            stmt = select(CuratedEpisode).where(
+                CuratedEpisode.dataset_id == dataset_id,
+                CuratedEpisode.is_deleted.is_(False),
             )
-            ordered_pairs = [(ce, safe_offset + idx) for idx, ce in enumerate(curated_rows)]
+            if cursor is not None:
+                stmt = stmt.where(CuratedEpisode.sort_key > cursor)
+            stmt = stmt.order_by(CuratedEpisode.sort_key.asc())
+            if cursor is None and safe_offset > 0:
+                stmt = stmt.offset(safe_offset)
+            fetched = list(db.scalars(stmt.limit(safe_limit + 1)).all())
+            has_more = len(fetched) > safe_limit
+            page_rows = fetched[:safe_limit]
+            if page_rows:
+                first_sk = str(page_rows[0].sort_key)
+                last_sk = str(page_rows[-1].sort_key)
+                base_ordinal = compute_episode_ordinal_index(db, dataset_id, first_sk)
+                window_keys = list(
+                    db.scalars(
+                        select(CuratedEpisode.sort_key)
+                        .where(
+                            CuratedEpisode.dataset_id == dataset_id,
+                            CuratedEpisode.sort_key >= first_sk,
+                            CuratedEpisode.sort_key <= last_sk,
+                        )
+                        .order_by(CuratedEpisode.sort_key.asc())
+                    ).all()
+                )
+                ordinal_by_sk = {str(sk): base_ordinal + idx for idx, sk in enumerate(window_keys)}
+                ordered_pairs = [
+                    (ce, ordinal_by_sk.get(str(ce.sort_key), base_ordinal + idx))
+                    for idx, ce in enumerate(page_rows)
+                ]
+            else:
+                ordered_pairs = []
         else:
             ranked_subq = (
                 select(
@@ -378,21 +418,24 @@ def list_paginated_dataset_episodes(
                 page_stmt = page_stmt.where(ranked_subq.c.is_deleted.is_(False))
                 count_stmt = count_stmt.where(ranked_subq.c.is_deleted.is_(False))
 
-            if trimmed:
-                like_pattern = f"%{trimmed}%"
-                search_filter = or_(
-                    ranked_subq.c.task_text.ilike(like_pattern),
-                    cast(ranked_subq.c.ordinal_index, String).like(like_pattern),
-                )
-                page_stmt = page_stmt.where(search_filter)
-                count_stmt = count_stmt.where(search_filter)
+            like_pattern = f"%{trimmed}%"
+            search_filter = or_(
+                ranked_subq.c.task_text.ilike(like_pattern),
+                cast(ranked_subq.c.ordinal_index, String).like(like_pattern),
+            )
+            page_stmt = page_stmt.where(search_filter)
+            count_stmt = count_stmt.where(search_filter)
 
             total_count = int(db.scalar(count_stmt) or 0)
-            page_entries = db.execute(
-                page_stmt.order_by(ranked_subq.c.sort_key.asc())
-                .offset(safe_offset)
-                .limit(safe_limit)
-            ).all()
+            if cursor is not None:
+                page_stmt = page_stmt.where(ranked_subq.c.sort_key > cursor)
+            page_stmt = page_stmt.order_by(ranked_subq.c.sort_key.asc())
+            if cursor is None and safe_offset > 0:
+                page_stmt = page_stmt.offset(safe_offset)
+
+            fetched_entries = db.execute(page_stmt.limit(safe_limit + 1)).all()
+            has_more = len(fetched_entries) > safe_limit
+            page_entries = fetched_entries[:safe_limit]
             page_ids = [row[0] for row in page_entries]
             by_id = (
                 {
@@ -448,6 +491,7 @@ def list_paginated_dataset_episodes(
         _build_episode_summary(ce, ordinal_idx, fps, source_by_id)
         for ce, ordinal_idx in ordered_pairs
     ]
+    next_cursor = summaries[-1].sort_key if (has_more and summaries) else None
     url_template = (
         f"/api/datasets/{quote(dataset_id, safe='')}/videos/{{camera_key}}/{{chunk_index}}/{{file_index}}"
     )
@@ -463,9 +507,10 @@ def list_paginated_dataset_episodes(
         total_count=total_count,
         active_count=active_count,
         deleted_count=deleted_count,
-        offset=safe_offset,
+        offset=0 if cursor is not None else safe_offset,
         limit=safe_limit,
-        has_more=(safe_offset + len(summaries)) < total_count,
+        has_more=has_more,
+        next_cursor=next_cursor,
         episodes=summaries,
         initial_episode_detail=initial_detail,
     )
@@ -973,6 +1018,7 @@ def list_resolved_dataset_episodes(
             (
                 str(ce.id),
                 str(ce.sort_key),
+                int(ce.version),
                 idx,
                 ce.task_text,
                 bool(ce.is_deleted),
@@ -982,7 +1028,7 @@ def list_resolved_dataset_episodes(
         ]
 
     resolved_items: list[ResolvedDatasetEpisodeItem] = []
-    for ce_id_str, sort_key, ordinal_idx, task_text, is_deleted, raw_clips in row_snapshots:
+    for ce_id_str, sort_key, ce_version, ordinal_idx, task_text, is_deleted, raw_clips in row_snapshots:
         resolved_clips, clip_boundaries, _ = _resolve_clips_metadata(
             dataset_id=dataset_id,
             fps=fps,
@@ -1028,6 +1074,7 @@ def list_resolved_dataset_episodes(
             ResolvedDatasetEpisodeItem(
                 id=ce_id_str,
                 sort_key=sort_key,
+                version=ce_version,
                 display_order=ordinal_idx,
                 episode_index=ordinal_idx,
                 length=length,
@@ -1199,6 +1246,7 @@ def get_episode_detail(
         dataset_action_info_json = dataset.action_info_json
         ce_id_str = str(ce.id)
         ce_sort_key = str(ce.sort_key)
+        ce_version = int(ce.version)
         ce_ordinal_index = compute_episode_ordinal_index(db, dataset_id, ce_sort_key)
         ce_task_text = ce.task_text
         ce_is_deleted = bool(ce.is_deleted)
@@ -1251,6 +1299,7 @@ def get_episode_detail(
         id=ce_id_str,
         dataset_id=dataset_id,
         sort_key=ce_sort_key,
+        version=ce_version,
         display_order=ce_ordinal_index,
         episode_index=ce_ordinal_index,
         robot_type=dataset_robot_type,
@@ -1276,13 +1325,18 @@ def get_episode_detail(
 def set_episode_deleted(
     episode_id: str,
     is_deleted: bool,
+    expected_version: int | None = None,
     actor_id: str | None = None,
     session: Session | None = None,
 ) -> EpisodeStatusResult | None:
     """Toggle logical ``is_deleted`` on a curated episode (returning ``None`` when missing)."""
     try:
         return set_curated_episode_deleted(
-            episode_id, is_deleted=is_deleted, actor_id=actor_id, session=session
+            episode_id,
+            is_deleted=is_deleted,
+            expected_version=expected_version,
+            actor_id=actor_id,
+            session=session,
         )
     except EditNotFoundError:
         return None
