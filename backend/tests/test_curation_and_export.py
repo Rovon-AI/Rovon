@@ -19,6 +19,7 @@ from unittest.mock import patch
 import av
 import numpy as np
 import pandas as pd
+from PIL import Image
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -629,6 +630,49 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
         det_no_prev = json.loads(body_det)
         self.assertEqual(det_no_prev["preview_rows"], [])
         self.assertEqual(len(det_no_prev["clips"]), 1)
+
+    def test_video_frame_preview_endpoint_and_etag(self) -> None:
+        st0, hdr0, body0 = self.request(
+            "GET",
+            f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0/frame?t=0.0&w=320",
+        )
+        self.assertEqual(st0, 200)
+        self.assertEqual(hdr0.get("content-type"), "image/jpeg")
+        etag = hdr0.get("etag", "")
+        self.assertTrue(etag)
+        with Image.open(io.BytesIO(body0)) as img0:
+            self.assertEqual(img0.format, "JPEG")
+            self.assertLessEqual(img0.width, 320)
+            r_mean_t0 = float(np.asarray(img0)[:, :, 0].mean())
+
+        st_304, _, body_304 = self.request(
+            "GET",
+            f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0/frame?t=0.0&w=320",
+            headers={"If-None-Match": etag},
+        )
+        self.assertEqual(st_304, 304)
+        self.assertEqual(body_304, b"")
+
+        st1, _, body1 = self.request(
+            "GET",
+            f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0/frame?t=1.0&w=320",
+        )
+        self.assertEqual(st1, 200)
+        with Image.open(io.BytesIO(body1)) as img1:
+            r_mean_t1 = float(np.asarray(img1)[:, :, 0].mean())
+        # Synthetic dataset ramps R by color_step=5 per frame at 10 fps -> t=1.0s is +50 brighter.
+        self.assertGreater(r_mean_t1, r_mean_t0 + 25.0)
+
+        self.assertEqual(
+            self.request("GET", "/api/datasets/unknown_ds/videos/observation.images.top/0/0/frame")[0],
+            404,
+        )
+        self.assertEqual(
+            self.request(
+                "GET", f"/api/datasets/{self.dataset_id}/videos/observation.images.invalid/0/0/frame"
+            )[0],
+            404,
+        )
 
 
 if __name__ == "__main__":
