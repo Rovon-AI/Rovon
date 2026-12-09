@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+import re
+
+from pydantic import BaseModel, Field, field_validator
 
 ParquetCellValue = str | int | float | bool | None | list[object]
 
@@ -337,3 +339,122 @@ class ScanResult(BaseModel):
     episodes_indexed: int
     dataset_ids: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
+
+
+PASSWORD_MIN_LENGTH = 5
+PASSWORD_MAX_LENGTH = 20
+USERNAME_MIN_LENGTH = 3
+USERNAME_MAX_LENGTH = 32
+DISPLAY_NAME_MAX_LENGTH = 64
+
+_PASSWORD_PATTERN = re.compile(r"[A-Za-z0-9]{5,20}")
+_USERNAME_PATTERN = re.compile(r"[A-Za-z0-9]{3,32}")
+
+
+def validate_password_format(value: str) -> str:
+    """Require strict ASCII alphanumeric passwords of 5 to 20 characters (no symbols)."""
+    if not isinstance(value, str) or not _PASSWORD_PATTERN.fullmatch(value):
+        raise ValueError(
+            "Password must be 5 to 20 half-width alphanumeric characters (A-Z, a-z, 0-9; symbols are not allowed)."
+        )
+    return value
+
+
+def validate_username_format(value: str) -> str:
+    """Require strict ASCII alphanumeric usernames of 3 to 32 characters (no symbols)."""
+    if not isinstance(value, str) or not _USERNAME_PATTERN.fullmatch(value):
+        raise ValueError(
+            "Username must be 3 to 32 half-width alphanumeric characters (A-Z, a-z, 0-9; symbols are not allowed)."
+        )
+    return value
+
+
+def validate_display_name(value: str | None) -> str | None:
+    """Normalize optional display name and reject control characters or excessive length."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > DISPLAY_NAME_MAX_LENGTH:
+        raise ValueError(f"Display name must be at most {DISPLAY_NAME_MAX_LENGTH} characters.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError("Display name contains invalid control characters.")
+    return cleaned
+
+
+class AuthConfigResponse(BaseModel):
+    """Public authentication configuration flags and input constraints."""
+
+    dev_mode_enabled: bool
+    registration_enabled: bool
+    password_min_length: int = PASSWORD_MIN_LENGTH
+    password_max_length: int = PASSWORD_MAX_LENGTH
+    username_min_length: int = USERNAME_MIN_LENGTH
+    username_max_length: int = USERNAME_MAX_LENGTH
+
+
+class RegisterRequest(BaseModel):
+    """Account registration payload."""
+
+    username: str
+    password: str
+    display_name: str | None = None
+
+    @field_validator("username")
+    @classmethod
+    def _validate_username(cls, value: str) -> str:
+        return validate_username_format(value)
+
+    @field_validator("password")
+    @classmethod
+    def _validate_password(cls, value: str) -> str:
+        return validate_password_format(value)
+
+    @field_validator("display_name")
+    @classmethod
+    def _validate_display_name(cls, value: str | None) -> str | None:
+        return validate_display_name(value)
+
+
+class LoginRequest(BaseModel):
+    """Password login payload."""
+
+    username: str
+    password: str
+
+    @field_validator("username")
+    @classmethod
+    def _validate_username(cls, value: str) -> str:
+        return validate_username_format(value)
+
+    @field_validator("password")
+    @classmethod
+    def _validate_password(cls, value: str) -> str:
+        return validate_password_format(value)
+
+
+class AuthUserResponse(BaseModel):
+    """Authenticated user profile returned to the frontend."""
+
+    id: str
+    username: str
+    display_name: str
+    role: str
+    is_dev_account: bool
+    created_at: str
+    last_login_at: str | None = None
+
+
+class AuthSessionResponse(BaseModel):
+    """Active authenticated session descriptor."""
+
+    user: AuthUserResponse
+    auth_mode: str
+    expires_at: str
+
+
+class LogoutResponse(BaseModel):
+    """Confirmation returned after session revocation."""
+
+    ok: bool = True

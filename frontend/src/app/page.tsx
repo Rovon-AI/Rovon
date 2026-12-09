@@ -1,6 +1,8 @@
 "use client";
 
+import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AuthGate } from "@/components/AuthGate";
 import { CameraGrid } from "@/components/CameraGrid";
 import { EpisodeSidebar } from "@/components/EpisodeSidebar";
 import { HeaderBar } from "@/components/HeaderBar";
@@ -11,15 +13,20 @@ import { TimelineControls } from "@/components/TimelineControls";
 import {
   deleteEpisode,
   exportDatasetZip,
+  fetchAuthConfig,
+  fetchCurrentSession,
   fetchDatasets,
   fetchEpisodeDetail,
   fetchResolvedDatasetEpisodes,
   isAbortError,
+  logoutAccount,
   mergeEpisodes,
   redoEdit,
   reorderEpisodeClips,
+  RequestTimeoutError,
   resetEpisodeTrim,
   restoreEpisode,
+  setUnauthorizedHandler,
   splitEpisode,
   triggerScan,
   trimEpisode,
@@ -35,9 +42,12 @@ import {
   hydrateResolvedDataset,
 } from "@/lib/clipPlayback";
 import { PlaybackStore } from "@/lib/playbackStore";
+import { formatMessage, useLocale } from "@/lib/i18n";
 import { useTickLabSettings } from "@/lib/settings";
 import { useIsDesktop } from "@/lib/useViewport";
 import type {
+  AuthConfig,
+  AuthSession,
   CameraInfo,
   DatasetSummary,
   EditHistoryState,
@@ -147,7 +157,26 @@ function useKeyboardNavigation(handlers: KeyboardShortcutHandlers): void {
   }, []);
 }
 
-export default function TickLabWorkspacePage() {
+const DEFAULT_AUTH_CONFIG: AuthConfig = {
+  dev_mode_enabled: false,
+  registration_enabled: true,
+  password_min_length: 5,
+  password_max_length: 20,
+  username_min_length: 3,
+  username_max_length: 32,
+};
+
+interface TickLabWorkspaceProps {
+  authSession: AuthSession;
+  isLoggingOut: boolean;
+  onLogout: () => void;
+}
+
+function TickLabWorkspace({
+  authSession,
+  isLoggingOut,
+  onLogout,
+}: TickLabWorkspaceProps) {
   const { settings, setShowDeleted, setConfirmBeforeDelete, setAutoPlay } = useTickLabSettings();
 
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
@@ -1091,6 +1120,8 @@ export default function TickLabWorkspacePage() {
         showDeleted={settings.showDeleted}
         confirmBeforeDelete={settings.confirmBeforeDelete}
         autoPlay={settings.autoPlay}
+        authSession={authSession}
+        isLoggingOut={isLoggingOut}
         onSelectDataset={(datasetId) => {
           setSelectedDatasetId(datasetId);
           selectedEpisodeIdRef.current = "";
@@ -1115,6 +1146,7 @@ export default function TickLabWorkspacePage() {
         onToggleShowDeleted={setShowDeleted}
         onToggleConfirmBeforeDelete={setConfirmBeforeDelete}
         onToggleAutoPlay={setAutoPlay}
+        onLogout={onLogout}
       />
 
       {errorMessage && (
@@ -1222,5 +1254,165 @@ export default function TickLabWorkspacePage() {
         onImported={handleImported}
       />
     </div>
+  );
+}
+
+type AuthNoticeState =
+  | { kind: "session_expired" }
+  | { kind: "timeout" }
+  | { kind: "connection_failed"; detail: string }
+  | null;
+
+export default function TickLabApp() {
+  const { locale, messages } = useLocale();
+  const [authConfig, setAuthConfig] = useState<AuthConfig>(DEFAULT_AUTH_CONFIG);
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
+  const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
+  const [authNotice, setAuthNotice] = useState<AuthNoticeState>(null);
+  const authAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
+  const bootstrapAuth = useCallback(async () => {
+    authAbortRef.current?.abort();
+    const controller = new AbortController();
+    authAbortRef.current = controller;
+
+    setIsCheckingAuth(true);
+    try {
+      const [configResult, sessionResult] = await Promise.allSettled([
+        fetchAuthConfig(controller.signal),
+        fetchCurrentSession(controller.signal),
+      ]);
+
+      if (controller.signal.aborted) {
+        return;
+      }
+
+      if (configResult.status === "fulfilled") {
+        setAuthConfig(configResult.value);
+      }
+
+      if (sessionResult.status === "fulfilled") {
+        setAuthSession(sessionResult.value);
+      } else {
+        setAuthSession(null);
+      }
+
+      const firstError =
+        configResult.status === "rejected"
+          ? configResult.reason
+          : sessionResult.status === "rejected"
+            ? sessionResult.reason
+            : null;
+
+      if (firstError) {
+        if (firstError instanceof RequestTimeoutError) {
+          setAuthNotice({ kind: "timeout" });
+        } else if (!isAbortError(firstError)) {
+          setAuthNotice({
+            kind: "connection_failed",
+            detail: firstError instanceof Error ? firstError.message : "",
+          });
+        }
+      } else {
+        setAuthNotice(null);
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsCheckingAuth(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void bootstrapAuth();
+    return () => {
+      authAbortRef.current?.abort();
+    };
+  }, [bootstrapAuth]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setAuthSession(null);
+      setAuthNotice({ kind: "session_expired" });
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  const handleAuthenticated = useCallback((session: AuthSession) => {
+    setAuthSession(session);
+    setAuthNotice(null);
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    if (isLoggingOut) {
+      return;
+    }
+    setIsLoggingOut(true);
+    try {
+      await logoutAccount();
+    } catch {
+      // Clear local session state even if server session already expired.
+    } finally {
+      setAuthSession(null);
+      setAuthNotice(null);
+      setIsLoggingOut(false);
+    }
+  }, [isLoggingOut]);
+
+  const resolvedNoticeMessage = authNotice
+    ? authNotice.kind === "session_expired"
+      ? messages.status.sessionExpired
+      : authNotice.kind === "timeout"
+        ? messages.status.authCheckTimeout
+        : formatMessage(messages.status.connectionFailed, {
+            detail: authNotice.detail,
+          })
+    : "";
+
+  const canRetryAuthCheck =
+    authNotice?.kind === "connection_failed" || authNotice?.kind === "timeout";
+
+  if (isCheckingAuth) {
+    return (
+      <div className="flex min-h-dvh w-full items-center justify-center bg-slate-50 text-slate-600">
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+          <span>{messages.status.checkingAuth}</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authSession) {
+    return (
+      <AuthGate
+        config={authConfig}
+        noticeMessage={resolvedNoticeMessage}
+        onRetryConnection={
+          canRetryAuthCheck
+            ? () => {
+                void bootstrapAuth();
+              }
+            : undefined
+        }
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
+  return (
+    <TickLabWorkspace
+      key={authSession.user.id}
+      authSession={authSession}
+      isLoggingOut={isLoggingOut}
+      onLogout={() => {
+        void handleLogout();
+      }}
+    />
   );
 }

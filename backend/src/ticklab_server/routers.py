@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
+from .auth import require_authenticated_user
 from .database import get_db
 from .editor import (
     EditNotFoundError,
@@ -66,7 +67,11 @@ from .services import (
 
 UPLOAD_CHUNK_BYTES = 1_048_576  # 1 MiB streaming buffer for ZIP uploads
 
-router = APIRouter(prefix="/api", tags=["ticklab"])
+router = APIRouter(
+    prefix="/api",
+    tags=["ticklab"],
+    dependencies=[Depends(require_authenticated_user)],
+)
 
 
 @router.post("/scan", response_model=ScanResult)
