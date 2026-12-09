@@ -136,6 +136,14 @@ def get_database_url() -> str:
     return url
 
 
+def get_psycopg_conninfo(database_url: str | None = None) -> str:
+    """Return a plain ``postgresql://`` connection string for direct psycopg v3 connections."""
+    url = database_url or get_database_url()
+    if url.startswith("postgresql+psycopg://"):
+        return "postgresql://" + url[len("postgresql+psycopg://") :]
+    return url
+
+
 class Base(DeclarativeBase):
     """SQLAlchemy declarative base for TickLab PostgreSQL tables."""
 
@@ -244,6 +252,18 @@ class CuratedEpisode(Base):
     )
     # Why COLLATE "C": ensures PostgreSQL B-tree ordering and ORDER BY match Python ASCII/base-62 order.
     sort_key: Mapped[str] = mapped_column(Text(collation="C"), nullable=False)
+    version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default="1",
+    )
+    frame_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
     task_text: Mapped[str] = mapped_column(Text, nullable=False)
     clips: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
     is_deleted: Mapped[bool] = mapped_column(
@@ -413,6 +433,30 @@ def _ensure_schema_migrations(engine: Engine) -> None:
             conn.execute(text("DROP INDEX IF EXISTS idx_curated_episodes_dataset_order"))
             conn.execute(text("DROP INDEX IF EXISTS idx_curated_episodes_dataset_deleted_order"))
             conn.execute(text("ALTER TABLE curated_episodes DROP COLUMN display_order"))
+
+        if "version" not in columns:
+            conn.execute(
+                text("ALTER TABLE curated_episodes ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
+            )
+        if "frame_count" not in columns:
+            conn.execute(
+                text(
+                    "ALTER TABLE curated_episodes ADD COLUMN frame_count INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    UPDATE curated_episodes AS ce
+                    SET frame_count = COALESCE((
+                        SELECT SUM(
+                            (elem->>'end_frame')::bigint - (elem->>'start_frame')::bigint + 1
+                        )::integer
+                        FROM jsonb_array_elements(ce.clips) AS elem
+                    ), 0)
+                    """
+                )
+            )
 
         conn.execute(
             text(

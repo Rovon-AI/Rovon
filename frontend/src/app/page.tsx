@@ -9,12 +9,15 @@ import { InspectorPane } from "@/components/InspectorPane";
 import { TelemetryGraph } from "@/components/TelemetryGraph";
 import { TimelineControls } from "@/components/TimelineControls";
 import {
+  ApiError,
   deleteEpisode,
   exportDatasetZip,
   fetchDatasets,
   fetchEpisodeDetail,
   fetchPaginatedDatasetEpisodes,
   fetchWorkspaceBootstrap,
+  getClientActorId,
+  getDatasetEventsUrl,
   isAbortError,
   mergeEpisodes,
   redoEdit,
@@ -40,6 +43,7 @@ import { useTickLabSettings } from "@/lib/settings";
 import { useIsDesktop } from "@/lib/useViewport";
 import type {
   CameraInfo,
+  DatasetMutationEvent,
   DatasetSummary,
   EditHistoryState,
   EditMutationResult,
@@ -206,6 +210,7 @@ export default function TickLabWorkspacePage() {
   const [isLoadingDataset, setIsLoadingDataset] = useState<boolean>(true);
   const [isMutatingEpisode, setIsMutatingEpisode] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [exportProgress, setExportProgress] = useState<number | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
   const [showTelemetryGraph, setShowTelemetryGraph] = useState<boolean>(true);
 
@@ -234,8 +239,11 @@ export default function TickLabWorkspacePage() {
   selectedEpisodeIdRef.current = selectedEpisodeId;
   const scanRevisionRef = useRef<number>(0);
   scanRevisionRef.current = scanRevision;
+  const allEpisodesRef = useRef<EpisodeSummary[]>([]);
+  allEpisodesRef.current = allEpisodes;
   const allEpisodesLengthRef = useRef<number>(0);
   allEpisodesLengthRef.current = allEpisodes.length;
+  const nextCursorRef = useRef<string | null>(null);
   const isLoadingMoreRef = useRef<boolean>(false);
   isLoadingMoreRef.current = isLoadingMoreEpisodes;
 
@@ -488,6 +496,7 @@ export default function TickLabWorkspacePage() {
       setActiveEpisodeCount(payload.active_count);
       setDeletedEpisodeCount(payload.deleted_count);
       setHasMoreEpisodes(payload.has_more);
+      nextCursorRef.current = payload.next_cursor ?? null;
       setHistoryState(payload.history);
       setSelectedMergeIds([]);
 
@@ -618,6 +627,7 @@ export default function TickLabWorkspacePage() {
 
     clearPendingNavigation();
     loadMoreAbortRef.current?.abort();
+    nextCursorRef.current = null;
     setIsLoadingMoreEpisodes(false);
     setSelectedMergeIds([]);
 
@@ -700,7 +710,8 @@ export default function TickLabWorkspacePage() {
     setIsLoadingMoreEpisodes(true);
 
     fetchPaginatedDatasetEpisodes(selectedDatasetId, {
-      offset: allEpisodesLengthRef.current,
+      offset: nextCursorRef.current ? undefined : allEpisodesLengthRef.current,
+      afterSortKey: nextCursorRef.current ?? undefined,
       limit: EPISODE_PAGE_SIZE,
       query: debouncedSearchQuery || undefined,
       includeDeleted: settings.showDeleted,
@@ -726,6 +737,7 @@ export default function TickLabWorkspacePage() {
         setActiveEpisodeCount(payload.active_count);
         setDeletedEpisodeCount(payload.deleted_count);
         setHasMoreEpisodes(payload.has_more);
+        nextCursorRef.current = payload.next_cursor ?? null;
       })
       .catch((err) => {
         if (!controller.signal.aborted && !isAbortError(err)) {
@@ -763,6 +775,7 @@ export default function TickLabWorkspacePage() {
         setActiveEpisodeCount(payload.active_count);
         setDeletedEpisodeCount(payload.deleted_count);
         setHasMoreEpisodes(payload.has_more);
+        nextCursorRef.current = payload.next_cursor ?? null;
         setHistoryState(payload.history);
         setSelectedMergeIds((prev) => prev.filter((id) => loadedIdSet.has(id)));
 
@@ -780,6 +793,142 @@ export default function TickLabWorkspacePage() {
     },
     [debouncedSearchQuery, selectEpisodeImmediate, settings.showDeleted],
   );
+
+  const getKnownEpisodeVersion = useCallback((episodeId: string): number | undefined => {
+    if (episodeDetailRef.current?.id === episodeId && episodeDetailRef.current.version !== undefined) {
+      return episodeDetailRef.current.version;
+    }
+    const cached = episodeDetailCacheRef.current.get(episodeId);
+    if (cached?.version !== undefined) {
+      return cached.version;
+    }
+    return allEpisodesRef.current.find((ep) => ep.id === episodeId)?.version;
+  }, []);
+
+  const refreshAfterConflict = useCallback(
+    async (datasetId: string, affectedIds: string[]) => {
+      for (const epId of affectedIds) {
+        episodeDetailCacheRef.current.delete(epId);
+      }
+      if (datasetId) {
+        await silentlySyncDatasetWindow(datasetId, selectedEpisodeIdRef.current || undefined);
+      }
+      const currentId = selectedEpisodeIdRef.current;
+      if (currentId && (affectedIds.includes(currentId) || affectedIds.length === 0)) {
+        try {
+          const fresh = await fetchEpisodeDetail(currentId, undefined, { includePreview: false });
+          episodeDetailCacheRef.current.set(fresh.id, fresh);
+          if (selectedEpisodeIdRef.current === fresh.id) {
+            episodeDetailRef.current = fresh;
+            setEpisodeDetail(fresh);
+            setCommittedMediaDetail(fresh);
+            setHistoryState(fresh.history);
+            playbackStore.setEpisode(fresh, {
+              preservePlayback: true,
+              frameBeforeEdit: playbackStore.getLiveFrame(),
+              cacheVersion: scanRevisionRef.current,
+            });
+          }
+        } catch {
+          // Episode may have been deleted or merged away; silentlySyncDatasetWindow already updated selection.
+        }
+      }
+    },
+    [playbackStore, silentlySyncDatasetWindow],
+  );
+
+  // Real-time SSE delta sync from PostgreSQL LISTEN/NOTIFY across concurrent editors.
+  useEffect(() => {
+    if (
+      !selectedDatasetId ||
+      typeof window === "undefined" ||
+      typeof EventSource === "undefined"
+    ) {
+      return;
+    }
+
+    const source = new EventSource(getDatasetEventsUrl(selectedDatasetId));
+    const handleDatasetMutated = (rawEvent: MessageEvent<string>) => {
+      let parsed: DatasetMutationEvent;
+      try {
+        parsed = JSON.parse(rawEvent.data) as DatasetMutationEvent;
+      } catch {
+        return;
+      }
+      if (!parsed || parsed.dataset_id !== selectedDatasetId) {
+        return;
+      }
+      const localActorId = getClientActorId();
+      if (localActorId && parsed.actor_id === localActorId) {
+        return;
+      }
+
+      for (const epId of parsed.affected_episode_ids) {
+        episodeDetailCacheRef.current.delete(epId);
+      }
+
+      const currentSelectedId = selectedEpisodeIdRef.current;
+      if (!parsed.requires_window_sync && parsed.affected_episode_ids.length > 0) {
+        const loadedSet = new Set(allEpisodesRef.current.map((ep) => ep.id));
+        const targetsToFetch = parsed.affected_episode_ids.filter(
+          (id) => id === currentSelectedId || loadedSet.has(id),
+        );
+        void Promise.all(
+          targetsToFetch.map(async (epId) => {
+            try {
+              const fresh = await fetchEpisodeDetail(epId, undefined, { includePreview: false });
+              episodeDetailCacheRef.current.set(fresh.id, fresh);
+              setAllEpisodes((prev) =>
+                prev.map((ep) => (ep.id === fresh.id ? detailToEpisodeSummary(fresh) : ep)),
+              );
+              if (selectedEpisodeIdRef.current === fresh.id) {
+                episodeDetailRef.current = fresh;
+                setEpisodeDetail(fresh);
+                setCommittedMediaDetail(fresh);
+                playbackStoreRef.current.setEpisode(fresh, {
+                  preservePlayback: true,
+                  frameBeforeEdit: playbackStoreRef.current.getLiveFrame(),
+                  cacheVersion: scanRevisionRef.current,
+                });
+              }
+            } catch {
+              // Ignore transient 404 if a follow-up structural mutation removed this row.
+            }
+          }),
+        );
+        return;
+      }
+
+      episodeDetailCacheRef.current.clear();
+      void silentlySyncDatasetWindow(selectedDatasetId, currentSelectedId || undefined);
+      if (currentSelectedId && parsed.affected_episode_ids.includes(currentSelectedId)) {
+        void fetchEpisodeDetail(currentSelectedId, undefined, { includePreview: false })
+          .then((fresh) => {
+            if (selectedEpisodeIdRef.current !== fresh.id) {
+              return;
+            }
+            episodeDetailCacheRef.current.set(fresh.id, fresh);
+            episodeDetailRef.current = fresh;
+            setEpisodeDetail(fresh);
+            setCommittedMediaDetail(fresh);
+            playbackStoreRef.current.setEpisode(fresh, {
+              preservePlayback: true,
+              frameBeforeEdit: playbackStoreRef.current.getLiveFrame(),
+              cacheVersion: scanRevisionRef.current,
+            });
+          })
+          .catch(() => {
+            // Selection fallback is handled by silentlySyncDatasetWindow.
+          });
+      }
+    };
+
+    source.addEventListener("dataset_mutated", handleDatasetMutated as EventListener);
+    return () => {
+      source.removeEventListener("dataset_mutated", handleDatasetMutated as EventListener);
+      source.close();
+    };
+  }, [selectedDatasetId, silentlySyncDatasetWindow]);
 
   const handleRescan = useCallback(async () => {
     setIsScanning(true);
@@ -875,19 +1024,34 @@ export default function TickLabWorkspacePage() {
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
-        const result = await trimEpisode(episodeId, startFrame, endFrame);
+        const result = await trimEpisode(
+          episodeId,
+          startFrame,
+          endFrame,
+          getKnownEpisodeVersion(episodeId),
+        );
         await applyInPlaceEditResult(result, {
           preservePlayback: true,
           frameBeforeEdit,
           trimStartOffset: startFrame,
         });
       } catch (err) {
+        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
+          void refreshAfterConflict(selectedDatasetId, [episodeId]);
+        }
         setErrorMessage(err instanceof Error ? err.message : "Failed to trim episode");
       } finally {
         setIsMutatingEpisode(false);
       }
     },
-    [applyInPlaceEditResult, isMutatingEpisode, playbackStore],
+    [
+      applyInPlaceEditResult,
+      getKnownEpisodeVersion,
+      isMutatingEpisode,
+      playbackStore,
+      refreshAfterConflict,
+      selectedDatasetId,
+    ],
   );
 
   const handleTrimStartAtLiveFrame = useCallback(() => {
@@ -923,18 +1087,28 @@ export default function TickLabWorkspacePage() {
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
-        const result = await resetEpisodeTrim(episodeId);
+        const result = await resetEpisodeTrim(episodeId, getKnownEpisodeVersion(episodeId));
         await applyInPlaceEditResult(result, {
           preservePlayback: true,
           frameBeforeEdit,
         });
       } catch (err) {
+        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
+          void refreshAfterConflict(selectedDatasetId, [episodeId]);
+        }
         setErrorMessage(err instanceof Error ? err.message : "Failed to reset trim");
       } finally {
         setIsMutatingEpisode(false);
       }
     },
-    [applyInPlaceEditResult, isMutatingEpisode, playbackStore],
+    [
+      applyInPlaceEditResult,
+      getKnownEpisodeVersion,
+      isMutatingEpisode,
+      playbackStore,
+      refreshAfterConflict,
+      selectedDatasetId,
+    ],
   );
 
   const handleResetTrimCurrent = useCallback(() => {
@@ -953,18 +1127,32 @@ export default function TickLabWorkspacePage() {
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
-        const result = await updateEpisodeTask(episodeId, taskText);
+        const result = await updateEpisodeTask(
+          episodeId,
+          taskText,
+          getKnownEpisodeVersion(episodeId),
+        );
         await applyInPlaceEditResult(result, {
           preservePlayback: true,
           frameBeforeEdit,
         });
       } catch (err) {
+        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
+          void refreshAfterConflict(selectedDatasetId, [episodeId]);
+        }
         setErrorMessage(err instanceof Error ? err.message : "Failed to update task");
       } finally {
         setIsMutatingEpisode(false);
       }
     },
-    [applyInPlaceEditResult, isMutatingEpisode, playbackStore],
+    [
+      applyInPlaceEditResult,
+      getKnownEpisodeVersion,
+      isMutatingEpisode,
+      playbackStore,
+      refreshAfterConflict,
+      selectedDatasetId,
+    ],
   );
 
   const handleSplitEpisode = useCallback(
@@ -976,15 +1164,29 @@ export default function TickLabWorkspacePage() {
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
-        const result = await splitEpisode(episodeId, splitAtFrame);
+        const result = await splitEpisode(
+          episodeId,
+          splitAtFrame,
+          getKnownEpisodeVersion(episodeId),
+        );
         await applyStructuralEditResult(result, { pauseAtStart: true });
       } catch (err) {
+        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
+          void refreshAfterConflict(selectedDatasetId, [episodeId]);
+        }
         setErrorMessage(err instanceof Error ? err.message : "Failed to split episode");
       } finally {
         setIsMutatingEpisode(false);
       }
     },
-    [applyStructuralEditResult, isMutatingEpisode, playbackStore],
+    [
+      applyStructuralEditResult,
+      getKnownEpisodeVersion,
+      isMutatingEpisode,
+      playbackStore,
+      refreshAfterConflict,
+      selectedDatasetId,
+    ],
   );
 
   const handleSplitAtLiveFrame = useCallback(() => {
@@ -1008,19 +1210,33 @@ export default function TickLabWorkspacePage() {
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
-        const result = await reorderEpisodeClips(episodeId, clipIndices);
+        const result = await reorderEpisodeClips(
+          episodeId,
+          clipIndices,
+          getKnownEpisodeVersion(episodeId),
+        );
         await applyInPlaceEditResult(result, {
           preservePlayback: false,
           frameBeforeEdit,
           resetFrameToZero: true,
         });
       } catch (err) {
+        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
+          void refreshAfterConflict(selectedDatasetId, [episodeId]);
+        }
         setErrorMessage(err instanceof Error ? err.message : "Failed to reorder clips");
       } finally {
         setIsMutatingEpisode(false);
       }
     },
-    [applyInPlaceEditResult, isMutatingEpisode, playbackStore],
+    [
+      applyInPlaceEditResult,
+      getKnownEpisodeVersion,
+      isMutatingEpisode,
+      playbackStore,
+      refreshAfterConflict,
+      selectedDatasetId,
+    ],
   );
 
   const handleUnmergeClip = useCallback(
@@ -1032,15 +1248,29 @@ export default function TickLabWorkspacePage() {
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
-        const result = await unmergeClip(episodeId, clipIndex);
+        const result = await unmergeClip(
+          episodeId,
+          clipIndex,
+          getKnownEpisodeVersion(episodeId),
+        );
         await applyStructuralEditResult(result, { pauseAtStart: true });
       } catch (err) {
+        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
+          void refreshAfterConflict(selectedDatasetId, [episodeId]);
+        }
         setErrorMessage(err instanceof Error ? err.message : "Failed to unmerge clip");
       } finally {
         setIsMutatingEpisode(false);
       }
     },
-    [applyStructuralEditResult, isMutatingEpisode, playbackStore],
+    [
+      applyStructuralEditResult,
+      getKnownEpisodeVersion,
+      isMutatingEpisode,
+      playbackStore,
+      refreshAfterConflict,
+      selectedDatasetId,
+    ],
   );
 
   const handleMergeSelected = useCallback(async () => {
@@ -1053,14 +1283,31 @@ export default function TickLabWorkspacePage() {
     if (orderedIds.length < 2) {
       return;
     }
+    const expectedVersions: Record<string, number> = {};
+    let hasAllVersions = true;
+    for (const id of orderedIds) {
+      const ver = getKnownEpisodeVersion(id);
+      if (ver === undefined) {
+        hasAllVersions = false;
+        break;
+      }
+      expectedVersions[id] = ver;
+    }
     playbackStore.pause();
     setSelectedMergeIds([]);
     setIsMutatingEpisode(true);
     setErrorMessage("");
     try {
-      const result = await mergeEpisodes(selectedDatasetId, orderedIds);
+      const result = await mergeEpisodes(
+        selectedDatasetId,
+        orderedIds,
+        hasAllVersions ? expectedVersions : undefined,
+      );
       await applyStructuralEditResult(result, { pauseAtStart: true });
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        void refreshAfterConflict(selectedDatasetId, orderedIds);
+      }
       setErrorMessage(err instanceof Error ? err.message : "Failed to merge episodes");
     } finally {
       setIsMutatingEpisode(false);
@@ -1068,8 +1315,10 @@ export default function TickLabWorkspacePage() {
   }, [
     allEpisodes,
     applyStructuralEditResult,
+    getKnownEpisodeVersion,
     isMutatingEpisode,
     playbackStore,
+    refreshAfterConflict,
     selectedDatasetId,
     selectedMergeIds,
   ]);
@@ -1086,6 +1335,9 @@ export default function TickLabWorkspacePage() {
       const result = await undoEdit(selectedDatasetId, selectedEpisodeId || undefined);
       await applyStructuralEditResult(result, { pauseAtStart: true });
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        void refreshAfterConflict(selectedDatasetId, []);
+      }
       setErrorMessage(err instanceof Error ? err.message : "Failed to undo");
     } finally {
       setIsMutatingEpisode(false);
@@ -1095,6 +1347,7 @@ export default function TickLabWorkspacePage() {
     historyState?.can_undo,
     isMutatingEpisode,
     playbackStore,
+    refreshAfterConflict,
     selectedDatasetId,
     selectedEpisodeId,
   ]);
@@ -1111,6 +1364,9 @@ export default function TickLabWorkspacePage() {
       const result = await redoEdit(selectedDatasetId, selectedEpisodeId || undefined);
       await applyStructuralEditResult(result, { pauseAtStart: true });
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        void refreshAfterConflict(selectedDatasetId, []);
+      }
       setErrorMessage(err instanceof Error ? err.message : "Failed to redo");
     } finally {
       setIsMutatingEpisode(false);
@@ -1120,12 +1376,18 @@ export default function TickLabWorkspacePage() {
     historyState?.can_redo,
     isMutatingEpisode,
     playbackStore,
+    refreshAfterConflict,
     selectedDatasetId,
     selectedEpisodeId,
   ]);
 
   const applyEpisodeDeletionState = useCallback(
-    (episodeId: string, deleted: boolean, history?: EditHistoryState | null) => {
+    (
+      episodeId: string,
+      deleted: boolean,
+      history?: EditHistoryState | null,
+      version?: number,
+    ) => {
       const prevSummary = allEpisodes.find((ep) => ep.id === episodeId);
       const wasDeleted =
         prevSummary?.is_deleted ??
@@ -1136,6 +1398,7 @@ export default function TickLabWorkspacePage() {
         episodeDetailCacheRef.current.set(episodeId, {
           ...existing,
           is_deleted: deleted,
+          version: version ?? existing.version,
           history: history ?? existing.history,
         });
       }
@@ -1149,13 +1412,22 @@ export default function TickLabWorkspacePage() {
       }
 
       setAllEpisodes((prev) =>
-        prev.map((ep) => (ep.id === episodeId ? { ...ep, is_deleted: deleted } : ep)),
+        prev.map((ep) =>
+          ep.id === episodeId
+            ? { ...ep, is_deleted: deleted, version: version ?? ep.version }
+            : ep,
+        ),
       );
       setEpisodeDetail((prev) => {
         if (!prev || prev.id !== episodeId) {
           return prev;
         }
-        const updated = { ...prev, is_deleted: deleted, history: history ?? prev.history };
+        const updated = {
+          ...prev,
+          is_deleted: deleted,
+          version: version ?? prev.version,
+          history: history ?? prev.history,
+        };
         episodeDetailRef.current = updated;
         return updated;
       });
@@ -1177,15 +1449,18 @@ export default function TickLabWorkspacePage() {
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
-        const res = await deleteEpisode(episodeId);
-        applyEpisodeDeletionState(res.id, res.is_deleted, res.history);
+        const res = await deleteEpisode(episodeId, getKnownEpisodeVersion(episodeId));
+        applyEpisodeDeletionState(res.id, res.is_deleted, res.history, res.version);
       } catch (err) {
+        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
+          void refreshAfterConflict(selectedDatasetId, [episodeId]);
+        }
         setErrorMessage(err instanceof Error ? err.message : "Failed to delete episode");
       } finally {
         setIsMutatingEpisode(false);
       }
     },
-    [applyEpisodeDeletionState],
+    [applyEpisodeDeletionState, getKnownEpisodeVersion, refreshAfterConflict, selectedDatasetId],
   );
 
   const handleRestoreEpisode = useCallback(
@@ -1193,15 +1468,18 @@ export default function TickLabWorkspacePage() {
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
-        const res = await restoreEpisode(episodeId);
-        applyEpisodeDeletionState(res.id, res.is_deleted, res.history);
+        const res = await restoreEpisode(episodeId, getKnownEpisodeVersion(episodeId));
+        applyEpisodeDeletionState(res.id, res.is_deleted, res.history, res.version);
       } catch (err) {
+        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
+          void refreshAfterConflict(selectedDatasetId, [episodeId]);
+        }
         setErrorMessage(err instanceof Error ? err.message : "Failed to restore episode");
       } finally {
         setIsMutatingEpisode(false);
       }
     },
-    [applyEpisodeDeletionState],
+    [applyEpisodeDeletionState, getKnownEpisodeVersion, refreshAfterConflict, selectedDatasetId],
   );
 
   const handleImported = useCallback(
@@ -1221,13 +1499,19 @@ export default function TickLabWorkspacePage() {
       return;
     }
     setIsExporting(true);
+    setExportProgress(0);
     setErrorMessage("");
     try {
-      await exportDatasetZip(selectedDatasetId);
+      await exportDatasetZip(selectedDatasetId, {
+        onProgress: (job) => {
+          setExportProgress(job.progress_percent);
+        },
+      });
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to export ZIP");
     } finally {
       setIsExporting(false);
+      setExportProgress(null);
     }
   }, [selectedDatasetId]);
 
@@ -1363,6 +1647,7 @@ export default function TickLabWorkspacePage() {
     isLoadingMore: isLoadingMoreEpisodes,
     isLoadingEpisodes: isLoadingDataset,
     isExporting,
+    exportProgress,
     isMutating: isMutatingEpisode,
     onSearchChange: setSearchQuery,
     onToggleMergeId: handleToggleMergeId,

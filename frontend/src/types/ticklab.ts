@@ -113,6 +113,7 @@ export interface EpisodeSummary {
   id: string;
   dataset_id: string;
   sort_key?: string;
+  version?: number;
   display_order: number;
   episode_index: number;
   length: number;
@@ -137,6 +138,7 @@ export interface EpisodeDetail {
   id: string;
   dataset_id: string;
   sort_key?: string;
+  version?: number;
   display_order: number;
   episode_index: number;
   robot_type: string | null;
@@ -164,6 +166,7 @@ export interface EpisodeStatusResult {
   id: string;
   dataset_id: string;
   episode_index: number;
+  version?: number;
   is_deleted: boolean;
   history?: EditHistoryState | null;
 }
@@ -237,6 +240,7 @@ export interface CompactResolvedClip {
 export interface ResolvedDatasetEpisodeItem {
   id: string;
   sort_key?: string;
+  version?: number;
   display_order: number;
   episode_index: number;
   length: number;
@@ -278,6 +282,7 @@ export interface PaginatedDatasetEpisodesResponse {
   offset: number;
   limit: number;
   has_more: boolean;
+  next_cursor?: string | null;
   episodes: EpisodeSummary[];
   initial_episode_detail: EpisodeDetail | null;
 }
@@ -303,4 +308,30 @@ export interface EpisodeTelemetryResponse {
   action_axis_names: string[];
   state_series: Array<Array<number | null>>;
   action_series: Array<Array<number | null>>;
+}
+
+export interface DatasetMutationEvent {
+  type: "dataset_mutated";
+  dataset_id: string;
+  actor_id: string;
+  op_type: string;
+  action_label: string;
+  affected_episode_ids: string[];
+  requires_window_sync: boolean;
+  timestamp: string;
+}
+
+export interface ExportJobStatus {
+  job_id: string;
+  dataset_id: string;
+  status: "queued" | "running" | "completed" | "failed";
+  stage: string;
+  progress_percent: number;
+  processed_episodes: number;
+  total_episodes: number;
+  total_shards: number;
+  download_url: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
 }

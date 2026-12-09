@@ -1,0 +1,262 @@
+"""Background sharded dataset export job manager with TTL cleanup."""
+
+from __future__ import annotations
+
+import atexit
+import logging
+import shutil
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import quote
+
+from sqlalchemy.orm import Session
+
+from .exporter import export_dataset_zip, validate_exportable_dataset
+from .models import ExportJobStatus
+
+logger = logging.getLogger(__name__)
+
+MAX_CONCURRENT_EXPORT_JOBS = 2
+EXPORT_JOB_TTL_SECONDS = 3600.0
+MAX_RETAINED_EXPORT_JOBS = 64
+
+
+class ExportJobNotReadyError(RuntimeError):
+    """Raised when attempting to download an export job before completion."""
+
+
+@dataclass
+class _ExportJobRecord:
+    job_id: str
+    dataset_id: str
+    status: str
+    stage: str
+    progress_percent: int
+    processed_episodes: int
+    total_episodes: int
+    total_shards: int
+    created_at: str
+    updated_at: str
+    created_monotonic: float
+    temp_dir: Path | None = None
+    zip_path: Path | None = None
+    download_filename: str | None = None
+    error: str | None = None
+
+
+def _compute_stage_progress(stage: str, processed: int, total: int) -> int:
+    ratio = min(1.0, max(0.0, processed / float(total))) if total > 0 else 0.0
+    if stage == "writing_parquet":
+        return 5 + int(ratio * 30)
+    if stage == "encoding_videos":
+        return 35 + int(ratio * 45)
+    if stage == "writing_metadata":
+        return 85
+    if stage == "packaging_zip":
+        return 95
+    if stage == "completed":
+        return 100
+    return 0
+
+
+class ExportJobManager:
+    """Thread-safe manager for asynchronous sharded dataset export jobs."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._jobs: dict[str, _ExportJobRecord] = {}
+        self._executor: ThreadPoolExecutor | None = None
+
+    def _get_executor(self) -> ThreadPoolExecutor:
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(
+                max_workers=MAX_CONCURRENT_EXPORT_JOBS,
+                thread_name_prefix="ticklab-export",
+            )
+        return self._executor
+
+    def _to_status(self, rec: _ExportJobRecord) -> ExportJobStatus:
+        download_url = (
+            f"/api/datasets/{quote(rec.dataset_id, safe='')}/export/jobs/{rec.job_id}/download"
+            if rec.status == "completed" and rec.zip_path is not None
+            else None
+        )
+        return ExportJobStatus(
+            job_id=rec.job_id,
+            dataset_id=rec.dataset_id,
+            status=rec.status,  # type: ignore[arg-type]
+            stage=rec.stage,
+            progress_percent=rec.progress_percent,
+            processed_episodes=rec.processed_episodes,
+            total_episodes=rec.total_episodes,
+            total_shards=rec.total_shards,
+            download_url=download_url,
+            error=rec.error,
+            created_at=rec.created_at,
+            updated_at=rec.updated_at,
+        )
+
+    def _prune_old_jobs_locked(self) -> list[Path]:
+        now_mono = time.monotonic()
+        dirs_to_remove: list[Path] = []
+        expired_ids = [
+            jid
+            for jid, rec in self._jobs.items()
+            if rec.status in ("completed", "failed")
+            and (now_mono - rec.created_monotonic) > EXPORT_JOB_TTL_SECONDS
+        ]
+        for jid in expired_ids:
+            removed = self._jobs.pop(jid)
+            if removed.temp_dir is not None:
+                dirs_to_remove.append(removed.temp_dir)
+
+        while len(self._jobs) >= MAX_RETAINED_EXPORT_JOBS:
+            oldest_finished = next(
+                (
+                    jid
+                    for jid, rec in sorted(
+                        self._jobs.items(), key=lambda item: item[1].created_monotonic
+                    )
+                    if rec.status in ("completed", "failed")
+                ),
+                None,
+            )
+            if oldest_finished is None:
+                break
+            removed = self._jobs.pop(oldest_finished)
+            if removed.temp_dir is not None:
+                dirs_to_remove.append(removed.temp_dir)
+
+        return dirs_to_remove
+
+    def _run_job(self, job_id: str, dataset_id: str, episodes_per_shard: int | None) -> None:
+        with self._lock:
+            rec = self._jobs.get(job_id)
+            if rec is None:
+                return
+            rec.status = "running"
+            rec.stage = "writing_parquet"
+            rec.progress_percent = 5
+            rec.updated_at = datetime.now(UTC).isoformat()
+
+        def _on_progress(stage: str, processed: int, total: int, total_shards: int) -> None:
+            with self._lock:
+                rec_inner = self._jobs.get(job_id)
+                if rec_inner is None:
+                    return
+                rec_inner.stage = stage
+                rec_inner.processed_episodes = processed
+                rec_inner.total_episodes = total
+                rec_inner.total_shards = total_shards
+                rec_inner.progress_percent = _compute_stage_progress(stage, processed, total)
+                rec_inner.updated_at = datetime.now(UTC).isoformat()
+
+        try:
+            temp_dir, zip_path, download_filename = export_dataset_zip(
+                dataset_id,
+                episodes_per_shard=episodes_per_shard,
+                on_progress=_on_progress,
+            )
+            with self._lock:
+                rec_done = self._jobs.get(job_id)
+                if rec_done is None:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
+                    return
+                rec_done.status = "completed"
+                rec_done.stage = "completed"
+                rec_done.progress_percent = 100
+                rec_done.processed_episodes = rec_done.total_episodes
+                rec_done.temp_dir = temp_dir
+                rec_done.zip_path = zip_path
+                rec_done.download_filename = download_filename
+                rec_done.updated_at = datetime.now(UTC).isoformat()
+        except Exception as exc:
+            logger.exception("Async export job %s for dataset '%s' failed", job_id, dataset_id)
+            with self._lock:
+                rec_fail = self._jobs.get(job_id)
+                if rec_fail is not None:
+                    rec_fail.status = "failed"
+                    rec_fail.stage = "failed"
+                    rec_fail.error = str(exc)
+                    rec_fail.updated_at = datetime.now(UTC).isoformat()
+
+    def start_job(
+        self,
+        dataset_id: str,
+        *,
+        episodes_per_shard: int | None = None,
+        session: Session | None = None,
+    ) -> ExportJobStatus:
+        """Validate dataset exportability synchronously and enqueue a background export job."""
+        active_count = validate_exportable_dataset(dataset_id, session=session)
+        now_iso = datetime.now(UTC).isoformat()
+        job_id = uuid.uuid4().hex
+
+        record = _ExportJobRecord(
+            job_id=job_id,
+            dataset_id=dataset_id,
+            status="queued",
+            stage="queued",
+            progress_percent=0,
+            processed_episodes=0,
+            total_episodes=active_count,
+            total_shards=0,
+            created_at=now_iso,
+            updated_at=now_iso,
+            created_monotonic=time.monotonic(),
+        )
+        with self._lock:
+            dirs_to_remove = self._prune_old_jobs_locked()
+            self._jobs[job_id] = record
+            status_snapshot = self._to_status(record)
+            executor = self._get_executor()
+
+        for old_dir in dirs_to_remove:
+            shutil.rmtree(old_dir, ignore_errors=True)
+
+        executor.submit(self._run_job, job_id, dataset_id, episodes_per_shard)
+        return status_snapshot
+
+    def get_status(self, dataset_id: str, job_id: str) -> ExportJobStatus | None:
+        """Return current status of an export job, or ``None`` if not found."""
+        with self._lock:
+            rec = self._jobs.get(job_id)
+            if rec is None or rec.dataset_id != dataset_id:
+                return None
+            return self._to_status(rec)
+
+    def get_download_artifact(self, dataset_id: str, job_id: str) -> tuple[Path, str] | None:
+        """Return ``(zip_path, download_filename)`` when completed, or raise if not ready."""
+        with self._lock:
+            rec = self._jobs.get(job_id)
+            if rec is None or rec.dataset_id != dataset_id:
+                return None
+            if rec.status == "failed":
+                raise ExportJobNotReadyError(rec.error or "Export job failed.")
+            if rec.status != "completed" or rec.zip_path is None or not rec.zip_path.is_file():
+                raise ExportJobNotReadyError(f"Export job '{job_id}' is not ready ({rec.status}).")
+            return rec.zip_path, rec.download_filename or f"{dataset_id}_exported.zip"
+
+    def shutdown(self) -> None:
+        """Shut down worker pool and remove all temporary export directories."""
+        with self._lock:
+            executor = self._executor
+            self._executor = None
+            dirs_to_remove = [
+                rec.temp_dir for rec in self._jobs.values() if rec.temp_dir is not None
+            ]
+            self._jobs.clear()
+
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
+        for temp_dir in dirs_to_remove:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+export_job_manager = ExportJobManager()
+atexit.register(export_job_manager.shutdown)
