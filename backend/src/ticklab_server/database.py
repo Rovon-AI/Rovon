@@ -24,6 +24,8 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     false,
+    inspect,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -35,6 +37,8 @@ from sqlalchemy.orm import (
     relationship,
     sessionmaker,
 )
+
+from .order_key import generate_initial_keys
 
 DEFAULT_DATASETS_REL_PATH = Path("data") / "datasets"
 
@@ -169,8 +173,8 @@ class Dataset(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
-    edit_histories: Mapped[list[EditHistory]] = relationship(
-        "EditHistory",
+    edit_operations: Mapped[list[EditOperation]] = relationship(
+        "EditOperation",
         back_populates="dataset",
         cascade="all, delete-orphan",
         passive_deletes=True,
@@ -223,8 +227,13 @@ class CuratedEpisode(Base):
 
     __tablename__ = "curated_episodes"
     __table_args__ = (
-        Index("idx_curated_episodes_dataset_order", "dataset_id", "display_order"),
-        Index("idx_curated_episodes_dataset_deleted_order", "dataset_id", "is_deleted", "display_order"),
+        UniqueConstraint("dataset_id", "sort_key", name="uq_curated_episodes_dataset_sort_key"),
+        Index(
+            "idx_curated_episodes_dataset_deleted_sort_key",
+            "dataset_id",
+            "is_deleted",
+            "sort_key",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -233,7 +242,8 @@ class CuratedEpisode(Base):
         ForeignKey("datasets.id", ondelete="CASCADE"),
         nullable=False,
     )
-    display_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Why COLLATE "C": ensures PostgreSQL B-tree ordering and ORDER BY match Python ASCII/base-62 order.
+    sort_key: Mapped[str] = mapped_column(Text(collation="C"), nullable=False)
     task_text: Mapped[str] = mapped_column(Text, nullable=False)
     clips: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
     is_deleted: Mapped[bool] = mapped_column(
@@ -251,13 +261,19 @@ class CuratedEpisode(Base):
     dataset: Mapped[Dataset] = relationship("Dataset", back_populates="curated_episodes")
 
 
-class EditHistory(Base):
-    """Dataset-level snapshot stack enabling bounded Undo/Redo across curation edits."""
+class EditOperation(Base):
+    """Per-actor O(1) differential operation log enabling isolated Undo/Redo."""
 
-    __tablename__ = "edit_histories"
+    __tablename__ = "edit_operations"
     __table_args__ = (
-        UniqueConstraint("dataset_id", "step_index", name="uq_edit_histories_dataset_step"),
-        Index("idx_edit_histories_dataset_current", "dataset_id", "is_current"),
+        UniqueConstraint("dataset_id", "actor_id", "actor_seq", name="uq_edit_operations_dataset_actor_seq"),
+        Index(
+            "idx_edit_operations_dataset_actor_status_seq",
+            "dataset_id",
+            "actor_id",
+            "status",
+            "actor_seq",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -266,22 +282,21 @@ class EditHistory(Base):
         ForeignKey("datasets.id", ondelete="CASCADE"),
         nullable=False,
     )
-    step_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    actor_id: Mapped[str] = mapped_column(Text, nullable=False, default="default")
+    actor_seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    op_type: Mapped[str] = mapped_column(Text, nullable=False)
     action_label: Mapped[str] = mapped_column(Text, nullable=False)
-    snapshot: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
-    is_current: Mapped[bool] = mapped_column(
-        Boolean,
-        nullable=False,
-        default=False,
-        server_default=false(),
-    )
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="applied")
+    affected_episode_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    before_rows: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    after_rows: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
         default=lambda: datetime.now(UTC),
     )
 
-    dataset: Mapped[Dataset] = relationship("Dataset", back_populates="edit_histories")
+    dataset: Mapped[Dataset] = relationship("Dataset", back_populates="edit_operations")
 
 
 def get_engine(database_url: str | None = None) -> Engine:
@@ -358,6 +373,64 @@ def get_db() -> Iterator[Session]:
         yield session
 
 
+def _ensure_schema_migrations(engine: Engine) -> None:
+    """Idempotently upgrade legacy curated_episodes/edit_histories schemas in PostgreSQL."""
+    with engine.begin() as conn:
+        inspector = inspect(conn)
+        if not inspector.has_table("curated_episodes"):
+            return
+
+        columns = {col["name"] for col in inspector.get_columns("curated_episodes")}
+        if "sort_key" not in columns:
+            conn.execute(text('ALTER TABLE curated_episodes ADD COLUMN sort_key TEXT COLLATE "C"'))
+            order_clause = (
+                "dataset_id ASC, display_order ASC, id ASC"
+                if "display_order" in columns
+                else "dataset_id ASC, id ASC"
+            )
+            rows = conn.execute(
+                text(f"SELECT id, dataset_id FROM curated_episodes ORDER BY {order_clause}")
+            ).all()
+
+            ids_by_dataset: dict[str, list[Any]] = {}
+            for row_id, ds_id in rows:
+                ids_by_dataset.setdefault(str(ds_id), []).append(row_id)
+
+            update_params: list[dict[str, Any]] = []
+            for ds_ids in ids_by_dataset.values():
+                keys = generate_initial_keys(len(ds_ids))
+                for row_id, sort_key in zip(ds_ids, keys, strict=True):
+                    update_params.append({"id": row_id, "sort_key": sort_key})
+
+            if update_params:
+                conn.execute(
+                    text("UPDATE curated_episodes SET sort_key = :sort_key WHERE id = :id"),
+                    update_params,
+                )
+            conn.execute(text("ALTER TABLE curated_episodes ALTER COLUMN sort_key SET NOT NULL"))
+
+        if "display_order" in columns:
+            conn.execute(text("DROP INDEX IF EXISTS idx_curated_episodes_dataset_order"))
+            conn.execute(text("DROP INDEX IF EXISTS idx_curated_episodes_dataset_deleted_order"))
+            conn.execute(text("ALTER TABLE curated_episodes DROP COLUMN display_order"))
+
+        conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_curated_episodes_dataset_sort_key "
+                "ON curated_episodes (dataset_id, sort_key)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS idx_curated_episodes_dataset_deleted_sort_key "
+                "ON curated_episodes (dataset_id, is_deleted, sort_key)"
+            )
+        )
+        conn.execute(text("DROP TABLE IF EXISTS edit_histories"))
+
+
 def init_db(database_url: str | None = None) -> None:
-    """Create the ``datasets`` and ``episodes`` tables in PostgreSQL if they do not exist."""
-    Base.metadata.create_all(bind=get_engine(database_url))
+    """Create tables in PostgreSQL if missing and run idempotent schema migrations."""
+    engine = get_engine(database_url)
+    Base.metadata.create_all(bind=engine)
+    _ensure_schema_migrations(engine)

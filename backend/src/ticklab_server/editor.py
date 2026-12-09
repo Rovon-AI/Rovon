@@ -1,4 +1,4 @@
-"""Non-destructive clip-array curation engine and bounded Undo/Redo history."""
+"""Non-destructive clip-array curation engine with O(1) fractional ordering and per-actor differential Undo/Redo."""
 
 from __future__ import annotations
 
@@ -8,15 +8,21 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .database import CuratedEpisode, Dataset, EditHistory, Episode, session_scope
+from .database import CuratedEpisode, Dataset, EditOperation, Episode, session_scope
 from .models import EditHistoryState, EditMutationResult, EpisodeStatusResult
+from .order_key import key_between
 
 MAX_HISTORY_GENERATIONS = 30
-INITIAL_ACTION_LABEL = "Initial"
 MIN_CLIP_FRAMES = 1
+DEFAULT_ACTOR_ID = "default"
+MAX_ACTOR_ID_LENGTH = 128
+MAX_SORT_KEY_INSERT_RETRIES = 5
+OP_STATUS_APPLIED = "applied"
+OP_STATUS_UNDONE = "undone"
 
 
 class EditNotFoundError(LookupError):
@@ -25,6 +31,20 @@ class EditNotFoundError(LookupError):
 
 class EditValidationError(ValueError):
     """Raised when a curation operation violates frame bounds or clip invariants."""
+
+
+class EditConflictError(RuntimeError):
+    """Raised when an operation or Undo/Redo conflicts with another edit."""
+
+
+def normalize_actor_id(actor_id: str | None) -> str:
+    """Normalize an optional client actor identifier into a bounded non-empty string."""
+    if actor_id is None:
+        return DEFAULT_ACTOR_ID
+    cleaned = actor_id.strip()
+    if not cleaned:
+        return DEFAULT_ACTOR_ID
+    return cleaned[:MAX_ACTOR_ID_LENGTH]
 
 
 def compute_total_frames(clips: Sequence[dict[str, Any]]) -> int:
@@ -86,204 +106,256 @@ def parse_curated_id(raw_id: str) -> uuid.UUID:
         raise EditNotFoundError(f"Episode '{raw_id}' not found") from exc
 
 
-def serialize_curated_snapshot(rows: Sequence[CuratedEpisode]) -> list[dict[str, Any]]:
-    """Serialize all curated episodes of a dataset into a JSONB-safe history snapshot."""
-    ordered = sorted(rows, key=lambda r: int(r.display_order))
+def _normalize_clips(clips: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return canonical clip dictionaries for deterministic equality checks and JSONB diffs."""
     return [
         {
-            "id": str(row.id),
-            "display_order": int(row.display_order),
-            "task_text": str(row.task_text),
-            "clips": deepcopy(row.clips),
-            "is_deleted": bool(row.is_deleted),
-            "updated_at": row.updated_at.isoformat(),
+            "source_episode_id": str(clip["source_episode_id"]),
+            "start_frame": int(clip["start_frame"]),
+            "end_frame": int(clip["end_frame"]),
         }
-        for row in ordered
+        for clip in clips
     ]
 
 
-def _load_dataset_curated_rows(db: Session, dataset_id: str) -> list[CuratedEpisode]:
-    """Fetch all curated episodes for ``dataset_id`` ordered by ``display_order``."""
-    return list(
-        db.scalars(
-            select(CuratedEpisode)
-            .where(CuratedEpisode.dataset_id == dataset_id)
-            .order_by(CuratedEpisode.display_order.asc())
-        ).all()
+def _serialize_curated_row(row: CuratedEpisode) -> dict[str, Any]:
+    """Serialize one curated episode row into a canonical JSONB-safe diff payload."""
+    return {
+        "id": str(row.id),
+        "sort_key": str(row.sort_key),
+        "task_text": str(row.task_text),
+        "clips": _normalize_clips(row.clips),
+        "is_deleted": bool(row.is_deleted),
+    }
+
+
+def _normalize_serialized_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a serialized diff row dict before exact conflict comparison."""
+    return {
+        "id": str(row["id"]),
+        "sort_key": str(row["sort_key"]),
+        "task_text": str(row["task_text"]),
+        "clips": _normalize_clips(row["clips"]),
+        "is_deleted": bool(row["is_deleted"]),
+    }
+
+
+def compute_episode_ordinal_index(db: Session, dataset_id: str, sort_key: str) -> int:
+    """Return the 0-based ordinal position of ``sort_key`` within ``dataset_id`` via index count."""
+    count = db.scalar(
+        select(func.count())
+        .select_from(CuratedEpisode)
+        .where(CuratedEpisode.dataset_id == dataset_id, CuratedEpisode.sort_key < sort_key)
+    )
+    return int(count or 0)
+
+
+def _acquire_actor_history_lock(db: Session, dataset_id: str, actor_id: str) -> None:
+    """Serialize history mutations for the same ``(dataset_id, actor_id)`` pair only."""
+    db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtext(dataset_id), func.hashtext(actor_id)))
     )
 
 
-def _load_history_rows(db: Session, dataset_id: str) -> list[EditHistory]:
-    """Fetch all history snapshots for ``dataset_id`` ordered chronologically."""
-    return list(
-        db.scalars(
-            select(EditHistory)
-            .where(EditHistory.dataset_id == dataset_id)
-            .order_by(EditHistory.step_index.asc())
-        ).all()
-    )
+def _build_actor_history_state(db: Session, dataset_id: str, actor_id: str) -> EditHistoryState:
+    """Compute Undo/Redo state using lightweight metadata columns without reading JSONB diffs."""
+    rows = db.execute(
+        select(
+            EditOperation.actor_seq,
+            EditOperation.action_label,
+            EditOperation.status,
+        )
+        .where(
+            EditOperation.dataset_id == dataset_id,
+            EditOperation.actor_id == actor_id,
+        )
+        .order_by(EditOperation.actor_seq.asc())
+    ).all()
 
-
-def _build_history_state_from_rows(rows: Sequence[EditHistory]) -> EditHistoryState:
-    """Compute Undo/Redo state flags and descriptive labels from ordered history rows."""
     if not rows:
         return EditHistoryState()
 
-    current_pos = next((idx for idx, row in enumerate(rows) if row.is_current), len(rows) - 1)
-    current_row = rows[current_pos]
-    undo_row = rows[current_pos - 1] if current_pos > 0 else None
-    redo_row = rows[current_pos + 1] if current_pos + 1 < len(rows) else None
+    applied = [(int(seq), str(label)) for seq, label, status in rows if status == OP_STATUS_APPLIED]
+    undone = [(int(seq), str(label)) for seq, label, status in rows if status == OP_STATUS_UNDONE]
+
+    latest_applied = applied[-1] if applied else None
+    next_undone = undone[0] if undone else None
 
     return EditHistoryState(
-        can_undo=undo_row is not None,
-        can_redo=redo_row is not None,
-        current_step=int(current_row.step_index),
-        total_steps=len(rows),
-        current_action_label=str(current_row.action_label),
-        undo_label=str(current_row.action_label) if undo_row is not None else None,
-        redo_label=str(redo_row.action_label) if redo_row is not None else None,
+        can_undo=latest_applied is not None,
+        can_redo=next_undone is not None,
+        current_step=len(applied),
+        total_steps=len(applied) + len(undone),
+        current_action_label=latest_applied[1] if latest_applied is not None else None,
+        undo_label=latest_applied[1] if latest_applied is not None else None,
+        redo_label=next_undone[1] if next_undone is not None else None,
     )
 
 
-def get_history_state(dataset_id: str, session: Session | None = None) -> EditHistoryState:
-    """Return current Undo/Redo capability and step metadata for ``dataset_id``."""
+def get_history_state(
+    dataset_id: str,
+    actor_id: str | None = None,
+    session: Session | None = None,
+) -> EditHistoryState:
+    """Return current Undo/Redo capability and step metadata for ``(dataset_id, actor_id)``."""
+    actor = normalize_actor_id(actor_id)
     with session_scope(session) as db:
         if db.get(Dataset, dataset_id) is None:
             raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
-        rows = _load_history_rows(db, dataset_id)
-        return _build_history_state_from_rows(rows)
+        return _build_actor_history_state(db, dataset_id, actor)
 
 
-def ensure_baseline_history(db: Session, dataset_id: str) -> EditHistory:
-    """Ensure ``step_index = 0`` baseline snapshot exists before applying the first edit.
+def _record_operation(
+    db: Session,
+    *,
+    dataset_id: str,
+    actor_id: str | None,
+    op_type: str,
+    action_label: str,
+    affected_episode_ids: Sequence[str],
+    before_rows: Sequence[dict[str, Any]],
+    after_rows: Sequence[dict[str, Any]],
+) -> EditHistoryState:
+    """Append an O(1) differential operation for ``actor_id``, prune redo tail & history cap."""
+    actor = normalize_actor_id(actor_id)
+    _acquire_actor_history_lock(db, dataset_id, actor)
 
-    Why: if a dataset was migrated or scanned without an explicit baseline row, recording
-    the pre-edit state as step 0 guarantees that the very first edit can always be undone.
-    """
-    existing = _load_history_rows(db, dataset_id)
-    if existing:
-        current = next((r for r in existing if r.is_current), existing[-1])
-        if not current.is_current:
-            current.is_current = True
-            db.flush()
-        return current
-
-    curated_rows = _load_dataset_curated_rows(db, dataset_id)
-    baseline = EditHistory(
-        dataset_id=dataset_id,
-        step_index=0,
-        action_label=INITIAL_ACTION_LABEL,
-        snapshot=serialize_curated_snapshot(curated_rows),
-        is_current=True,
-        created_at=datetime.now(UTC),
+    db.execute(
+        delete(EditOperation).where(
+            EditOperation.dataset_id == dataset_id,
+            EditOperation.actor_id == actor,
+            EditOperation.status == OP_STATUS_UNDONE,
+        )
     )
-    db.add(baseline)
-    db.flush()
-    return baseline
 
-
-def _record_history_step(db: Session, dataset_id: str, action_label: str) -> EditHistoryState:
-    """Append a new snapshot after the active step, prune redo tail, and enforce history cap."""
-    rows = _load_history_rows(db, dataset_id)
-    current = next((r for r in rows if r.is_current), rows[-1])
-    current_step = int(current.step_index)
-
-    # Any redo branch after the active step becomes invalid once a new edit diverges.
-    stale_redo_ids = [r.id for r in rows if int(r.step_index) > current_step]
-    if stale_redo_ids:
-        db.execute(delete(EditHistory).where(EditHistory.id.in_(stale_redo_ids)))
-
-    current.is_current = False
-    curated_rows = _load_dataset_curated_rows(db, dataset_id)
-    next_entry = EditHistory(
-        dataset_id=dataset_id,
-        step_index=current_step + 1,
-        action_label=action_label,
-        snapshot=serialize_curated_snapshot(curated_rows),
-        is_current=True,
-        created_at=datetime.now(UTC),
+    max_seq = db.scalar(
+        select(func.coalesce(func.max(EditOperation.actor_seq), 0)).where(
+            EditOperation.dataset_id == dataset_id,
+            EditOperation.actor_id == actor,
+        )
     )
-    db.add(next_entry)
+    next_seq = int(max_seq or 0) + 1
+
+    db.add(
+        EditOperation(
+            id=uuid.uuid4(),
+            dataset_id=dataset_id,
+            actor_id=actor,
+            actor_seq=next_seq,
+            op_type=op_type,
+            action_label=action_label,
+            status=OP_STATUS_APPLIED,
+            affected_episode_ids=list(affected_episode_ids),
+            before_rows=list(before_rows),
+            after_rows=list(after_rows),
+            created_at=datetime.now(UTC),
+        )
+    )
     db.flush()
 
-    updated_rows = _load_history_rows(db, dataset_id)
-    if len(updated_rows) > MAX_HISTORY_GENERATIONS:
-        overflow = len(updated_rows) - MAX_HISTORY_GENERATIONS
-        prune_ids = [r.id for r in updated_rows[:overflow] if not r.is_current]
-        if prune_ids:
-            db.execute(delete(EditHistory).where(EditHistory.id.in_(prune_ids)))
-            db.flush()
-            updated_rows = _load_history_rows(db, dataset_id)
+    overflow_ids = list(
+        db.scalars(
+            select(EditOperation.id)
+            .where(
+                EditOperation.dataset_id == dataset_id,
+                EditOperation.actor_id == actor,
+                EditOperation.status == OP_STATUS_APPLIED,
+            )
+            .order_by(EditOperation.actor_seq.desc())
+            .offset(MAX_HISTORY_GENERATIONS)
+        ).all()
+    )
+    if overflow_ids:
+        db.execute(delete(EditOperation).where(EditOperation.id.in_(overflow_ids)))
+        db.flush()
 
-    return _build_history_state_from_rows(updated_rows)
-
-
-def _renumber_display_order(db: Session, dataset_id: str) -> list[CuratedEpisode]:
-    """Compact ``display_order`` into contiguous ``0, 1, 2, ...`` values."""
-    rows = _load_dataset_curated_rows(db, dataset_id)
-    for idx, row in enumerate(rows):
-        row.display_order = idx
-    db.flush()
-    return rows
+    return _build_actor_history_state(db, dataset_id, actor)
 
 
-def _get_curated_episode_or_raise(db: Session, episode_id: str) -> CuratedEpisode:
-    """Fetch a ``CuratedEpisode`` by UUID string or raise ``EditNotFoundError``."""
+def _get_curated_episode_for_update(db: Session, episode_id: str) -> CuratedEpisode:
+    """Fetch and row-lock a ``CuratedEpisode`` by UUID string or raise ``EditNotFoundError``."""
     parsed_id = parse_curated_id(episode_id)
-    row = db.get(CuratedEpisode, parsed_id)
+    row = db.scalar(
+        select(CuratedEpisode).where(CuratedEpisode.id == parsed_id).with_for_update()
+    )
     if row is None:
         raise EditNotFoundError(f"Episode '{episode_id}' not found")
     return row
 
 
-def _restore_from_snapshot(
+def _insert_episode_after(
     db: Session,
+    *,
     dataset_id: str,
-    snapshot: list[dict[str, Any]],
-) -> list[str]:
-    """Replace a dataset's ``curated_episodes`` rows from a serialized history snapshot."""
-    db.execute(delete(CuratedEpisode).where(CuratedEpisode.dataset_id == dataset_id))
-    db.flush()
-
-    restored_ids: list[str] = []
-    for idx, item in enumerate(sorted(snapshot, key=lambda entry: int(entry["display_order"]))):
-        ep_uuid = uuid.UUID(str(item["id"]))
-        raw_updated = item.get("updated_at")
-        updated_at = datetime.fromisoformat(str(raw_updated)) if raw_updated else datetime.now(UTC)
-        db.add(
-            CuratedEpisode(
-                id=ep_uuid,
-                dataset_id=dataset_id,
-                display_order=idx,
-                task_text=str(item["task_text"]),
-                clips=deepcopy(list(item["clips"])),
-                is_deleted=bool(item.get("is_deleted", False)),
-                updated_at=updated_at,
+    anchor_sort_key: str,
+    task_text: str,
+    clips: list[dict[str, Any]],
+    is_deleted: bool,
+    updated_at: datetime,
+) -> CuratedEpisode:
+    """Insert a new curated episode right after ``anchor_sort_key`` with O(1) retry on collision."""
+    for _ in range(MAX_SORT_KEY_INSERT_RETRIES):
+        next_sort_key = db.scalar(
+            select(CuratedEpisode.sort_key)
+            .where(
+                CuratedEpisode.dataset_id == dataset_id,
+                CuratedEpisode.sort_key > anchor_sort_key,
             )
+            .order_by(CuratedEpisode.sort_key.asc())
+            .limit(1)
         )
-        restored_ids.append(str(ep_uuid))
-    db.flush()
-    return restored_ids
+        new_sort_key = key_between(anchor_sort_key, next_sort_key)
+        new_ep = CuratedEpisode(
+            id=uuid.uuid4(),
+            dataset_id=dataset_id,
+            sort_key=new_sort_key,
+            task_text=task_text,
+            clips=clips,
+            is_deleted=is_deleted,
+            updated_at=updated_at,
+        )
+        try:
+            with db.begin_nested():
+                db.add(new_ep)
+                db.flush()
+            return new_ep
+        except IntegrityError:
+            db.expunge(new_ep)
+
+    raise EditConflictError(
+        "Failed to allocate a unique episode order key due to concurrent splits; please retry."
+    )
 
 
 def trim_episode(
     episode_id: str,
     start_frame: int,
     end_frame: int,
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Trim a curated episode to inclusive logical frame bounds ``[start_frame, end_frame]``."""
     with session_scope(session) as db:
-        ce = _get_curated_episode_or_raise(db, episode_id)
-        ensure_baseline_history(db, ce.dataset_id)
+        ce = _get_curated_episode_for_update(db, episode_id)
+        before_row = _serialize_curated_row(ce)
 
         new_clips = slice_clips(ce.clips, start_frame, end_frame)
         ce.clips = new_clips
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
+        after_row = _serialize_curated_row(ce)
         action_label = f"Trim [{start_frame}..{end_frame}]"
-        history = _record_history_step(db, ce.dataset_id, action_label)
+        history = _record_operation(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor_id,
+            op_type="trim",
+            action_label=action_label,
+            affected_episode_ids=[str(ce.id)],
+            before_rows=[before_row],
+            after_rows=[after_row],
+        )
         return EditMutationResult(
             dataset_id=ce.dataset_id,
             action_label=action_label,
@@ -295,12 +367,13 @@ def trim_episode(
 
 def reset_episode_trim(
     episode_id: str,
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Restore every clip inside a curated episode to its full source episode length."""
     with session_scope(session) as db:
-        ce = _get_curated_episode_or_raise(db, episode_id)
-        ensure_baseline_history(db, ce.dataset_id)
+        ce = _get_curated_episode_for_update(db, episode_id)
+        before_row = _serialize_curated_row(ce)
 
         source_ids = [str(c["source_episode_id"]) for c in ce.clips]
         sources = {
@@ -325,8 +398,18 @@ def reset_episode_trim(
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
+        after_row = _serialize_curated_row(ce)
         action_label = "Reset Trim"
-        history = _record_history_step(db, ce.dataset_id, action_label)
+        history = _record_operation(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor_id,
+            op_type="reset_trim",
+            action_label=action_label,
+            affected_episode_ids=[str(ce.id)],
+            before_rows=[before_row],
+            after_rows=[after_row],
+        )
         return EditMutationResult(
             dataset_id=ce.dataset_id,
             action_label=action_label,
@@ -339,6 +422,7 @@ def reset_episode_trim(
 def update_episode_task(
     episode_id: str,
     task_text: str,
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Update the editable task instruction text on a curated episode."""
@@ -347,15 +431,25 @@ def update_episode_task(
         raise EditValidationError("Task description cannot be empty.")
 
     with session_scope(session) as db:
-        ce = _get_curated_episode_or_raise(db, episode_id)
-        ensure_baseline_history(db, ce.dataset_id)
+        ce = _get_curated_episode_for_update(db, episode_id)
+        before_row = _serialize_curated_row(ce)
 
         ce.task_text = cleaned
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
+        after_row = _serialize_curated_row(ce)
         action_label = "Edit Task"
-        history = _record_history_step(db, ce.dataset_id, action_label)
+        history = _record_operation(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor_id,
+            op_type="edit_task",
+            action_label=action_label,
+            affected_episode_ids=[str(ce.id)],
+            before_rows=[before_row],
+            after_rows=[after_row],
+        )
         return EditMutationResult(
             dataset_id=ce.dataset_id,
             action_label=action_label,
@@ -368,53 +462,54 @@ def update_episode_task(
 def split_episode(
     episode_id: str,
     split_at_frame: int,
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
-    """Split a curated episode into ``[0, split_at_frame - 1]`` and ``[split_at_frame, end]``."""
+    """Split a curated episode into ``[0, split_at_frame - 1]`` and ``[split_at_frame, end]`` in O(1)."""
     with session_scope(session) as db:
-        ce = _get_curated_episode_or_raise(db, episode_id)
+        ce = _get_curated_episode_for_update(db, episode_id)
         total_frames = compute_total_frames(ce.clips)
         if split_at_frame < 1 or split_at_frame >= total_frames:
             raise EditValidationError(
                 f"split_at_frame must be within [1, {total_frames - 1}], got {split_at_frame}."
             )
 
-        ensure_baseline_history(db, ce.dataset_id)
-
+        before_row = _serialize_curated_row(ce)
         first_clips = slice_clips(ce.clips, 0, split_at_frame - 1)
         second_clips = slice_clips(ce.clips, split_at_frame, total_frames - 1)
         now_dt = datetime.now(UTC)
 
-        # Shift following episodes down before inserting the second split segment right after ce.
-        dataset_rows = _load_dataset_curated_rows(db, ce.dataset_id)
-        insert_order = int(ce.display_order) + 1
-        for row in dataset_rows:
-            if int(row.display_order) >= insert_order:
-                row.display_order = int(row.display_order) + 1
-
         ce.clips = first_clips
         ce.updated_at = now_dt
+        db.flush()
 
-        second_ep = CuratedEpisode(
-            id=uuid.uuid4(),
+        second_ep = _insert_episode_after(
+            db,
             dataset_id=ce.dataset_id,
-            display_order=insert_order,
+            anchor_sort_key=ce.sort_key,
             task_text=ce.task_text,
             clips=second_clips,
             is_deleted=ce.is_deleted,
             updated_at=now_dt,
         )
-        db.add(second_ep)
-        db.flush()
-        _renumber_display_order(db, ce.dataset_id)
 
+        affected_ids = [str(ce.id), str(second_ep.id)]
         action_label = f"Split at #{split_at_frame}"
-        history = _record_history_step(db, ce.dataset_id, action_label)
+        history = _record_operation(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor_id,
+            op_type="split",
+            action_label=action_label,
+            affected_episode_ids=affected_ids,
+            before_rows=[before_row],
+            after_rows=[_serialize_curated_row(ce), _serialize_curated_row(second_ep)],
+        )
         # Focus the newly created second half so curators can immediately seek the next cut.
         return EditMutationResult(
             dataset_id=ce.dataset_id,
             action_label=action_label,
-            affected_episode_ids=[str(ce.id), str(second_ep.id)],
+            affected_episode_ids=affected_ids,
             selected_episode_id=str(second_ep.id),
             history=history,
         )
@@ -423,6 +518,7 @@ def split_episode(
 def merge_episodes(
     dataset_id: str,
     episode_ids: Sequence[str],
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Concatenate 2+ curated episodes into the first episode in the specified order."""
@@ -442,21 +538,25 @@ def merge_episodes(
         if db.get(Dataset, dataset_id) is None:
             raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
 
+        # Lock only target rows in deterministic UUID order to prevent multi-actor deadlocks.
         rows = list(
             db.scalars(
-                select(CuratedEpisode).where(
+                select(CuratedEpisode)
+                .where(
                     CuratedEpisode.dataset_id == dataset_id,
                     CuratedEpisode.id.in_(unique_check),
                 )
+                .order_by(CuratedEpisode.id.asc())
+                .with_for_update()
             ).all()
         )
         rows_by_id = {row.id: row for row in rows}
         if len(rows_by_id) != len(unique_check):
             raise EditNotFoundError("One or more episodes were not found in this dataset.")
 
-        ensure_baseline_history(db, dataset_id)
-
         ordered_targets = [rows_by_id[ep_uuid] for ep_uuid in unique_check]
+        before_rows = [_serialize_curated_row(target) for target in ordered_targets]
+
         primary = ordered_targets[0]
         merged_clips: list[dict[str, Any]] = []
         for target in ordered_targets:
@@ -469,10 +569,19 @@ def merge_episodes(
         remove_ids = [target.id for target in ordered_targets[1:]]
         db.execute(delete(CuratedEpisode).where(CuratedEpisode.id.in_(remove_ids)))
         db.flush()
-        _renumber_display_order(db, dataset_id)
 
+        after_row = _serialize_curated_row(primary)
         action_label = f"Merge {len(ordered_targets)} Episodes"
-        history = _record_history_step(db, dataset_id, action_label)
+        history = _record_operation(
+            db,
+            dataset_id=dataset_id,
+            actor_id=actor_id,
+            op_type="merge",
+            action_label=action_label,
+            affected_episode_ids=[str(ep_uuid) for ep_uuid in unique_check],
+            before_rows=before_rows,
+            after_rows=[after_row],
+        )
         return EditMutationResult(
             dataset_id=dataset_id,
             action_label=action_label,
@@ -485,11 +594,12 @@ def merge_episodes(
 def reorder_episode_clips(
     episode_id: str,
     clip_indices: Sequence[int],
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Reorder clips inside a multi-clip curated episode according to ``clip_indices``."""
     with session_scope(session) as db:
-        ce = _get_curated_episode_or_raise(db, episode_id)
+        ce = _get_curated_episode_for_update(db, episode_id)
         clip_count = len(ce.clips)
         if clip_count < 2:
             raise EditValidationError("Episode must contain at least 2 clips to reorder.")
@@ -498,14 +608,23 @@ def reorder_episode_clips(
                 f"clip_indices must be a permutation of [0..{clip_count - 1}]."
             )
 
-        ensure_baseline_history(db, ce.dataset_id)
-
+        before_row = _serialize_curated_row(ce)
         ce.clips = [deepcopy(ce.clips[idx]) for idx in clip_indices]
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
+        after_row = _serialize_curated_row(ce)
         action_label = "Reorder Clips"
-        history = _record_history_step(db, ce.dataset_id, action_label)
+        history = _record_operation(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor_id,
+            op_type="reorder_clips",
+            action_label=action_label,
+            affected_episode_ids=[str(ce.id)],
+            before_rows=[before_row],
+            after_rows=[after_row],
+        )
         return EditMutationResult(
             dataset_id=ce.dataset_id,
             action_label=action_label,
@@ -518,51 +637,53 @@ def reorder_episode_clips(
 def unmerge_clip(
     episode_id: str,
     clip_index: int,
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
-    """Extract one clip from a merged episode into an independent curated episode."""
+    """Extract one clip from a merged episode into an independent curated episode in O(1)."""
     with session_scope(session) as db:
-        ce = _get_curated_episode_or_raise(db, episode_id)
+        ce = _get_curated_episode_for_update(db, episode_id)
         clip_count = len(ce.clips)
         if clip_count < 2:
             raise EditValidationError("Episode must contain at least 2 clips to unmerge.")
         if clip_index < 0 or clip_index >= clip_count:
             raise EditValidationError(f"clip_index {clip_index} is out of bounds.")
 
-        ensure_baseline_history(db, ce.dataset_id)
-
+        before_row = _serialize_curated_row(ce)
         clips_copy = deepcopy(list(ce.clips))
         extracted_clip = clips_copy.pop(clip_index)
         now_dt = datetime.now(UTC)
 
-        dataset_rows = _load_dataset_curated_rows(db, ce.dataset_id)
-        insert_order = int(ce.display_order) + 1
-        for row in dataset_rows:
-            if int(row.display_order) >= insert_order:
-                row.display_order = int(row.display_order) + 1
-
         ce.clips = clips_copy
         ce.updated_at = now_dt
+        db.flush()
 
-        new_ep = CuratedEpisode(
-            id=uuid.uuid4(),
+        new_ep = _insert_episode_after(
+            db,
             dataset_id=ce.dataset_id,
-            display_order=insert_order,
+            anchor_sort_key=ce.sort_key,
             task_text=ce.task_text,
             clips=[extracted_clip],
             is_deleted=ce.is_deleted,
             updated_at=now_dt,
         )
-        db.add(new_ep)
-        db.flush()
-        _renumber_display_order(db, ce.dataset_id)
 
+        affected_ids = [str(ce.id), str(new_ep.id)]
         action_label = "Unmerge Clip"
-        history = _record_history_step(db, ce.dataset_id, action_label)
+        history = _record_operation(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor_id,
+            op_type="unmerge",
+            action_label=action_label,
+            affected_episode_ids=affected_ids,
+            before_rows=[before_row],
+            after_rows=[_serialize_curated_row(ce), _serialize_curated_row(new_ep)],
+        )
         return EditMutationResult(
             dataset_id=ce.dataset_id,
             action_label=action_label,
-            affected_episode_ids=[str(ce.id), str(new_ep.id)],
+            affected_episode_ids=affected_ids,
             selected_episode_id=str(ce.id),
             history=history,
         )
@@ -571,65 +692,234 @@ def unmerge_clip(
 def set_curated_episode_deleted(
     episode_id: str,
     is_deleted: bool,
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> EpisodeStatusResult:
-    """Toggle logical ``is_deleted`` on a curated episode and record Undo/Redo history."""
+    """Toggle logical ``is_deleted`` on a curated episode and record per-actor history."""
     with session_scope(session) as db:
-        ce = _get_curated_episode_or_raise(db, episode_id)
-        ensure_baseline_history(db, ce.dataset_id)
+        ce = _get_curated_episode_for_update(db, episode_id)
+        before_row = _serialize_curated_row(ce)
 
         ce.is_deleted = is_deleted
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
+        after_row = _serialize_curated_row(ce)
         action_label = "Delete" if is_deleted else "Restore"
-        history = _record_history_step(db, ce.dataset_id, action_label)
+        history = _record_operation(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor_id,
+            op_type="delete" if is_deleted else "restore",
+            action_label=action_label,
+            affected_episode_ids=[str(ce.id)],
+            before_rows=[before_row],
+            after_rows=[after_row],
+        )
+        ordinal_index = compute_episode_ordinal_index(db, ce.dataset_id, ce.sort_key)
         return EpisodeStatusResult(
             id=str(ce.id),
             dataset_id=ce.dataset_id,
-            episode_index=int(ce.display_order),
+            episode_index=ordinal_index,
             is_deleted=bool(ce.is_deleted),
             history=history,
         )
+
+
+def _apply_row_diff(
+    db: Session,
+    dataset_id: str,
+    expected_rows: Sequence[dict[str, Any]],
+    target_rows: Sequence[dict[str, Any]],
+    action_verb: str,
+) -> list[str]:
+    """Verify preconditions on affected rows and apply an O(1) differential Undo/Redo transition."""
+    expected_by_id: dict[uuid.UUID, dict[str, Any]] = {
+        uuid.UUID(str(row["id"])): _normalize_serialized_row(row) for row in expected_rows
+    }
+    target_by_id: dict[uuid.UUID, dict[str, Any]] = {
+        uuid.UUID(str(row["id"])): _normalize_serialized_row(row) for row in target_rows
+    }
+
+    all_ids = sorted(set(expected_by_id.keys()) | set(target_by_id.keys()))
+    locked_rows = list(
+        db.scalars(
+            select(CuratedEpisode)
+            .where(
+                CuratedEpisode.dataset_id == dataset_id,
+                CuratedEpisode.id.in_(all_ids),
+            )
+            .order_by(CuratedEpisode.id.asc())
+            .with_for_update()
+        ).all()
+    )
+    current_by_id = {row.id: row for row in locked_rows}
+
+    for ep_id, expected in expected_by_id.items():
+        current = current_by_id.get(ep_id)
+        if current is None or _serialize_curated_row(current) != expected:
+            raise EditConflictError(
+                f"Cannot {action_verb}: an affected episode was modified or removed by another edit."
+            )
+
+    delete_ids = set(expected_by_id.keys()) - set(target_by_id.keys())
+    update_ids = set(expected_by_id.keys()) & set(target_by_id.keys())
+    insert_ids = set(target_by_id.keys()) - set(expected_by_id.keys())
+
+    for ep_id in insert_ids:
+        if ep_id in current_by_id:
+            raise EditConflictError(
+                f"Cannot {action_verb}: episode '{ep_id}' already exists due to another edit."
+            )
+        target_sort_key = target_by_id[ep_id]["sort_key"]
+        colliding_id = db.scalar(
+            select(CuratedEpisode.id)
+            .where(
+                CuratedEpisode.dataset_id == dataset_id,
+                CuratedEpisode.sort_key == target_sort_key,
+            )
+            .limit(1)
+        )
+        if colliding_id is not None and colliding_id not in delete_ids:
+            raise EditConflictError(
+                f"Cannot {action_verb}: target order slot was claimed by another edit."
+            )
+
+    now_dt = datetime.now(UTC)
+
+    # Delete first and flush so any freed sort_key is available before inserting or updating rows.
+    if delete_ids:
+        db.execute(
+            delete(CuratedEpisode).where(
+                CuratedEpisode.dataset_id == dataset_id,
+                CuratedEpisode.id.in_(delete_ids),
+            )
+        )
+        db.flush()
+
+    for ep_id in update_ids:
+        current = current_by_id[ep_id]
+        target = target_by_id[ep_id]
+        current.sort_key = target["sort_key"]
+        current.task_text = target["task_text"]
+        current.clips = deepcopy(target["clips"])
+        current.is_deleted = bool(target["is_deleted"])
+        current.updated_at = now_dt
+
+    for ep_id in insert_ids:
+        target = target_by_id[ep_id]
+        db.add(
+            CuratedEpisode(
+                id=ep_id,
+                dataset_id=dataset_id,
+                sort_key=target["sort_key"],
+                task_text=target["task_text"],
+                clips=deepcopy(target["clips"]),
+                is_deleted=bool(target["is_deleted"]),
+                updated_at=now_dt,
+            )
+        )
+
+    db.flush()
+    return [str(row["id"]) for row in target_rows]
 
 
 def _step_history(
     dataset_id: str,
     direction: int,
     preferred_episode_id: str | None = None,
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
-    """Move the active history pointer backward (``-1``) or forward (``+1``) and restore state."""
+    """Undo (``direction < 0``) or Redo (``direction > 0``) the latest operation for ``actor_id``."""
+    actor = normalize_actor_id(actor_id)
     with session_scope(session) as db:
         if db.get(Dataset, dataset_id) is None:
             raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
 
-        rows = _load_history_rows(db, dataset_id)
-        if not rows:
-            raise EditValidationError("No edit history available.")
+        _acquire_actor_history_lock(db, dataset_id, actor)
 
-        current_pos = next((idx for idx, row in enumerate(rows) if row.is_current), len(rows) - 1)
-        target_pos = current_pos + direction
-        if target_pos < 0 or target_pos >= len(rows):
-            bound_msg = "undo" if direction < 0 else "redo"
-            raise EditValidationError(f"Nothing to {bound_msg}.")
+        if direction < 0:
+            op = db.scalar(
+                select(EditOperation)
+                .where(
+                    EditOperation.dataset_id == dataset_id,
+                    EditOperation.actor_id == actor,
+                    EditOperation.status == OP_STATUS_APPLIED,
+                )
+                .order_by(EditOperation.actor_seq.desc())
+                .limit(1)
+                .with_for_update()
+            )
+            if op is None:
+                raise EditValidationError("Nothing to undo.")
+            restored_ids = _apply_row_diff(
+                db,
+                dataset_id,
+                expected_rows=list(op.after_rows),
+                target_rows=list(op.before_rows),
+                action_verb="undo",
+            )
+            op.status = OP_STATUS_UNDONE
+            verb = "Undo"
+        else:
+            op = db.scalar(
+                select(EditOperation)
+                .where(
+                    EditOperation.dataset_id == dataset_id,
+                    EditOperation.actor_id == actor,
+                    EditOperation.status == OP_STATUS_UNDONE,
+                )
+                .order_by(EditOperation.actor_seq.asc())
+                .limit(1)
+                .with_for_update()
+            )
+            if op is None:
+                raise EditValidationError("Nothing to redo.")
+            restored_ids = _apply_row_diff(
+                db,
+                dataset_id,
+                expected_rows=list(op.before_rows),
+                target_rows=list(op.after_rows),
+                action_verb="redo",
+            )
+            op.status = OP_STATUS_APPLIED
+            verb = "Redo"
 
-        rows[current_pos].is_current = False
-        target_row = rows[target_pos]
-        target_row.is_current = True
-        restored_ids = _restore_from_snapshot(db, dataset_id, list(target_row.snapshot))
         db.flush()
 
-        selected_id = (
-            preferred_episode_id
-            if preferred_episode_id and preferred_episode_id in restored_ids
-            else (restored_ids[0] if restored_ids else None)
-        )
-        history = _build_history_state_from_rows(rows)
-        verb = "Undo" if direction < 0 else "Redo"
+        selected_id: str | None = None
+        if preferred_episode_id:
+            try:
+                pref_uuid = parse_curated_id(preferred_episode_id)
+                exists_pref = db.scalar(
+                    select(CuratedEpisode.id)
+                    .where(
+                        CuratedEpisode.dataset_id == dataset_id,
+                        CuratedEpisode.id == pref_uuid,
+                    )
+                    .limit(1)
+                )
+                if exists_pref is not None:
+                    selected_id = str(exists_pref)
+            except EditNotFoundError:
+                selected_id = None
+
+        if selected_id is None and restored_ids:
+            selected_id = restored_ids[0]
+        if selected_id is None:
+            first_id = db.scalar(
+                select(CuratedEpisode.id)
+                .where(CuratedEpisode.dataset_id == dataset_id)
+                .order_by(CuratedEpisode.sort_key.asc())
+                .limit(1)
+            )
+            selected_id = str(first_id) if first_id is not None else None
+
+        history = _build_actor_history_state(db, dataset_id, actor)
         return EditMutationResult(
             dataset_id=dataset_id,
-            action_label=f"{verb}: {target_row.action_label}",
+            action_label=f"{verb}: {op.action_label}",
             affected_episode_ids=restored_ids,
             selected_episode_id=selected_id,
             history=history,
@@ -639,13 +929,15 @@ def _step_history(
 def undo_edit(
     dataset_id: str,
     preferred_episode_id: str | None = None,
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
-    """Revert ``dataset_id`` to the previous curation snapshot."""
+    """Revert ``actor_id``'s most recent curation operation in ``dataset_id``."""
     return _step_history(
         dataset_id=dataset_id,
         direction=-1,
         preferred_episode_id=preferred_episode_id,
+        actor_id=actor_id,
         session=session,
     )
 
@@ -653,12 +945,14 @@ def undo_edit(
 def redo_edit(
     dataset_id: str,
     preferred_episode_id: str | None = None,
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
-    """Advance ``dataset_id`` to the next curation snapshot."""
+    """Re-apply ``actor_id``'s next undone curation operation in ``dataset_id``."""
     return _step_history(
         dataset_id=dataset_id,
         direction=1,
         preferred_episode_id=preferred_episode_id,
+        actor_id=actor_id,
         session=session,
     )

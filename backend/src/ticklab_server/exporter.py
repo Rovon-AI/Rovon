@@ -108,7 +108,7 @@ def load_export_snapshot(
             db.scalars(
                 select(CuratedEpisode)
                 .where(CuratedEpisode.dataset_id == dataset_id, CuratedEpisode.is_deleted.is_(False))
-                .order_by(CuratedEpisode.display_order.asc())
+                .order_by(CuratedEpisode.sort_key.asc())
             ).all()
         )
         if not curated_rows:
