@@ -1,5 +1,6 @@
 "use client";
 
+import { API_BASE_URL } from "@/lib/api";
 import { type CameraDimensions, computeSpriteContentCrop } from "@/lib/cameraLayout";
 import {
   buildEpisodeFastFrameUrl,
@@ -365,6 +366,9 @@ export class SpritePreviewStore {
 
     const promise = new Promise<HTMLImageElement | null>((resolve) => {
       const img = new window.Image();
+      if (API_BASE_URL) {
+        img.crossOrigin = "use-credentials";
+      }
       img.decoding = "async";
       img.onload = () => {
         if (this.lifecycleEpoch !== epoch) {
@@ -495,7 +499,10 @@ export class SpritePreviewStore {
               target.cacheVersion,
               FAST_SCRUB_FRAME_MAX_WIDTH,
             );
-            const response = await fetch(url, { signal: controller.signal });
+            const response = await fetch(url, {
+              signal: controller.signal,
+              credentials: "include",
+            });
             if (!response.ok) {
               continue;
             }

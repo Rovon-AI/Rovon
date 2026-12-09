@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import unittest
 from collections.abc import Iterator
+from http.cookies import SimpleCookie
+import unittest
+import uuid
 
 from sqlalchemy.orm import Session
 
+from ticklab_server.auth import SESSION_COOKIE_NAME, reset_rate_limiters
 from ticklab_server.database import dispose_engine, get_db, get_engine, init_db
 from ticklab_server.main import app
 
@@ -96,6 +99,7 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
 
     def setUp(self) -> None:
         super().setUp()
+        self._auth_cookie_header: dict[str, str] | None = None
         self.connection = get_engine().connect()
         self.outer_tx = self.connection.begin()
         self.db = Session(
@@ -116,6 +120,7 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
         app.dependency_overrides[get_db] = _override_get_db
 
     def tearDown(self) -> None:
+        self._auth_cookie_header = None
         app.dependency_overrides.pop(get_db, None)
         try:
             try:
@@ -128,6 +133,33 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
         finally:
             super().tearDown()
 
+    @property
+    def auth_headers(self) -> dict[str, str]:
+        """Return the active session cookie header for raw ``asgi_request`` calls."""
+        return dict(self._auth_cookie_header or {})
+
+    def authenticate_test_user(
+        self,
+        username: str | None = None,
+        password: str = "TestPass123",
+    ) -> dict[str, str]:
+        """Register an isolated test user inside the transaction and attach its cookie to ``request()``."""
+        reset_rate_limiters()
+        chosen_username = username or f"TestUser{uuid.uuid4().hex[:8]}"
+        status_code, hdrs, _ = self.request(
+            "POST",
+            "/api/auth/register",
+            json_body={"username": chosen_username, "password": password},
+        )
+        self.assertEqual(status_code, 201)
+        jar = SimpleCookie()
+        jar.load(hdrs.get("set-cookie", ""))
+        morsel = jar.get(SESSION_COOKIE_NAME)
+        self.assertIsNotNone(morsel)
+        assert morsel is not None
+        self._auth_cookie_header = {"cookie": f"{SESSION_COOKIE_NAME}={morsel.value}"}
+        return self.auth_headers
+
     def request(
         self,
         method: str,
@@ -139,6 +171,10 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
         import json as json_mod
 
         merged_headers = dict(headers or {})
+        if self._auth_cookie_header and not any(
+            k.lower() == "cookie" for k in merged_headers
+        ):
+            merged_headers.update(self._auth_cookie_header)
         raw_body = b""
         if json_body is not None:
             raw_body = json_mod.dumps(json_body).encode("utf-8")
