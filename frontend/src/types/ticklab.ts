@@ -337,3 +337,34 @@ export interface ExportJobStatus {
   created_at: string;
   updated_at: string;
 }
+
+export type AuthMode = "password" | "dev";
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  display_name: string;
+  role: string;
+  is_dev_account: boolean;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export interface AuthConfig {
+  dev_mode_enabled: boolean;
+  registration_enabled: boolean;
+  password_min_length: number;
+  password_max_length: number;
+  username_min_length: number;
+  username_max_length: number;
+}
+
+export interface AuthSession {
+  user: AuthUser;
+  auth_mode: AuthMode;
+  expires_at: string;
+}
+
+export interface LogoutResponse {
+  ok: boolean;
+}

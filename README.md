@@ -19,7 +19,8 @@ It provides fast indexing for local **LeRobot v3.0+** datasets, 60fps synchroniz
   - Loads workspace datasets and paginated episode slices (`200` per page) in a single bootstrap request with SQL-aggregated dataset counts, virtualized sidebar rendering, and neighbor prefetching—keeping DOM size constant and arrow-key navigation responsive even at 10,000–100,000 episodes.
   - Combines lazy-generated, disk-cached `10×10` WebP sprite sheets and `TLB1` binary telemetry blocks (`100` source episodes per block) with fast-keyframe fallback, zero-rerender `<canvas>` / `uPlot` updates (`SpritePreviewStore`, `TelemetryBlockStore`), and instant task metadata syncing (`InspectorPane`), plus `preload="metadata"` video reuse and multi-clip synchronization barriers for seamless scrubbing and playback.
 - **Responsive 3-Pane Robotics Inspection UI** (Desktop 3-pane layout & mobile/tablet slide-over drawers):
-  - **Header**: Dataset switcher, Undo / Redo (up to 30 steps), dataset rescan, keyboard shortcut reference, and playback settings (autoplay on select, show deleted episodes, delete confirmation).
+  - **Authentication Gate & Dev Mode**: PostgreSQL-backed session authentication (`HttpOnly` cookies, `scrypt` password hashing, strict 5–20 half-width alphanumeric passwords, and an opt-in local-only Dev Mode via `TICKLAB_DEV_AUTH_MODE=true`).
+  - **Header**: Dataset switcher, Undo / Redo (up to 30 steps), dataset rescan, keyboard shortcut reference, playback settings (autoplay on select, show deleted episodes, delete confirmation), and account/logout menu.
   - **Left Pane (Episode List & Import)**: LeRobot v3.0+ ZIP archive upload import (with archive security validation and automatic indexing), clean ZIP export, instant search filter, and multi-episode selection for merging.
   - **Center Pane (Camera Grid & Timeline)**: Dynamic multi-camera grid layout, collapsible multi-axis time-series waveform graph overlaying `observation.state` and `action` with live per-dimension playhead readouts (`All` / `Graph` scope toggle, checkbox axis selector, and click/drag seeking), one-click timeline edit icons (Trim In, Trim Out, Split, Reset), playback speed control (`0.5x / 1x / 2x`), and frame stepping.
   - **Right Pane (Inspector)**: `Overview` (task text, soft delete/restore, camera and feature dimensions), `Data` (curated Parquet schema and first 10 rows preview), and `Edit` (exact-frame Trim, task editing, Split, and merged clip reordering/unmerging).
@@ -192,6 +193,11 @@ The frontend listens on `0.0.0.0:3000` by default and proxies `/api/*` requests 
 | `TICKLAB_BACKEND_URL` | `http://127.0.0.1:8000` | Backend URL targeted by the Next.js `/api/*` proxy |
 | `TICKLAB_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed CORS origins (used only when connecting directly to the backend) |
 | `NEXT_PUBLIC_API_URL` | `""` (same-origin `/api/*` proxy) | Set only when connecting the frontend directly to a separate backend origin |
+| `TICKLAB_DEV_AUTH_MODE` | `false` | Enables local development-only one-click login (`POST /api/auth/dev-login`). Keep `false` in shared/production environments |
+| `TICKLAB_ALLOW_REGISTRATION` | `true` | Enables or disables self-service account creation on the login screen |
+| `TICKLAB_SESSION_TTL_HOURS` | `168` | Password session lifetime in hours (`1`–`720`) |
+| `TICKLAB_DEV_SESSION_TTL_HOURS` | `24` | Dev Mode session lifetime in hours (`1`–`168`) |
+| `TICKLAB_COOKIE_SECURE` | `auto` | Sets cookie `Secure` flag (`auto` uses `true` on HTTPS / `X-Forwarded-Proto: https`, `false` on plain HTTP) |
 
 ---
 

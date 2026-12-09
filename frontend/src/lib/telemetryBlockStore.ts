@@ -499,7 +499,7 @@ export class TelemetryBlockStore {
 
     const promise = (async (): Promise<ParsedTelemetryBlock | null> => {
       try {
-        const response = await fetch(url);
+        const response = await fetch(url, { credentials: "include" });
         if (!response.ok) {
           if (this.lifecycleEpoch === epoch) {
             this.failedBlocksUntil.set(url, performance.now() + FAILED_TELEMETRY_BLOCK_RETRY_COOLDOWN_MS);
