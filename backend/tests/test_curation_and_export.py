@@ -248,12 +248,16 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
         super().setUp()
         self.tmp_dir = tempfile.TemporaryDirectory(prefix="ticklab_pg_curate_")
         self.datasets_dir = Path(self.tmp_dir.name) / "datasets"
+        self.cache_dir = Path(self.tmp_dir.name) / "cache"
         self.dataset_id = f"curate_ds_{uuid.uuid4().hex[:8]}"
         _create_real_lerobot_dataset(self.datasets_dir, self.dataset_id, (20, 25, 18), TEST_FPS)
 
         self.env_patch = patch.dict(
             os.environ,
-            {"TICKLAB_DATASETS_DIR": str(self.datasets_dir)},
+            {
+                "TICKLAB_DATASETS_DIR": str(self.datasets_dir),
+                "TICKLAB_CACHE_DIR": str(self.cache_dir),
+            },
         )
         self.env_patch.start()
         scan_datasets(datasets_dir=self.datasets_dir, session=self.db)
@@ -671,6 +675,98 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
             self.request(
                 "GET", f"/api/datasets/{self.dataset_id}/videos/observation.images.invalid/0/0/frame"
             )[0],
+            404,
+        )
+
+    def test_sprite_sheet_lazy_cache_and_fast_episode_frame(self) -> None:
+        st_page, _, body_page = self.request(
+            "GET", f"/api/datasets/{self.dataset_id}/episodes/page?limit=10"
+        )
+        self.assertEqual(st_page, 200)
+        ep0 = json.loads(body_page)["episodes"][0]
+        self.assertEqual(ep0["preview_source_episode_index"], 0)
+        self.assertEqual(ep0["preview_start_frame"], 0)
+        ep0_id = str(ep0["id"])
+
+        st_sp, hdr_sp, body_sp = self.request(
+            "GET", f"/api/datasets/{self.dataset_id}/sprites/observation.images.top/0"
+        )
+        self.assertEqual(st_sp, 200)
+        self.assertIn(hdr_sp.get("content-type"), ("image/webp", "image/jpeg"))
+        self.assertEqual(hdr_sp.get("x-ticklab-sprite-cols"), "10")
+        self.assertEqual(hdr_sp.get("x-ticklab-sprite-rows"), "1")
+        self.assertEqual(hdr_sp.get("x-ticklab-sprite-tile-width"), "240")
+        self.assertEqual(hdr_sp.get("x-ticklab-sprite-tile-height"), "135")
+        etag_sp = hdr_sp.get("etag", "")
+        self.assertTrue(etag_sp)
+
+        with Image.open(io.BytesIO(body_sp)) as sprite_img:
+            self.assertEqual(sprite_img.size, (2400, 135))
+            sprite_arr = np.asarray(sprite_img)
+            r_slot0 = float(sprite_arr[67, 120, 0])
+            r_slot1 = float(sprite_arr[67, 240 + 120, 0])
+            self.assertGreater(r_slot1, r_slot0 + 40.0)
+
+        cached_files = list((self.cache_dir / "sprites").rglob("block_00000_*"))
+        self.assertEqual(len(cached_files), 1)
+
+        st_sp_304, _, _ = self.request(
+            "GET",
+            f"/api/datasets/{self.dataset_id}/sprites/observation.images.top/0",
+            headers={"If-None-Match": etag_sp},
+        )
+        self.assertEqual(st_sp_304, 304)
+
+        self.assertEqual(
+            self.request(
+                "GET", f"/api/datasets/{self.dataset_id}/sprites/observation.images.top/99"
+            )[0],
+            404,
+        )
+
+        st_fast, hdr_fast, body_fast = self.request(
+            "GET",
+            f"/api/datasets/{self.dataset_id}/videos/observation.images.top/0/0/frame?t=1.0&w=320&fast=true",
+        )
+        self.assertEqual(st_fast, 200)
+        self.assertEqual(hdr_fast.get("content-type"), "image/jpeg")
+        with Image.open(io.BytesIO(body_fast)) as img_fast:
+            self.assertLessEqual(img_fast.width, 320)
+
+        self.assertEqual(
+            self.request(
+                "PATCH",
+                f"/api/episodes/{ep0_id}/trim",
+                json_body={"start_frame": 4, "end_frame": 15},
+            )[0],
+            200,
+        )
+        st_trimmed_page, _, body_trimmed_page = self.request(
+            "GET", f"/api/datasets/{self.dataset_id}/episodes/page?limit=10"
+        )
+        self.assertEqual(st_trimmed_page, 200)
+        self.assertEqual(json.loads(body_trimmed_page)["episodes"][0]["preview_start_frame"], 4)
+
+        st_ep_fast, hdr_ep_fast, body_ep_fast = self.request(
+            "GET", f"/api/episodes/{ep0_id}/frame/observation.images.top?w=320&fast=true"
+        )
+        self.assertEqual(st_ep_fast, 200)
+        self.assertEqual(hdr_ep_fast.get("content-type"), "image/jpeg")
+        etag_ep_fast = hdr_ep_fast.get("etag", "")
+        self.assertTrue(etag_ep_fast)
+        with Image.open(io.BytesIO(body_ep_fast)) as img_ep:
+            self.assertLessEqual(img_ep.width, 320)
+
+        self.assertEqual(
+            self.request(
+                "GET",
+                f"/api/episodes/{ep0_id}/frame/observation.images.top?w=320&fast=true",
+                headers={"If-None-Match": etag_ep_fast},
+            )[0],
+            304,
+        )
+        self.assertEqual(
+            self.request("GET", "/api/episodes/unknown/frame/observation.images.top")[0],
             404,
         )
 
