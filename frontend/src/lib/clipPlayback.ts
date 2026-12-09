@@ -91,6 +91,16 @@ export function buildSpriteSheetUrl(
   return cacheVersion > 0 ? `${base}?v=${cacheVersion}` : base;
 }
 
+export function buildTelemetryBlockUrl(
+  datasetId: string,
+  blockIndex: number,
+  cacheVersion: number,
+): string {
+  const path = `/api/datasets/${encodeURIComponent(datasetId)}/telemetry/blocks/${blockIndex}`;
+  const base = getVideoStreamUrl(path);
+  return cacheVersion > 0 ? `${base}?v=${cacheVersion}` : base;
+}
+
 export function applyAutoplayVideoAttributes(video: HTMLVideoElement): void {
   // Explicitly sync DOM properties & attributes before .play() because React's muted prop
   // alone can lag behind dynamic src/pool transitions under strict browser autoplay policies.
