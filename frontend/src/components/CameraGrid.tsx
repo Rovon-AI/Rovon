@@ -2,6 +2,7 @@
 
 import { Loader2 } from "lucide-react";
 import { memo, useCallback, useEffect, useRef } from "react";
+import { API_BASE_URL } from "@/lib/api";
 import {
   applyAutoplayVideoAttributes,
   buildVersionedStreamUrl,
@@ -183,6 +184,7 @@ const CameraVideoTile = memo(function CameraVideoTile({
       <div className="relative flex aspect-video items-center justify-center bg-slate-900">
         <video
           ref={videoRef}
+          crossOrigin={API_BASE_URL ? "use-credentials" : undefined}
           preload="auto"
           playsInline
           muted

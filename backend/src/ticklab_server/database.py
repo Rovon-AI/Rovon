@@ -23,6 +23,7 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     false,
+    true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -272,6 +273,94 @@ class EditHistory(Base):
     dataset: Mapped[Dataset] = relationship("Dataset", back_populates="edit_histories")
 
 
+class User(Base):
+    """Registered TickLab user account (or system dev account) for session auth."""
+
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    username: Mapped[str] = mapped_column(Text, nullable=False)
+    username_normalized: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    display_name: Mapped[str] = mapped_column(Text, nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    role: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="member",
+        server_default="member",
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=true(),
+    )
+    is_dev_account: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    sessions: Mapped[list[UserSession]] = relationship(
+        "UserSession",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class UserSession(Base):
+    """Opaque server-side session tracked by SHA-256 token hash."""
+
+    __tablename__ = "user_sessions"
+    __table_args__ = (
+        Index("idx_user_sessions_user_id", "user_id"),
+        Index("idx_user_sessions_expires_at", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    token_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    auth_mode: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="password",
+        server_default="password",
+    )
+    ip_address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    user: Mapped[User] = relationship("User", back_populates="sessions")
+
+
 def get_engine(database_url: str | None = None) -> Engine:
     """Return a lazily initialized SQLAlchemy Engine for PostgreSQL."""
     global _engine, _engine_url, _session_factory
@@ -280,7 +369,11 @@ def get_engine(database_url: str | None = None) -> Engine:
     if _engine is None or _engine_url != target_url:
         if _engine is not None:
             _engine.dispose()
-        _engine = create_engine(target_url, pool_pre_ping=True)
+        _engine = create_engine(
+            target_url,
+            pool_pre_ping=True,
+            connect_args={"connect_timeout": 5},
+        )
         _engine_url = target_url
         _session_factory = sessionmaker(
             bind=_engine,
@@ -341,5 +434,5 @@ def get_db() -> Iterator[Session]:
 
 
 def init_db(database_url: str | None = None) -> None:
-    """Create the ``datasets`` and ``episodes`` tables in PostgreSQL if they do not exist."""
+    """Create all TickLab tables (including auth tables) in PostgreSQL if they do not exist."""
     Base.metadata.create_all(bind=get_engine(database_url))

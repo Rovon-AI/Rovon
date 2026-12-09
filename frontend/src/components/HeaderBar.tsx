@@ -1,13 +1,16 @@
 "use client";
 
 import {
+  Globe,
   HelpCircle,
+  LogOut,
   PanelLeft,
   PanelRight,
   Redo2,
   RefreshCw,
   Settings,
   Undo2,
+  User,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +22,8 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
-import type { DatasetSummary, EditHistoryState } from "@/types/ticklab";
+import { SUPPORTED_LOCALES, useLocale, type Locale } from "@/lib/i18n";
+import type { AuthSession, DatasetSummary, EditHistoryState } from "@/types/ticklab";
 
 interface HeaderBarProps {
   datasets: DatasetSummary[];
@@ -37,6 +41,8 @@ interface HeaderBarProps {
   showDeleted: boolean;
   confirmBeforeDelete: boolean;
   autoPlay: boolean;
+  authSession: AuthSession;
+  isLoggingOut?: boolean;
   onSelectDataset: (datasetId: string) => void;
   onRescan: () => void;
   onUndo: () => void;
@@ -48,6 +54,7 @@ interface HeaderBarProps {
   onToggleShowDeleted: (checked: boolean) => void;
   onToggleConfirmBeforeDelete: (checked: boolean) => void;
   onToggleAutoPlay: (checked: boolean) => void;
+  onLogout: () => void;
 }
 
 const KEYBOARD_SHORTCUT_ITEMS: ReadonlyArray<{ keys: string; action: string }> = [
@@ -77,6 +84,8 @@ export function HeaderBar({
   showDeleted,
   confirmBeforeDelete,
   autoPlay,
+  authSession,
+  isLoggingOut = false,
   onSelectDataset,
   onRescan,
   onUndo,
@@ -88,7 +97,9 @@ export function HeaderBar({
   onToggleShowDeleted,
   onToggleConfirmBeforeDelete,
   onToggleAutoPlay,
+  onLogout,
 }: HeaderBarProps) {
+  const { locale, setLocale, messages } = useLocale();
   const canUndo = Boolean(history?.can_undo) && !isMutating;
   const canRedo = Boolean(history?.can_redo) && !isMutating;
 
@@ -294,6 +305,103 @@ export function HeaderBar({
                   onCheckedChange={onToggleConfirmBeforeDelete}
                 />
               </label>
+            </div>
+          </PopoverContent>
+        </Popover>
+
+        <Popover>
+          <PopoverTrigger
+            render={
+              <Button
+                variant="outline"
+                size="sm"
+                title={`Account: ${authSession.user.username}`}
+                aria-label="Account menu"
+                className="h-8 gap-1.5 border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:bg-slate-100 sm:px-2.5"
+              />
+            }
+          >
+            <User className="h-3.5 w-3.5 text-slate-600" />
+            <span className="hidden max-w-[96px] truncate sm:inline">
+              {authSession.user.username}
+            </span>
+            {authSession.auth_mode === "dev" && (
+              <Badge
+                variant="outline"
+                className="border-amber-300 bg-amber-50 px-1.5 py-0 text-xs font-semibold text-amber-800"
+              >
+                DEV
+              </Badge>
+            )}
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-[min(92vw,16rem)] border border-slate-200 bg-white p-3">
+            <PopoverHeader className="border-b border-slate-100 pb-2">
+              <PopoverTitle className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                {messages.account.menuTitle}
+              </PopoverTitle>
+            </PopoverHeader>
+
+            <div className="space-y-2.5 py-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-slate-900">
+                    {authSession.user.display_name}
+                  </p>
+                  <p className="truncate font-mono text-xs text-slate-500">
+                    @{authSession.user.username}
+                  </p>
+                </div>
+                {authSession.auth_mode === "dev" ? (
+                  <Badge
+                    variant="outline"
+                    className="shrink-0 border-amber-300 bg-amber-50 text-xs font-semibold text-amber-800"
+                  >
+                    {messages.account.devModeBadge}
+                  </Badge>
+                ) : (
+                  <Badge
+                    variant="outline"
+                    className="shrink-0 border-slate-200 bg-slate-50 text-xs text-slate-600"
+                  >
+                    {authSession.user.role}
+                  </Badge>
+                )}
+              </div>
+
+              <label className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-xs text-slate-600">
+                <span className="flex items-center gap-1.5">
+                  <Globe className="h-3.5 w-3.5 text-slate-400" />
+                  <span>{messages.account.languageLabel}</span>
+                </span>
+                <select
+                  aria-label={messages.account.languageLabel}
+                  value={locale}
+                  onChange={(event) => setLocale(event.target.value as Locale)}
+                  className="cursor-pointer rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs text-slate-700 outline-none"
+                >
+                  {SUPPORTED_LOCALES.map((item) => (
+                    <option key={item.code} value={item.code}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isLoggingOut}
+                onClick={onLogout}
+                className="h-8 w-full justify-center gap-1.5 border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-100"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>
+                  {isLoggingOut
+                    ? messages.account.loggingOut
+                    : messages.account.logout}
+                </span>
+              </Button>
             </div>
           </PopoverContent>
         </Popover>
