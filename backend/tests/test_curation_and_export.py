@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import struct
 import tempfile
 import unittest
 import uuid
@@ -767,6 +768,75 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
         )
         self.assertEqual(
             self.request("GET", "/api/episodes/unknown/frame/observation.images.top")[0],
+            404,
+        )
+
+    def test_telemetry_block_lazy_cache_and_binary_format(self) -> None:
+        st_page, _, body_page = self.request(
+            "GET", f"/api/datasets/{self.dataset_id}/episodes/page?limit=10"
+        )
+        self.assertEqual(st_page, 200)
+        ep0_id = str(json.loads(body_page)["episodes"][0]["id"])
+
+        st_ep_tel, _, body_ep_tel = self.request("GET", f"/api/episodes/{ep0_id}/telemetry")
+        self.assertEqual(st_ep_tel, 200)
+        ep0_tel = json.loads(body_ep_tel)
+
+        st_tb, hdr_tb, body_tb = self.request(
+            "GET", f"/api/datasets/{self.dataset_id}/telemetry/blocks/0"
+        )
+        self.assertEqual(st_tb, 200)
+        self.assertEqual(hdr_tb.get("content-type"), "application/octet-stream")
+        self.assertEqual(hdr_tb.get("x-ticklab-telemetry-samples"), "64")
+        etag_tb = hdr_tb.get("etag", "")
+        self.assertTrue(etag_tb)
+
+        magic, slots, samples, s_dim, a_dim, meta_len, payload_offset, _reserved = (
+            struct.unpack_from("<4sIIIIIII", body_tb, 0)
+        )
+        self.assertEqual(magic, b"TLB1")
+        self.assertGreaterEqual(slots, 2)
+        self.assertEqual(samples, 64)
+        self.assertEqual(payload_offset % 4, 0)
+        self.assertGreaterEqual(payload_offset, 32 + meta_len)
+
+        meta = json.loads(body_tb[32 : 32 + meta_len].decode("utf-8"))
+        self.assertEqual(meta["fps"], ep0_tel["fps"])
+        self.assertEqual(len(meta["state_names"]), s_dim)
+        self.assertEqual(len(meta["action_names"]), a_dim)
+
+        slot_total_frames = np.frombuffer(
+            body_tb, dtype="<u4", count=slots, offset=payload_offset
+        )
+        slot_sample_counts = np.frombuffer(
+            body_tb, dtype="<u4", count=slots, offset=payload_offset + slots * 4
+        )
+        self.assertEqual(int(slot_total_frames[0]), ep0_tel["total_frames"])
+        self.assertEqual(int(slot_sample_counts[0]), min(64, ep0_tel["total_frames"]))
+
+        data_offset = payload_offset + slots * 8
+        if s_dim > 0:
+            state_arr = np.frombuffer(
+                body_tb, dtype="<f4", count=slots * s_dim * samples, offset=data_offset
+            ).reshape(slots, s_dim, samples)
+            self.assertAlmostEqual(
+                float(state_arr[0, 0, 0]),
+                float(ep0_tel["state_series"][0][0]),
+                places=4,
+            )
+
+        cached_files = list((self.cache_dir / "telemetry").rglob("block_00000_*.tlb"))
+        self.assertEqual(len(cached_files), 1)
+
+        st_tb_304, _, _ = self.request(
+            "GET",
+            f"/api/datasets/{self.dataset_id}/telemetry/blocks/0",
+            headers={"If-None-Match": etag_tb},
+        )
+        self.assertEqual(st_tb_304, 304)
+
+        self.assertEqual(
+            self.request("GET", f"/api/datasets/{self.dataset_id}/telemetry/blocks/99")[0],
             404,
         )
 

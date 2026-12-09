@@ -13,9 +13,11 @@ import type { PlaybackStore } from "@/lib/playbackStore";
 import {
   extractTelemetryAxes,
   formatTelemetryValue,
+  type TelemetryAxisMeta,
   type TelemetryReadoutMode,
   toggleDimensionSelection,
 } from "@/lib/telemetry";
+import type { ScrubTelemetrySnapshot, TelemetryBlockStore } from "@/lib/telemetryBlockStore";
 import type { EpisodeTelemetryResponse } from "@/types/ticklab";
 
 const TELEMETRY_CACHE_CAPACITY = 64;
@@ -25,21 +27,108 @@ const DEFAULT_CHART_HEIGHT_PX = 96;
 
 const telemetryCache = new LruCache<string, EpisodeTelemetryResponse>(TELEMETRY_CACHE_CAPACITY);
 
+type TelemetryPlotSource = EpisodeTelemetryResponse & { x_values?: number[] };
+
+function writeReadoutNodes(
+  nodes: Map<number, HTMLSpanElement>,
+  seriesList: Array<Array<number | null>>,
+  frameIndex: number,
+  totalFrames: number,
+): void {
+  const maxFrame = Math.max(0, totalFrames - 1);
+  nodes.forEach((node, dim) => {
+    const series = seriesList[dim];
+    if (!series || series.length === 0) {
+      node.textContent = formatTelemetryValue(null);
+      return;
+    }
+    const sampleIdx =
+      series.length === totalFrames
+        ? frameIndex
+        : Math.round((frameIndex / Math.max(1, maxFrame)) * (series.length - 1));
+    const clampedIdx = clampNumber(sampleIdx, 0, series.length - 1);
+    node.textContent = formatTelemetryValue(series[clampedIdx]);
+  });
+}
+
+function buildPlotAlignedData(
+  source: TelemetryPlotSource,
+  plottedAxes: readonly TelemetryAxisMeta[],
+): {
+  xMax: number;
+  seriesConfig: uPlot.Series[];
+  alignedData: uPlot.AlignedData;
+  seriesKey: string;
+} {
+  const xMax = Math.max(1, source.total_frames - 1);
+  const xValues =
+    source.x_values && source.x_values.length > 0
+      ? source.x_values
+      : Array.from({ length: source.total_frames }, (_, idx) => idx);
+  const seriesConfig: uPlot.Series[] = [{}];
+  const alignedData: uPlot.AlignedData = [xValues];
+  const keyParts: string[] = [];
+
+  for (const axis of plottedAxes) {
+    const stateValues = axis.hasState ? source.state_series[axis.index] : null;
+    const actionValues = axis.hasAction ? source.action_series[axis.index] : null;
+    const hasS = Boolean(stateValues && stateValues.length > 0);
+    const hasA = Boolean(actionValues && actionValues.length > 0);
+
+    if (hasS && stateValues) {
+      seriesConfig.push({
+        label: `${axis.label} (state)`,
+        stroke: axis.color,
+        width: 1.75,
+        spanGaps: true,
+        points: { show: false },
+      });
+      alignedData.push(stateValues);
+    }
+
+    if (hasA && actionValues) {
+      seriesConfig.push({
+        label: `${axis.label} (action)`,
+        stroke: axis.color,
+        width: 1.5,
+        dash: [5, 3],
+        alpha: 0.78,
+        spanGaps: true,
+        points: { show: false },
+      });
+      alignedData.push(actionValues);
+    }
+
+    if (hasS || hasA) {
+      keyParts.push(`${axis.index}:${hasS ? "s" : ""}${hasA ? "a" : ""}`);
+    }
+  }
+
+  return {
+    xMax,
+    seriesConfig,
+    alignedData,
+    seriesKey: keyParts.join(","),
+  };
+}
+
 interface TelemetryGraphProps {
   episodeId: string;
   clipsSignature: string;
   totalFrames: number;
   clipBoundaries: number[];
   playbackStore: PlaybackStore;
+  telemetryBlockStore?: TelemetryBlockStore;
   visible: boolean;
 }
 
-export const TelemetryGraph = memo(function TelemetryGraph({
+function TelemetryGraphInner({
   episodeId,
   clipsSignature,
   totalFrames,
   clipBoundaries,
   playbackStore,
+  telemetryBlockStore,
   visible,
 }: TelemetryGraphProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -51,6 +140,8 @@ export const TelemetryGraph = memo(function TelemetryGraph({
   const playheadFrameRef = useRef<number>(playbackStore.getCurrentFrame());
   const boundariesRef = useRef<number[]>(clipBoundaries);
   const maxFrameRef = useRef<number>(Math.max(1, totalFrames - 1));
+  const visibleRef = useRef<boolean>(visible);
+  visibleRef.current = visible;
 
   const stateValueNodesRef = useRef<Map<number, HTMLSpanElement>>(new Map());
   const actionValueNodesRef = useRef<Map<number, HTMLSpanElement>>(new Map());
@@ -60,13 +151,19 @@ export const TelemetryGraph = memo(function TelemetryGraph({
   const cacheKey = episodeId ? `${episodeId}:${clipsSignature}` : "";
   // Why: Start strictly null so SSR and initial client hydration match before LRU cache sync.
   const [telemetry, setTelemetry] = useState<EpisodeTelemetryResponse | null>(null);
+  const [scrubPreviewFallback, setScrubPreviewFallback] = useState<ScrubTelemetrySnapshot | null>(
+    null,
+  );
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [selectedDims, setSelectedDims] = useState<number[]>([0]);
   const [readoutMode, setReadoutMode] = useState<TelemetryReadoutMode>("all");
 
+  const activeTelemetry: TelemetryPlotSource | null = scrubPreviewFallback ?? telemetry;
   const telemetryRef = useRef<EpisodeTelemetryResponse | null>(null);
   telemetryRef.current = telemetry;
+  const activeTelemetryRef = useRef<TelemetryPlotSource | null>(null);
+  activeTelemetryRef.current = activeTelemetry;
 
   const registerStateNode = useCallback((dim: number, node: HTMLSpanElement | null) => {
     if (node) {
@@ -86,7 +183,7 @@ export const TelemetryGraph = memo(function TelemetryGraph({
 
   // Mutate numeric value spans directly on 60fps playhead ticks without triggering React renders.
   const syncReadoutDom = useCallback((frame: number) => {
-    const currentTelemetry = telemetryRef.current;
+    const currentTelemetry = activeTelemetryRef.current;
     if (!currentTelemetry || currentTelemetry.total_frames <= 0) {
       stateValueNodesRef.current.forEach((node) => {
         node.textContent = formatTelemetryValue(null);
@@ -99,15 +196,18 @@ export const TelemetryGraph = memo(function TelemetryGraph({
 
     const maxFrame = Math.max(0, currentTelemetry.total_frames - 1);
     const frameIndex = clampNumber(Math.round(frame), 0, maxFrame);
-
-    stateValueNodesRef.current.forEach((node, dim) => {
-      const value = currentTelemetry.state_series[dim]?.[frameIndex];
-      node.textContent = formatTelemetryValue(value);
-    });
-    actionValueNodesRef.current.forEach((node, dim) => {
-      const value = currentTelemetry.action_series[dim]?.[frameIndex];
-      node.textContent = formatTelemetryValue(value);
-    });
+    writeReadoutNodes(
+      stateValueNodesRef.current,
+      currentTelemetry.state_series,
+      frameIndex,
+      currentTelemetry.total_frames,
+    );
+    writeReadoutNodes(
+      actionValueNodesRef.current,
+      currentTelemetry.action_series,
+      frameIndex,
+      currentTelemetry.total_frames,
+    );
   }, []);
 
   const destroyPlot = useCallback(() => {
@@ -126,6 +226,7 @@ export const TelemetryGraph = memo(function TelemetryGraph({
   useEffect(() => {
     if (!episodeId || !cacheKey) {
       setTelemetry(null);
+      setScrubPreviewFallback(null);
       setErrorMessage("");
       setIsLoading(false);
       return;
@@ -137,6 +238,7 @@ export const TelemetryGraph = memo(function TelemetryGraph({
 
     const cached = telemetryCache.get(cacheKey);
     if (cached) {
+      setScrubPreviewFallback(null);
       setTelemetry(cached);
       setIsLoading(false);
       setErrorMessage("");
@@ -150,6 +252,7 @@ export const TelemetryGraph = memo(function TelemetryGraph({
       .then((res) => {
         if (!controller.signal.aborted) {
           telemetryCache.set(cacheKey, res);
+          setScrubPreviewFallback(null);
           setTelemetry(res);
         }
       })
@@ -169,7 +272,7 @@ export const TelemetryGraph = memo(function TelemetryGraph({
     };
   }, [visible, episodeId, cacheKey]);
 
-  const axes = useMemo(() => extractTelemetryAxes(telemetry), [telemetry]);
+  const axes = useMemo(() => extractTelemetryAxes(activeTelemetry), [activeTelemetry]);
   const axisCount = axes.length;
   const selectedSet = useMemo(() => new Set(selectedDims), [selectedDims]);
 
@@ -190,12 +293,64 @@ export const TelemetryGraph = memo(function TelemetryGraph({
     () => axes.filter((axis) => selectedSet.has(axis.index) && (axis.hasState || axis.hasAction)),
     [axes, selectedSet],
   );
+  const plottedAxesRef = useRef<TelemetryAxisMeta[]>(plottedAxes);
+  plottedAxesRef.current = plottedAxes;
+
   const readoutAxes = useMemo(
     () => (readoutMode === "all" ? axes : axes.filter((axis) => selectedSet.has(axis.index))),
     [axes, readoutMode, selectedSet],
   );
   const hasAnyState = useMemo(() => axes.some((axis) => axis.hasState), [axes]);
   const hasAnyAction = useMemo(() => axes.some((axis) => axis.hasAction), [axes]);
+
+  const applyTelemetryToMountedPlot = useCallback(
+    (source: TelemetryPlotSource): boolean => {
+      const plot = plotRef.current;
+      if (!plot || source.total_frames <= 0 || plottedAxesRef.current.length === 0) {
+        return false;
+      }
+      const { xMax, alignedData, seriesKey } = buildPlotAlignedData(
+        source,
+        plottedAxesRef.current,
+      );
+      if (alignedData.length <= 1 || mountedSeriesKeyRef.current !== seriesKey) {
+        return false;
+      }
+      activeTelemetryRef.current = source;
+      maxFrameRef.current = xMax;
+      playheadFrameRef.current = 0;
+      boundariesRef.current = source.clip_boundaries;
+      plot.setData(alignedData, true);
+      plot.setScale("x", { min: 0, max: xMax });
+      syncReadoutDom(0);
+      return true;
+    },
+    [syncReadoutDom],
+  );
+
+  // Subscribe to 100-episode binary telemetry block store for 0-rerender arrow-key scrub graph updates.
+  useEffect(() => {
+    if (!telemetryBlockStore) {
+      return;
+    }
+    return telemetryBlockStore.subscribeScrub((scrubPayload) => {
+      if (scrubPayload === null) {
+        setScrubPreviewFallback(null);
+        const settled = telemetryRef.current;
+        if (settled && visibleRef.current) {
+          activeTelemetryRef.current = settled;
+          applyTelemetryToMountedPlot(settled);
+        }
+        return;
+      }
+      if (!visibleRef.current) {
+        return;
+      }
+      if (!applyTelemetryToMountedPlot(scrubPayload)) {
+        setScrubPreviewFallback(scrubPayload);
+      }
+    });
+  }, [telemetryBlockStore, applyTelemetryToMountedPlot]);
 
   const handleToggleAxis = useCallback((dim: number) => {
     setSelectedDims((prev) => toggleDimensionSelection(prev, dim));
@@ -229,63 +384,25 @@ export const TelemetryGraph = memo(function TelemetryGraph({
       return;
     }
     const container = containerRef.current;
-    if (!container || !telemetry || telemetry.total_frames <= 0 || plottedAxes.length === 0) {
+    if (!container || !activeTelemetry || activeTelemetry.total_frames <= 0 || plottedAxes.length === 0) {
       destroyPlot();
       return;
     }
 
-    const frameCount = telemetry.total_frames;
-    const xMax = Math.max(1, frameCount - 1);
-    maxFrameRef.current = xMax;
+    maxFrameRef.current = Math.max(1, activeTelemetry.total_frames - 1);
     playheadFrameRef.current = playbackStore.getCurrentFrame();
-    boundariesRef.current = telemetry.clip_boundaries;
+    boundariesRef.current = activeTelemetry.clip_boundaries;
 
-    const xValues = Array.from({ length: frameCount }, (_, idx) => idx);
-    const seriesConfig: uPlot.Series[] = [{}];
-    const alignedData: uPlot.AlignedData = [xValues];
-    const keyParts: string[] = [];
-
-    for (const axis of plottedAxes) {
-      const stateValues = axis.hasState ? telemetry.state_series[axis.index] : null;
-      const actionValues = axis.hasAction ? telemetry.action_series[axis.index] : null;
-      const hasS = Boolean(stateValues && stateValues.length > 0);
-      const hasA = Boolean(actionValues && actionValues.length > 0);
-
-      if (hasS && stateValues) {
-        seriesConfig.push({
-          label: `${axis.label} (state)`,
-          stroke: axis.color,
-          width: 1.75,
-          spanGaps: true,
-          points: { show: false },
-        });
-        alignedData.push(stateValues);
-      }
-
-      if (hasA && actionValues) {
-        seriesConfig.push({
-          label: `${axis.label} (action)`,
-          stroke: axis.color,
-          width: 1.5,
-          dash: [5, 3],
-          alpha: 0.78,
-          spanGaps: true,
-          points: { show: false },
-        });
-        alignedData.push(actionValues);
-      }
-
-      if (hasS || hasA) {
-        keyParts.push(`${axis.index}:${hasS ? "s" : ""}${hasA ? "a" : ""}`);
-      }
-    }
+    const { xMax, seriesConfig, alignedData, seriesKey } = buildPlotAlignedData(
+      activeTelemetry,
+      plottedAxes,
+    );
 
     if (alignedData.length <= 1) {
       destroyPlot();
       return;
     }
 
-    const seriesKey = keyParts.join(",");
     if (plotRef.current && mountedSeriesKeyRef.current === seriesKey) {
       plotRef.current.setData(alignedData, true);
       plotRef.current.setScale("x", { min: 0, max: xMax });
@@ -464,7 +581,7 @@ export const TelemetryGraph = memo(function TelemetryGraph({
     return () => {
       cancelled = true;
     };
-  }, [visible, telemetry, plottedAxes, playbackStore, destroyPlot]);
+  }, [visible, activeTelemetry, plottedAxes, playbackStore, destroyPlot]);
 
   // Immediately populate readout spans whenever telemetry or readout filter changes while paused.
   useEffect(() => {
@@ -472,7 +589,7 @@ export const TelemetryGraph = memo(function TelemetryGraph({
       return;
     }
     syncReadoutDom(playbackStore.getCurrentFrame());
-  }, [visible, telemetry, readoutAxes, syncReadoutDom, playbackStore]);
+  }, [visible, activeTelemetry, readoutAxes, syncReadoutDom, playbackStore]);
 
   // 60fps canvas playhead & numeric readout updates driven directly by PlaybackStore.
   useEffect(() => {
@@ -593,4 +710,7 @@ export const TelemetryGraph = memo(function TelemetryGraph({
       </div>
     </section>
   );
-});
+}
+
+export const TelemetryGraph = memo(TelemetryGraphInner);
+TelemetryGraph.displayName = "TelemetryGraph";
