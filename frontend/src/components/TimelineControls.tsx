@@ -143,7 +143,7 @@ export const TimelineControls = memo(function TimelineControls({
 
   return (
     <TooltipProvider delay={TOOLTIP_DELAY_MS}>
-      <div className="flex shrink-0 flex-col justify-center gap-2 border-t border-slate-200 bg-white px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 md:h-16 md:gap-1.5 md:px-6 md:py-0">
+      <div className="flex shrink-0 select-none flex-col justify-center gap-2 border-t border-slate-200 bg-white px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 md:h-16 md:gap-1.5 md:px-6 md:py-0">
         <div className="relative flex w-full items-center py-1 md:py-0">
           <input
             ref={scrubberRef}

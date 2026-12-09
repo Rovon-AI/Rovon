@@ -94,7 +94,7 @@ function HeaderBarInner({
   const canRedo = Boolean(history?.can_redo) && !isMutating;
 
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 sm:px-4">
+    <header className="flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 sm:px-4">
       {/* Left: Mobile drawer trigger, Dataset selector & episode breadcrumb */}
       <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
         <Button
