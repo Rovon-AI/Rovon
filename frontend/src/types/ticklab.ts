@@ -112,6 +112,7 @@ export interface DatasetSummary {
 export interface EpisodeSummary {
   id: string;
   dataset_id: string;
+  sort_key?: string;
   display_order: number;
   episode_index: number;
   length: number;
@@ -135,6 +136,7 @@ export interface ParquetColumnInfo {
 export interface EpisodeDetail {
   id: string;
   dataset_id: string;
+  sort_key?: string;
   display_order: number;
   episode_index: number;
   robot_type: string | null;
@@ -234,6 +236,7 @@ export interface CompactResolvedClip {
 
 export interface ResolvedDatasetEpisodeItem {
   id: string;
+  sort_key?: string;
   display_order: number;
   episode_index: number;
   length: number;

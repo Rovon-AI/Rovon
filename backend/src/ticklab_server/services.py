@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, joinedload
 from .database import CuratedEpisode, Dataset, Episode, resolve_dataset_root, session_scope
 from .editor import (
     EditNotFoundError,
+    compute_episode_ordinal_index,
     compute_total_frames,
     get_history_state,
     parse_curated_id,
@@ -217,6 +218,7 @@ def list_datasets(session: Session | None = None) -> list[DatasetSummary]:
 
 def _build_episode_summary(
     ce: CuratedEpisode,
+    ordinal_index: int,
     fps: int,
     source_by_id: dict[str, Episode],
 ) -> EpisodeSummary:
@@ -229,8 +231,9 @@ def _build_episode_summary(
     return EpisodeSummary(
         id=str(ce.id),
         dataset_id=ce.dataset_id,
-        display_order=int(ce.display_order),
-        episode_index=int(ce.display_order),
+        sort_key=str(ce.sort_key),
+        display_order=ordinal_index,
+        episode_index=ordinal_index,
         length=length,
         duration_s=length / float(fps),
         tasks=[ce.task_text],
@@ -248,34 +251,70 @@ def list_episodes(
     query: str | None = None,
     session: Session | None = None,
 ) -> list[EpisodeSummary] | None:
-    """Return curated episodes for ``dataset_id`` ordered by ``display_order``."""
+    """Return curated episodes for ``dataset_id`` ordered by ``sort_key``."""
     with session_scope(session) as db:
         ds = db.get(Dataset, dataset_id)
         if ds is None:
             return None
         fps = int(ds.fps) if int(ds.fps) > 0 else 30
 
-        stmt = (
-            select(CuratedEpisode)
-            .where(CuratedEpisode.dataset_id == dataset_id)
-            .order_by(CuratedEpisode.display_order.asc())
-        )
         trimmed = query.strip() if query else ""
-        if trimmed:
-            like_pattern = f"%{trimmed}%"
-            stmt = stmt.where(
-                or_(
-                    CuratedEpisode.task_text.ilike(like_pattern),
-                    cast(CuratedEpisode.display_order, String).like(like_pattern),
-                )
+        if not trimmed:
+            curated_rows = list(
+                db.scalars(
+                    select(CuratedEpisode)
+                    .where(CuratedEpisode.dataset_id == dataset_id)
+                    .order_by(CuratedEpisode.sort_key.asc())
+                ).all()
             )
-        curated_rows = list(db.scalars(stmt).all())
+            ordered_pairs = [(ce, idx) for idx, ce in enumerate(curated_rows)]
+        else:
+            ranked_subq = (
+                select(
+                    CuratedEpisode.id.label("id"),
+                    CuratedEpisode.sort_key.label("sort_key"),
+                    CuratedEpisode.task_text.label("task_text"),
+                    (
+                        func.row_number().over(order_by=CuratedEpisode.sort_key.asc()) - 1
+                    ).label("ordinal_index"),
+                )
+                .where(CuratedEpisode.dataset_id == dataset_id)
+                .subquery()
+            )
+            like_pattern = f"%{trimmed}%"
+            matched_rows = db.execute(
+                select(ranked_subq.c.id, ranked_subq.c.ordinal_index)
+                .where(
+                    or_(
+                        ranked_subq.c.task_text.ilike(like_pattern),
+                        cast(ranked_subq.c.ordinal_index, String).like(like_pattern),
+                    )
+                )
+                .order_by(ranked_subq.c.sort_key.asc())
+            ).all()
+            matched_ids = [row[0] for row in matched_rows]
+            by_id = (
+                {
+                    ce.id: ce
+                    for ce in db.scalars(
+                        select(CuratedEpisode).where(CuratedEpisode.id.in_(matched_ids))
+                    ).all()
+                }
+                if matched_ids
+                else {}
+            )
+            ordered_pairs = [
+                (by_id[ep_id], int(ordinal_idx))
+                for ep_id, ordinal_idx in matched_rows
+                if ep_id in by_id
+            ]
+
         source_by_id = {
             ep.id: ep
             for ep in db.scalars(select(Episode).where(Episode.dataset_id == dataset_id)).all()
         }
 
-    return [_build_episode_summary(ce, fps, source_by_id) for ce in curated_rows]
+    return [_build_episode_summary(ce, ordinal_idx, fps, source_by_id) for ce, ordinal_idx in ordered_pairs]
 
 
 def list_paginated_dataset_episodes(
@@ -285,6 +324,7 @@ def list_paginated_dataset_episodes(
     query: str | None = None,
     include_deleted: bool = True,
     include_first_playback: bool = False,
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> PaginatedDatasetEpisodesResponse | None:
     """Return one paginated slice of curated episodes with server-side search and totals."""
@@ -305,38 +345,74 @@ def list_paginated_dataset_episodes(
         active_count = int(counts_row[0] or 0)
         deleted_count = int(counts_row[1] or 0)
 
-        page_stmt = select(CuratedEpisode).where(CuratedEpisode.dataset_id == dataset_id)
-        count_stmt = (
-            select(func.count())
-            .select_from(CuratedEpisode)
-            .where(CuratedEpisode.dataset_id == dataset_id)
-        )
-        if not include_deleted:
-            page_stmt = page_stmt.where(CuratedEpisode.is_deleted.is_(False))
-            count_stmt = count_stmt.where(CuratedEpisode.is_deleted.is_(False))
-
         trimmed = query.strip() if query else ""
-        if trimmed:
-            like_pattern = f"%{trimmed}%"
-            search_filter = or_(
-                CuratedEpisode.task_text.ilike(like_pattern),
-                cast(CuratedEpisode.display_order, String).like(like_pattern),
+        if not trimmed and include_deleted:
+            total_count = active_count + deleted_count
+            curated_rows = list(
+                db.scalars(
+                    select(CuratedEpisode)
+                    .where(CuratedEpisode.dataset_id == dataset_id)
+                    .order_by(CuratedEpisode.sort_key.asc())
+                    .offset(safe_offset)
+                    .limit(safe_limit)
+                ).all()
             )
-            page_stmt = page_stmt.where(search_filter)
-            count_stmt = count_stmt.where(search_filter)
+            ordered_pairs = [(ce, safe_offset + idx) for idx, ce in enumerate(curated_rows)]
+        else:
+            ranked_subq = (
+                select(
+                    CuratedEpisode.id.label("id"),
+                    CuratedEpisode.sort_key.label("sort_key"),
+                    CuratedEpisode.task_text.label("task_text"),
+                    CuratedEpisode.is_deleted.label("is_deleted"),
+                    (
+                        func.row_number().over(order_by=CuratedEpisode.sort_key.asc()) - 1
+                    ).label("ordinal_index"),
+                )
+                .where(CuratedEpisode.dataset_id == dataset_id)
+                .subquery()
+            )
+            page_stmt = select(ranked_subq.c.id, ranked_subq.c.ordinal_index)
+            count_stmt = select(func.count()).select_from(ranked_subq)
+            if not include_deleted:
+                page_stmt = page_stmt.where(ranked_subq.c.is_deleted.is_(False))
+                count_stmt = count_stmt.where(ranked_subq.c.is_deleted.is_(False))
 
-        total_count = int(db.scalar(count_stmt) or 0)
-        curated_rows = list(
-            db.scalars(
-                page_stmt.order_by(CuratedEpisode.display_order.asc())
+            if trimmed:
+                like_pattern = f"%{trimmed}%"
+                search_filter = or_(
+                    ranked_subq.c.task_text.ilike(like_pattern),
+                    cast(ranked_subq.c.ordinal_index, String).like(like_pattern),
+                )
+                page_stmt = page_stmt.where(search_filter)
+                count_stmt = count_stmt.where(search_filter)
+
+            total_count = int(db.scalar(count_stmt) or 0)
+            page_entries = db.execute(
+                page_stmt.order_by(ranked_subq.c.sort_key.asc())
                 .offset(safe_offset)
                 .limit(safe_limit)
             ).all()
-        )
+            page_ids = [row[0] for row in page_entries]
+            by_id = (
+                {
+                    ce.id: ce
+                    for ce in db.scalars(
+                        select(CuratedEpisode).where(CuratedEpisode.id.in_(page_ids))
+                    ).all()
+                }
+                if page_ids
+                else {}
+            )
+            ordered_pairs = [
+                (by_id[ep_id], int(ordinal_idx))
+                for ep_id, ordinal_idx in page_entries
+                if ep_id in by_id
+            ]
 
         page_source_ids = {
             str(clip["source_episode_id"])
-            for ce in curated_rows
+            for ce, _ in ordered_pairs
             for clip in ce.clips
         }
         source_by_id = (
@@ -349,7 +425,7 @@ def list_paginated_dataset_episodes(
             if page_source_ids
             else {}
         )
-        history = get_history_state(dataset_id, session=db)
+        history = get_history_state(dataset_id, actor_id=actor_id, session=db)
 
         fps = int(dataset.fps) if int(dataset.fps) > 0 else 30
         robot_type = dataset.robot_type
@@ -358,12 +434,20 @@ def list_paginated_dataset_episodes(
         action_info = _parse_axis_info(dataset.action_info_json)
 
         initial_detail = (
-            get_episode_detail(str(curated_rows[0].id), session=db, include_preview=False)
-            if include_first_playback and curated_rows
+            get_episode_detail(
+                str(ordered_pairs[0][0].id),
+                session=db,
+                include_preview=False,
+                actor_id=actor_id,
+            )
+            if include_first_playback and ordered_pairs
             else None
         )
 
-    summaries = [_build_episode_summary(ce, fps, source_by_id) for ce in curated_rows]
+    summaries = [
+        _build_episode_summary(ce, ordinal_idx, fps, source_by_id)
+        for ce, ordinal_idx in ordered_pairs
+    ]
     url_template = (
         f"/api/datasets/{quote(dataset_id, safe='')}/videos/{{camera_key}}/{{chunk_index}}/{{file_index}}"
     )
@@ -391,6 +475,7 @@ def get_workspace_bootstrap(
     dataset_id: str | None = None,
     limit: int = DEFAULT_EPISODE_PAGE_LIMIT,
     include_deleted: bool = True,
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> WorkspaceBootstrapResponse:
     """Return datasets and the initial episode page + playback detail in one DB roundtrip."""
@@ -408,6 +493,7 @@ def get_workspace_bootstrap(
                 limit=limit,
                 include_deleted=include_deleted,
                 include_first_playback=True,
+                actor_id=actor_id,
                 session=db,
             )
             if selected_id
@@ -856,6 +942,7 @@ def _load_curated_telemetry(
 
 def list_resolved_dataset_episodes(
     dataset_id: str,
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> ResolvedDatasetEpisodesResponse | None:
     """Return all curated episodes and resolved clip coordinates in one DB query (zero Parquet I/O)."""
@@ -868,14 +955,14 @@ def list_resolved_dataset_episodes(
             db.scalars(
                 select(CuratedEpisode)
                 .where(CuratedEpisode.dataset_id == dataset_id)
-                .order_by(CuratedEpisode.display_order.asc())
+                .order_by(CuratedEpisode.sort_key.asc())
             ).all()
         )
         source_by_id = {
             ep.id: ep
             for ep in db.scalars(select(Episode).where(Episode.dataset_id == dataset_id)).all()
         }
-        history = get_history_state(dataset_id, session=db)
+        history = get_history_state(dataset_id, actor_id=actor_id, session=db)
 
         fps = int(dataset.fps) if int(dataset.fps) > 0 else 30
         robot_type = dataset.robot_type
@@ -885,16 +972,17 @@ def list_resolved_dataset_episodes(
         row_snapshots = [
             (
                 str(ce.id),
-                int(ce.display_order),
+                str(ce.sort_key),
+                idx,
                 ce.task_text,
                 bool(ce.is_deleted),
                 list(ce.clips),
             )
-            for ce in curated_rows
+            for idx, ce in enumerate(curated_rows)
         ]
 
     resolved_items: list[ResolvedDatasetEpisodeItem] = []
-    for ce_id_str, display_order, task_text, is_deleted, raw_clips in row_snapshots:
+    for ce_id_str, sort_key, ordinal_idx, task_text, is_deleted, raw_clips in row_snapshots:
         resolved_clips, clip_boundaries, _ = _resolve_clips_metadata(
             dataset_id=dataset_id,
             fps=fps,
@@ -939,8 +1027,9 @@ def list_resolved_dataset_episodes(
         resolved_items.append(
             ResolvedDatasetEpisodeItem(
                 id=ce_id_str,
-                display_order=display_order,
-                episode_index=display_order,
+                sort_key=sort_key,
+                display_order=ordinal_idx,
+                episode_index=ordinal_idx,
                 length=length,
                 duration_s=length / float(fps),
                 task_summary=task_text,
@@ -1077,6 +1166,7 @@ def get_episode_detail(
     episode_id: str,
     session: Session | None = None,
     include_preview: bool = True,
+    actor_id: str | None = None,
 ) -> CuratedEpisodeDetail | None:
     """Return curated episode metadata, resolved clips, optional Parquet preview, and history."""
     try:
@@ -1099,7 +1189,7 @@ def get_episode_detail(
             ep.id: ep
             for ep in db.scalars(select(Episode).where(Episode.id.in_(source_ids))).all()
         }
-        history = get_history_state(ce.dataset_id, session=db)
+        history = get_history_state(ce.dataset_id, actor_id=actor_id, session=db)
 
         dataset_id = dataset.id
         dataset_root_path = dataset.root_path
@@ -1108,7 +1198,8 @@ def get_episode_detail(
         dataset_state_info_json = dataset.state_info_json
         dataset_action_info_json = dataset.action_info_json
         ce_id_str = str(ce.id)
-        ce_display_order = int(ce.display_order)
+        ce_sort_key = str(ce.sort_key)
+        ce_ordinal_index = compute_episode_ordinal_index(db, dataset_id, ce_sort_key)
         ce_task_text = ce.task_text
         ce_is_deleted = bool(ce.is_deleted)
         raw_clips = list(ce.clips)
@@ -1159,8 +1250,9 @@ def get_episode_detail(
     return CuratedEpisodeDetail(
         id=ce_id_str,
         dataset_id=dataset_id,
-        display_order=ce_display_order,
-        episode_index=ce_display_order,
+        sort_key=ce_sort_key,
+        display_order=ce_ordinal_index,
+        episode_index=ce_ordinal_index,
         robot_type=dataset_robot_type,
         fps=dataset_fps,
         length=total_length,
@@ -1184,11 +1276,14 @@ def get_episode_detail(
 def set_episode_deleted(
     episode_id: str,
     is_deleted: bool,
+    actor_id: str | None = None,
     session: Session | None = None,
 ) -> EpisodeStatusResult | None:
     """Toggle logical ``is_deleted`` on a curated episode (returning ``None`` when missing)."""
     try:
-        return set_curated_episode_deleted(episode_id, is_deleted=is_deleted, session=session)
+        return set_curated_episode_deleted(
+            episode_id, is_deleted=is_deleted, actor_id=actor_id, session=session
+        )
     except EditNotFoundError:
         return None
 

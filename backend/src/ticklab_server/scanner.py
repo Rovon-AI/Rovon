@@ -20,9 +20,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from .database import CuratedEpisode, Dataset, EditHistory, Episode, get_datasets_dir, get_session, init_db
-from .editor import INITIAL_ACTION_LABEL, serialize_curated_snapshot
+from .database import CuratedEpisode, Dataset, Episode, get_datasets_dir, get_session, init_db
 from .models import AxisGroupInfo, CameraInfo, ScanResult
+from .order_key import generate_initial_keys, key_after
 
 logger = logging.getLogger(__name__)
 
@@ -217,84 +217,74 @@ def _sync_curated_episodes_on_scan(
     Why: rescans must only refresh physical Layer-1 ``episodes`` shards and never overwrite
     existing Trim, Split, Merge, Task, or Delete curations in Layer-2 ``curated_episodes``.
     """
-    existing_curated = list(
-        session.scalars(
-            select(CuratedEpisode)
-            .where(CuratedEpisode.dataset_id == dataset_id)
-            .order_by(CuratedEpisode.display_order.asc())
-        ).all()
+    max_sort_key = session.scalar(
+        select(CuratedEpisode.sort_key)
+        .where(CuratedEpisode.dataset_id == dataset_id)
+        .order_by(CuratedEpisode.sort_key.desc())
+        .limit(1)
     )
     now_dt = datetime.now(UTC)
 
-    if not existing_curated:
-        created_rows: list[CuratedEpisode] = []
+    if max_sort_key is None:
+        initial_keys = generate_initial_keys(len(episode_values))
+        created_values: list[dict[str, Any]] = []
         for idx, ep_val in enumerate(episode_values):
             src_id = str(ep_val["id"])
             ep_len = int(ep_val["length"])
-            row = CuratedEpisode(
-                id=uuid.uuid4(),
-                dataset_id=dataset_id,
-                display_order=idx,
-                task_text=str(ep_val["task_summary"]),
-                clips=[
-                    {
-                        "source_episode_id": src_id,
-                        "start_frame": 0,
-                        "end_frame": max(0, ep_len - 1),
-                    }
-                ],
-                is_deleted=bool(existing_deleted_by_source.get(src_id, False)),
-                updated_at=now_dt,
+            created_values.append(
+                {
+                    "id": uuid.uuid4(),
+                    "dataset_id": dataset_id,
+                    "sort_key": initial_keys[idx],
+                    "task_text": str(ep_val["task_summary"]),
+                    "clips": [
+                        {
+                            "source_episode_id": src_id,
+                            "start_frame": 0,
+                            "end_frame": max(0, ep_len - 1),
+                        }
+                    ],
+                    "is_deleted": bool(existing_deleted_by_source.get(src_id, False)),
+                    "updated_at": now_dt,
+                }
             )
-            created_rows.append(row)
-        session.add_all(created_rows)
+        for start in range(0, len(created_values), EPISODE_UPSERT_BATCH_SIZE):
+            batch = created_values[start : start + EPISODE_UPSERT_BATCH_SIZE]
+            session.execute(pg_insert(CuratedEpisode).values(batch))
         session.flush()
-
-        has_history = session.scalar(
-            select(EditHistory.id).where(EditHistory.dataset_id == dataset_id).limit(1)
-        )
-        if has_history is None:
-            session.add(
-                EditHistory(
-                    id=uuid.uuid4(),
-                    dataset_id=dataset_id,
-                    step_index=0,
-                    action_label=INITIAL_ACTION_LABEL,
-                    snapshot=serialize_curated_snapshot(created_rows),
-                    is_current=True,
-                    created_at=now_dt,
-                )
-            )
-            session.flush()
         return
 
     if not newly_inserted_ids:
         return
 
-    next_order = max(int(row.display_order) for row in existing_curated) + 1
+    cursor_key: str = str(max_sort_key)
+    new_values: list[dict[str, Any]] = []
     for ep_val in episode_values:
         src_id = str(ep_val["id"])
         if src_id not in newly_inserted_ids:
             continue
         ep_len = int(ep_val["length"])
-        session.add(
-            CuratedEpisode(
-                id=uuid.uuid4(),
-                dataset_id=dataset_id,
-                display_order=next_order,
-                task_text=str(ep_val["task_summary"]),
-                clips=[
+        cursor_key = key_after(cursor_key)
+        new_values.append(
+            {
+                "id": uuid.uuid4(),
+                "dataset_id": dataset_id,
+                "sort_key": cursor_key,
+                "task_text": str(ep_val["task_summary"]),
+                "clips": [
                     {
                         "source_episode_id": src_id,
                         "start_frame": 0,
                         "end_frame": max(0, ep_len - 1),
                     }
                 ],
-                is_deleted=False,
-                updated_at=now_dt,
-            )
+                "is_deleted": False,
+                "updated_at": now_dt,
+            }
         )
-        next_order += 1
+    for start in range(0, len(new_values), EPISODE_UPSERT_BATCH_SIZE):
+        batch = new_values[start : start + EPISODE_UPSERT_BATCH_SIZE]
+        session.execute(pg_insert(CuratedEpisode).values(batch))
     session.flush()
 
 
