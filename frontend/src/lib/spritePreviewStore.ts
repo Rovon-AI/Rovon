@@ -1,5 +1,6 @@
 "use client";
 
+import { type CameraDimensions, computeSpriteContentCrop } from "@/lib/cameraLayout";
 import {
   buildEpisodeFastFrameUrl,
   buildSpriteSheetUrl,
@@ -15,6 +16,10 @@ export const SPRITE_TILE_HEIGHT = 135;
 
 const SPRITE_IMAGE_CACHE_CAPACITY = 16;
 const FALLBACK_SCRUB_MIN_INTERVAL_MS = 100;
+const FAILED_SPRITE_RETRY_COOLDOWN_MS = 10_000;
+// Why 1: preserves HTTP/1.1 connection headroom alongside SSE events, fallback frames, and <video> seeks.
+const MAX_CONCURRENT_SPRITE_WARMS = 1;
+const MAX_CONCURRENT_FALLBACK_FETCHES = 2;
 const SPRITE_BG_COLOR = "#0f172a";
 
 interface PendingFallbackTarget {
@@ -22,6 +27,14 @@ interface PendingFallbackTarget {
   cameras: CameraInfo[];
   episodeId: string;
   cacheVersion: number;
+}
+
+interface SpriteWarmTask {
+  datasetId: string;
+  cameraKey: string;
+  blockIndex: number;
+  cacheVersion: number;
+  url: string;
 }
 
 /**
@@ -32,39 +45,62 @@ interface PendingFallbackTarget {
  */
 export class SpritePreviewStore {
   private readonly canvases = new Map<string, HTMLCanvasElement>();
+  private readonly cameraMeta = new Map<string, CameraDimensions>();
   private readonly spriteCache = new LruCache<string, HTMLImageElement>(
     SPRITE_IMAGE_CACHE_CAPACITY,
   );
   private readonly inflightSprites = new Map<string, Promise<HTMLImageElement | null>>();
-  private readonly failedSprites = new Set<string>();
+  private readonly failedSpritesUntil = new Map<string, number>();
+  private readonly highPriorityWarmQueue: SpriteWarmTask[] = [];
+  private readonly lowPriorityWarmQueue: SpriteWarmTask[] = [];
+  private readonly queuedWarmUrls = new Set<string>();
 
-  private activeTargetEpisodeId = "";
+  // Monotonic lifecycle epoch keeps StrictMode mount -> cleanup -> remount cycles safe on reused instances.
+  private lifecycleEpoch = 0;
+  private activeWarmCount = 0;
+  private scrubSessionId = 0;
+  private scrubbingActive = false;
+  private activeTargetBlockIndex: number | null = null;
+  private activeTargetSlot: number | null = null;
+  private fallbackRequestSeq = 0;
+  private lastPaintedFallbackSeq = 0;
   private pendingFallback: PendingFallbackTarget | null = null;
   private fallbackAbortController: AbortController | null = null;
   private fallbackInflightRunning = false;
   private lastFallbackDispatchMs = 0;
   private fallbackThrottleTimer: number | null = null;
-  private destroyed = false;
 
-  registerCanvas = (cameraKey: string, canvas: HTMLCanvasElement): void => {
+  registerCanvas = (
+    cameraKey: string,
+    canvas: HTMLCanvasElement,
+    meta?: CameraDimensions,
+  ): void => {
     this.canvases.set(cameraKey, canvas);
+    if (meta) {
+      this.cameraMeta.set(cameraKey, meta);
+    }
   };
 
   unregisterCanvas = (cameraKey: string, canvas: HTMLCanvasElement): void => {
     if (this.canvases.get(cameraKey) === canvas) {
       this.canvases.delete(cameraKey);
+      this.cameraMeta.delete(cameraKey);
     }
   };
 
   hideCameraScrubCanvas = (cameraKey: string): void => {
+    // Do not let stray <video> seek/canplay events hide active scrub frames mid-keyhold.
+    if (this.scrubbingActive) {
+      return;
+    }
     const canvas = this.canvases.get(cameraKey);
     if (canvas) {
       canvas.style.opacity = "0";
     }
   };
 
-  clearAllScrubPreviews = (): void => {
-    this.activeTargetEpisodeId = "";
+  endScrubbing = (): void => {
+    this.scrubbingActive = false;
     this.pendingFallback = null;
     if (this.fallbackThrottleTimer !== null && typeof window !== "undefined") {
       window.clearTimeout(this.fallbackThrottleTimer);
@@ -72,18 +108,36 @@ export class SpritePreviewStore {
     }
     this.fallbackAbortController?.abort();
     this.fallbackAbortController = null;
+    this.drainWarmQueue();
+  };
+
+  clearAllScrubPreviews = (): void => {
+    this.scrubSessionId += 1;
+    this.activeTargetBlockIndex = null;
+    this.activeTargetSlot = null;
+    this.endScrubbing();
     this.canvases.forEach((canvas) => {
       canvas.style.opacity = "0";
     });
   };
 
-  destroy(): void {
-    this.destroyed = true;
+  reset(): void {
+    this.lifecycleEpoch += 1;
+    this.highPriorityWarmQueue.length = 0;
+    this.lowPriorityWarmQueue.length = 0;
+    this.queuedWarmUrls.clear();
+    this.activeWarmCount = 0;
+    this.fallbackInflightRunning = false;
     this.clearAllScrubPreviews();
     this.spriteCache.clear();
     this.inflightSprites.clear();
-    this.failedSprites.clear();
+    this.failedSpritesUntil.clear();
     this.canvases.clear();
+    this.cameraMeta.clear();
+  }
+
+  destroy(): void {
+    this.reset();
   }
 
   warmBlocksForEpisodes(
@@ -93,7 +147,7 @@ export class SpritePreviewStore {
     cacheVersion: number,
     maxBlocks = 2,
   ): void {
-    if (this.destroyed || !datasetId || cameras.length === 0 || episodes.length === 0) {
+    if (!datasetId || cameras.length === 0 || episodes.length === 0) {
       return;
     }
     const blockIndices: number[] = [];
@@ -114,7 +168,16 @@ export class SpritePreviewStore {
     }
     for (const blockIndex of blockIndices) {
       for (const cam of cameras) {
-        void this.ensureSpriteLoaded(datasetId, cam.key, blockIndex, cacheVersion);
+        this.enqueueSpriteWarm(
+          {
+            datasetId,
+            cameraKey: cam.key,
+            blockIndex,
+            cacheVersion,
+            url: buildSpriteSheetUrl(datasetId, cam.key, blockIndex, cacheVersion),
+          },
+          "low",
+        );
       }
     }
   }
@@ -125,10 +188,10 @@ export class SpritePreviewStore {
     summary: EpisodeSummary,
     cacheVersion: number,
   ): void {
-    if (this.destroyed || !datasetId || cameras.length === 0) {
+    if (!datasetId || cameras.length === 0) {
       return;
     }
-    this.activeTargetEpisodeId = summary.id;
+    this.scrubbingActive = true;
 
     const srcIdx = summary.preview_source_episode_index;
     const canUseSprite =
@@ -137,13 +200,8 @@ export class SpritePreviewStore {
     if (canUseSprite) {
       const blockIndex = Math.floor(srcIdx / SPRITE_BLOCK_SIZE);
       const slot = srcIdx % SPRITE_BLOCK_SIZE;
-
-      // Pre-warm the adjacent sprite block when approaching the end of the current 100-episode block.
-      if (slot >= SPRITE_BLOCK_SIZE - 25) {
-        for (const cam of cameras) {
-          void this.ensureSpriteLoaded(datasetId, cam.key, blockIndex + 1, cacheVersion);
-        }
-      }
+      this.activeTargetBlockIndex = blockIndex;
+      this.activeTargetSlot = slot;
 
       const missingCameras: CameraInfo[] = [];
       for (const cam of cameras) {
@@ -153,11 +211,33 @@ export class SpritePreviewStore {
           continue;
         }
         missingCameras.push(cam);
-        void this.ensureSpriteLoaded(datasetId, cam.key, blockIndex, cacheVersion).then((img) => {
-          if (!this.destroyed && img && this.activeTargetEpisodeId === summary.id) {
-            this.drawSpriteSlot(cam.key, img, slot);
-          }
-        });
+        this.enqueueSpriteWarm(
+          {
+            datasetId,
+            cameraKey: cam.key,
+            blockIndex,
+            cacheVersion,
+            url,
+          },
+          "high",
+        );
+      }
+
+      // Only pre-warm the next block once the active block is already cached so we avoid competing for connections.
+      if (missingCameras.length === 0 && slot >= SPRITE_BLOCK_SIZE - 25) {
+        const nextBlock = blockIndex + 1;
+        for (const cam of cameras) {
+          this.enqueueSpriteWarm(
+            {
+              datasetId,
+              cameraKey: cam.key,
+              blockIndex: nextBlock,
+              cacheVersion,
+              url: buildSpriteSheetUrl(datasetId, cam.key, nextBlock, cacheVersion),
+            },
+            "low",
+          );
+        }
       }
 
       if (missingCameras.length === 0) {
@@ -168,7 +248,92 @@ export class SpritePreviewStore {
       return;
     }
 
+    this.activeTargetBlockIndex = null;
+    this.activeTargetSlot = null;
     this.scheduleFallback(datasetId, cameras, summary.id, cacheVersion);
+  }
+
+  private enqueueSpriteWarm(task: SpriteWarmTask, priority: "high" | "low"): void {
+    if (typeof window === "undefined") {
+      return;
+    }
+    if (this.spriteCache.get(task.url) || this.inflightSprites.has(task.url)) {
+      return;
+    }
+    const retryAfter = this.failedSpritesUntil.get(task.url);
+    if (retryAfter !== undefined) {
+      if (performance.now() < retryAfter) {
+        return;
+      }
+      this.failedSpritesUntil.delete(task.url);
+    }
+
+    if (this.queuedWarmUrls.has(task.url)) {
+      if (priority === "high") {
+        const lowIdx = this.lowPriorityWarmQueue.findIndex((item) => item.url === task.url);
+        if (lowIdx >= 0) {
+          const [promoted] = this.lowPriorityWarmQueue.splice(lowIdx, 1);
+          this.highPriorityWarmQueue.push(promoted);
+          this.drainWarmQueue();
+        }
+      }
+      return;
+    }
+
+    this.queuedWarmUrls.add(task.url);
+    if (priority === "high") {
+      this.highPriorityWarmQueue.push(task);
+    } else {
+      this.lowPriorityWarmQueue.push(task);
+    }
+    this.drainWarmQueue();
+  }
+
+  private drainWarmQueue(): void {
+    if (typeof window === "undefined") {
+      return;
+    }
+    while (this.activeWarmCount < MAX_CONCURRENT_SPRITE_WARMS) {
+      const nextTask =
+        this.highPriorityWarmQueue.shift() ??
+        (!this.scrubbingActive ? this.lowPriorityWarmQueue.shift() : undefined);
+      if (!nextTask) {
+        break;
+      }
+      this.queuedWarmUrls.delete(nextTask.url);
+      if (this.spriteCache.get(nextTask.url) || this.inflightSprites.has(nextTask.url)) {
+        continue;
+      }
+
+      this.activeWarmCount += 1;
+      const epoch = this.lifecycleEpoch;
+      void this.loadSpriteTask(nextTask, epoch).finally(() => {
+        if (this.lifecycleEpoch !== epoch) {
+          return;
+        }
+        this.activeWarmCount = Math.max(0, this.activeWarmCount - 1);
+        this.drainWarmQueue();
+      });
+    }
+  }
+
+  private async loadSpriteTask(task: SpriteWarmTask, epoch: number): Promise<void> {
+    const img = await this.ensureSpriteLoaded(
+      task.datasetId,
+      task.cameraKey,
+      task.blockIndex,
+      task.cacheVersion,
+      epoch,
+    );
+    if (
+      this.lifecycleEpoch === epoch &&
+      img &&
+      this.scrubbingActive &&
+      this.activeTargetBlockIndex === task.blockIndex &&
+      this.activeTargetSlot !== null
+    ) {
+      this.drawSpriteSlot(task.cameraKey, img, this.activeTargetSlot);
+    }
   }
 
   private ensureSpriteLoaded(
@@ -176,6 +341,7 @@ export class SpritePreviewStore {
     cameraKey: string,
     blockIndex: number,
     cacheVersion: number,
+    epoch: number,
   ): Promise<HTMLImageElement | null> {
     if (typeof window === "undefined") {
       return Promise.resolve(null);
@@ -185,8 +351,12 @@ export class SpritePreviewStore {
     if (cached) {
       return Promise.resolve(cached);
     }
-    if (this.failedSprites.has(url)) {
-      return Promise.resolve(null);
+    const retryAfter = this.failedSpritesUntil.get(url);
+    if (retryAfter !== undefined) {
+      if (performance.now() < retryAfter) {
+        return Promise.resolve(null);
+      }
+      this.failedSpritesUntil.delete(url);
     }
     const inflight = this.inflightSprites.get(url);
     if (inflight) {
@@ -197,8 +367,13 @@ export class SpritePreviewStore {
       const img = new window.Image();
       img.decoding = "async";
       img.onload = () => {
+        if (this.lifecycleEpoch !== epoch) {
+          resolve(null);
+          return;
+        }
         this.inflightSprites.delete(url);
-        if (!this.destroyed && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        this.failedSpritesUntil.delete(url);
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
           this.spriteCache.set(url, img);
           resolve(img);
           return;
@@ -206,8 +381,12 @@ export class SpritePreviewStore {
         resolve(null);
       };
       img.onerror = () => {
+        if (this.lifecycleEpoch !== epoch) {
+          resolve(null);
+          return;
+        }
         this.inflightSprites.delete(url);
-        this.failedSprites.add(url);
+        this.failedSpritesUntil.set(url, performance.now() + FAILED_SPRITE_RETRY_COOLDOWN_MS);
         resolve(null);
       };
       img.src = url;
@@ -232,12 +411,19 @@ export class SpritePreviewStore {
     if (!ctx) {
       return false;
     }
-    ctx.drawImage(
-      img,
-      sx,
-      sy,
+    const meta = this.cameraMeta.get(cameraKey);
+    const crop = computeSpriteContentCrop(
+      meta?.width,
+      meta?.height,
       SPRITE_TILE_WIDTH,
       SPRITE_TILE_HEIGHT,
+    );
+    ctx.drawImage(
+      img,
+      sx + crop.offsetX,
+      sy + crop.offsetY,
+      crop.width,
+      crop.height,
       0,
       0,
       canvas.width,
@@ -275,64 +461,120 @@ export class SpritePreviewStore {
   }
 
   private async runFallbackCycle(): Promise<void> {
-    if (this.destroyed || this.fallbackInflightRunning) {
+    if (this.fallbackInflightRunning || !this.scrubbingActive) {
       return;
     }
     const target = this.pendingFallback;
     this.pendingFallback = null;
-    if (!target || this.activeTargetEpisodeId !== target.episodeId) {
+    if (!target || target.cameras.length === 0) {
       return;
     }
 
+    const epoch = this.lifecycleEpoch;
+    const sessionId = this.scrubSessionId;
+    const reqSeq = ++this.fallbackRequestSeq;
     this.fallbackInflightRunning = true;
     this.lastFallbackDispatchMs = performance.now();
     const controller = new AbortController();
     this.fallbackAbortController = controller;
 
     try {
-      await Promise.allSettled(
-        target.cameras.map(async (cam) => {
-          const url = buildEpisodeFastFrameUrl(
-            target.episodeId,
-            cam.key,
-            target.cacheVersion,
-            FAST_SCRUB_FRAME_MAX_WIDTH,
-          );
-          const response = await fetch(url, { signal: controller.signal });
-          if (!response.ok) {
-            return;
-          }
-          const blob = await response.blob();
-          if (controller.signal.aborted || this.destroyed) {
-            return;
-          }
-          if (typeof createImageBitmap === "function") {
-            const bitmap = await createImageBitmap(blob);
-            try {
-              if (!this.destroyed && this.activeTargetEpisodeId === target.episodeId) {
-                this.drawSourceLetterboxed(cam.key, bitmap, bitmap.width, bitmap.height);
-              }
-            } finally {
-              bitmap.close();
+      let cursor = 0;
+      const workerCount = Math.min(MAX_CONCURRENT_FALLBACK_FETCHES, target.cameras.length);
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (cursor < target.cameras.length) {
+            if (controller.signal.aborted || this.lifecycleEpoch !== epoch) {
+              return;
             }
+            const cam = target.cameras[cursor];
+            cursor += 1;
+            const url = buildEpisodeFastFrameUrl(
+              target.episodeId,
+              cam.key,
+              target.cacheVersion,
+              FAST_SCRUB_FRAME_MAX_WIDTH,
+            );
+            const response = await fetch(url, { signal: controller.signal });
+            if (!response.ok) {
+              continue;
+            }
+            const blob = await response.blob();
+            if (controller.signal.aborted || this.lifecycleEpoch !== epoch) {
+              return;
+            }
+            // Paint the latest in-flight fallback frame even if arrow navigation already moved on;
+            // gating strictly on activeTargetEpisodeId would discard every frame when latency > 33ms.
+            if (typeof createImageBitmap === "function") {
+              const bitmap = await createImageBitmap(blob);
+              try {
+                if (
+                  this.lifecycleEpoch === epoch &&
+                  this.scrubSessionId === sessionId &&
+                  reqSeq >= this.lastPaintedFallbackSeq
+                ) {
+                  this.lastPaintedFallbackSeq = reqSeq;
+                  this.drawSourceLetterboxed(cam.key, bitmap, bitmap.width, bitmap.height);
+                }
+              } finally {
+                bitmap.close();
+              }
+              continue;
+            }
+
+            await this.drawBlobViaImage(cam.key, blob, epoch, sessionId, reqSeq);
           }
         }),
       );
     } catch {
       // Ignore abort / network cancellation during rapid scrubbing.
     } finally {
-      if (this.fallbackAbortController === controller) {
-        this.fallbackAbortController = null;
+      if (this.lifecycleEpoch === epoch) {
+        if (this.fallbackAbortController === controller) {
+          this.fallbackAbortController = null;
+        }
+        this.fallbackInflightRunning = false;
+        this.flushPendingFallback();
       }
-      this.fallbackInflightRunning = false;
-      if (!this.destroyed && this.pendingFallback !== null) {
-        this.scheduleFallback(
-          this.pendingFallback.datasetId,
-          this.pendingFallback.cameras,
-          this.pendingFallback.episodeId,
-          this.pendingFallback.cacheVersion,
-        );
+    }
+  }
+
+  private flushPendingFallback(): void {
+    const next = this.pendingFallback;
+    if (next !== null && this.scrubbingActive) {
+      this.scheduleFallback(next.datasetId, next.cameras, next.episodeId, next.cacheVersion);
+    }
+  }
+
+  private async drawBlobViaImage(
+    cameraKey: string,
+    blob: Blob,
+    epoch: number,
+    sessionId: number,
+    reqSeq: number,
+  ): Promise<void> {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise<HTMLImageElement | null>((resolve) => {
+        const image = new window.Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => resolve(null);
+        image.src = objectUrl;
+      });
+      if (
+        img &&
+        this.lifecycleEpoch === epoch &&
+        this.scrubSessionId === sessionId &&
+        reqSeq >= this.lastPaintedFallbackSeq
+      ) {
+        this.lastPaintedFallbackSeq = reqSeq;
+        this.drawSourceLetterboxed(cameraKey, img, img.naturalWidth, img.naturalHeight);
       }
+    } finally {
+      URL.revokeObjectURL(objectUrl);
     }
   }
 

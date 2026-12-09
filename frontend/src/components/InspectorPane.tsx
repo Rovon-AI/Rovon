@@ -41,6 +41,7 @@ import type { PlaybackStore } from "@/lib/playbackStore";
 import type {
   AxisGroupInfo,
   EpisodeDetail,
+  EpisodeSummary,
   ParquetCellValue,
   ParquetPreviewResponse,
 } from "@/types/ticklab";
@@ -54,6 +55,7 @@ const previewCache = new LruCache<string, ParquetPreviewResponse>(PREVIEW_CACHE_
 
 interface InspectorPaneProps {
   episode: EpisodeDetail | null;
+  selectedSummary?: EpisodeSummary | null;
   playbackStore: PlaybackStore;
   isLoading: boolean;
   isMutating: boolean;
@@ -132,19 +134,23 @@ function AxisAccordion({
 }
 
 function EpisodeLifecycleSection({
-  episode,
+  targetId,
+  episodeIndex,
+  isDeleted,
   isMutating,
   confirmBeforeDelete,
   onDeleteEpisode,
   onRestoreEpisode,
 }: {
-  episode: EpisodeDetail;
+  targetId: string;
+  episodeIndex: number;
+  isDeleted: boolean;
   isMutating: boolean;
   confirmBeforeDelete: boolean;
   onDeleteEpisode: (episodeId: string) => void;
   onRestoreEpisode: (episodeId: string) => void;
 }) {
-  if (episode.is_deleted) {
+  if (isDeleted) {
     return (
       <section className="space-y-2.5 rounded-md border border-slate-200 bg-slate-50 p-3">
         <div className="flex items-center justify-between gap-2">
@@ -157,7 +163,7 @@ function EpisodeLifecycleSection({
           variant="outline"
           size="sm"
           disabled={isMutating}
-          onClick={() => onRestoreEpisode(episode.id)}
+          onClick={() => onRestoreEpisode(targetId)}
           className="h-8 w-full border-slate-200 bg-white text-xs font-medium text-blue-700 hover:bg-blue-50"
         >
           <RotateCcw className="h-3.5 w-3.5" />
@@ -174,7 +180,7 @@ function EpisodeLifecycleSection({
           variant="outline"
           size="sm"
           disabled={isMutating}
-          onClick={() => onDeleteEpisode(episode.id)}
+          onClick={() => onDeleteEpisode(targetId)}
           className="h-8 w-full border-rose-200 bg-white text-xs font-medium text-rose-600 hover:bg-rose-50 hover:text-rose-700"
         >
           <Trash2 className="h-3.5 w-3.5" />
@@ -203,7 +209,7 @@ function EpisodeLifecycleSection({
         <AlertDialogContent className="border border-slate-200 bg-white">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-sm font-semibold text-slate-900">
-              Delete Episode #{episode.episode_index}?
+              Delete Episode #{episodeIndex}?
             </AlertDialogTitle>
             <AlertDialogDescription className="text-xs leading-relaxed text-slate-500">
               This performs a non-destructive logical deletion. Source Parquet and MP4 files
@@ -216,7 +222,7 @@ function EpisodeLifecycleSection({
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => onDeleteEpisode(episode.id)}
+              onClick={() => onDeleteEpisode(targetId)}
               className="bg-rose-600 text-xs text-white hover:bg-rose-700"
             >
               Mark as Deleted
@@ -230,12 +236,14 @@ function EpisodeLifecycleSection({
 
 function OverviewTab({
   episode,
+  selectedSummary,
   isMutating,
   confirmBeforeDelete,
   onDeleteEpisode,
   onRestoreEpisode,
 }: {
   episode: EpisodeDetail;
+  selectedSummary?: EpisodeSummary | null;
   isMutating: boolean;
   confirmBeforeDelete: boolean;
   onDeleteEpisode: (episodeId: string) => void;
@@ -244,10 +252,19 @@ function OverviewTab({
   const [openState, setOpenState] = useState<boolean>(false);
   const [openAction, setOpenAction] = useState<boolean>(false);
 
+  const liveId = selectedSummary?.id ?? episode.id;
+  const liveEpisodeIndex = selectedSummary?.episode_index ?? episode.episode_index;
+  const liveIsDeleted = selectedSummary?.is_deleted ?? episode.is_deleted;
+  const liveTaskSummary = selectedSummary?.task_summary ?? episode.task_summary;
+  const liveLength = selectedSummary?.length ?? episode.length;
+  const liveDurationS = selectedSummary?.duration_s ?? episode.duration_s;
+
   return (
     <div className="flex-1 space-y-5 overflow-y-auto p-4">
       <EpisodeLifecycleSection
-        episode={episode}
+        targetId={liveId}
+        episodeIndex={liveEpisodeIndex}
+        isDeleted={liveIsDeleted}
         isMutating={isMutating}
         confirmBeforeDelete={confirmBeforeDelete}
         onDeleteEpisode={onDeleteEpisode}
@@ -259,7 +276,7 @@ function OverviewTab({
           Task
         </h3>
         <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-800">
-          {episode.task_summary}
+          {liveTaskSummary}
         </div>
       </section>
 
@@ -283,13 +300,13 @@ function OverviewTab({
           <div>
             <div className="text-xs text-slate-500">Frames</div>
             <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-slate-900">
-              {episode.length}
+              {liveLength}
             </div>
           </div>
           <div>
             <div className="text-xs text-slate-500">Duration</div>
             <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-slate-900">
-              {episode.duration_s.toFixed(2)}s
+              {liveDurationS.toFixed(2)}s
             </div>
           </div>
         </div>
@@ -487,6 +504,7 @@ function DataTab({
 
 function EditTab({
   episode,
+  selectedSummary,
   playbackStore,
   isMutating,
   onTrimEpisode,
@@ -497,6 +515,7 @@ function EditTab({
   onUnmergeClip,
 }: {
   episode: EpisodeDetail;
+  selectedSummary?: EpisodeSummary | null;
   playbackStore: PlaybackStore;
   isMutating: boolean;
   onTrimEpisode: (episodeId: string, startFrame: number, endFrame: number) => void;
@@ -506,10 +525,17 @@ function EditTab({
   onReorderClips: (episodeId: string, clipIndices: number[]) => void;
   onUnmergeClip: (episodeId: string, clipIndex: number) => void;
 }) {
-  const maxFrame = Math.max(0, episode.length - 1);
+  const isScrubbingPending = Boolean(selectedSummary && selectedSummary.id !== episode.id);
+  const editDisabled = isMutating || isScrubbingPending;
+  const activeSummaryId = selectedSummary?.id ?? episode.id;
+  const activeSummaryTask = selectedSummary?.task_summary ?? episode.task_summary;
+  const activeSummaryLength = selectedSummary?.length ?? episode.length;
+  const activeSummaryTrimmed = selectedSummary?.is_trimmed ?? episode.is_trimmed;
+  const maxFrame = Math.max(0, activeSummaryLength - 1);
+
   const [inFrame, setInFrame] = useState<number>(0);
   const [outFrame, setOutFrame] = useState<number>(maxFrame);
-  const [taskDraft, setTaskDraft] = useState<string>(episode.task_summary);
+  const [taskDraft, setTaskDraft] = useState<string>(activeSummaryTask);
   const [openSections, setOpenSections] = useState<string[]>(() =>
     episode.clips.length >= 2 ? ["trim", "task", "clips"] : ["trim", "task"],
   );
@@ -523,20 +549,20 @@ function EditTab({
 
   useEffect(() => {
     setInFrame(0);
-    setOutFrame(Math.max(0, episode.length - 1));
-    setTaskDraft(episode.task_summary);
+    setOutFrame(Math.max(0, activeSummaryLength - 1));
+    setTaskDraft(activeSummaryTask);
     setOpenSections((prev) => {
       if (episode.clips.length >= 2 && !prev.includes("clips")) {
         return [...prev, "clips"];
       }
       return prev;
     });
-  }, [episode.id, episode.length, episode.task_summary, episode.clips.length]);
+  }, [activeSummaryId, activeSummaryLength, activeSummaryTask, episode.clips.length]);
 
   const syncFrameLabels = useCallback(
     (frameIndex: number) => {
       const clamped = clampNumber(frameIndex, 0, maxFrame);
-      const validSplit = clamped >= 1 && clamped < episode.length;
+      const validSplit = clamped >= 1 && clamped < activeSummaryLength;
       if (setInLabelRef.current) {
         setInLabelRef.current.textContent = `Set In (#${clamped})`;
       }
@@ -547,12 +573,12 @@ function EditTab({
         splitBtnLabelRef.current.textContent = `Split at Frame #${clamped} (S)`;
       }
       if (splitBtnRef.current) {
-        splitBtnRef.current.disabled = isMutating || !validSplit;
+        splitBtnRef.current.disabled = editDisabled || !validSplit;
       }
       if (splitLine1Ref.current && splitLine2Ref.current) {
         if (validSplit) {
           splitLine1Ref.current.textContent = `Part 1: 0 .. ${clamped - 1} (${clamped}f)`;
-          splitLine2Ref.current.textContent = `Part 2: ${clamped} .. ${maxFrame} (${episode.length - clamped}f)`;
+          splitLine2Ref.current.textContent = `Part 2: ${clamped} .. ${maxFrame} (${activeSummaryLength - clamped}f)`;
           splitLine2Ref.current.style.display = "block";
         } else {
           splitLine1Ref.current.textContent = `Move playhead to frame 1..${maxFrame} to split.`;
@@ -560,7 +586,7 @@ function EditTab({
         }
       }
     },
-    [episode.length, isMutating, maxFrame],
+    [activeSummaryLength, editDisabled, maxFrame],
   );
 
   useEffect(() => {
@@ -571,8 +597,8 @@ function EditTab({
   }, [playbackStore, syncFrameLabels]);
 
   const canApplyTrim =
-    !isMutating && inFrame >= 0 && outFrame >= inFrame && outFrame <= maxFrame;
-  const canSaveTask = !isMutating && taskDraft.trim().length > 0;
+    !editDisabled && inFrame >= 0 && outFrame >= inFrame && outFrame <= maxFrame;
+  const canSaveTask = !editDisabled && taskDraft.trim().length > 0;
 
   const moveClip = (index: number, delta: number) => {
     const target = index + delta;
@@ -595,7 +621,7 @@ function EditTab({
           <AccordionTrigger>
             <span className="flex items-center gap-2">
               <span>Trim</span>
-              {episode.is_trimmed && (
+              {activeSummaryTrimmed && (
                 <Badge
                   variant="outline"
                   className="border-blue-200 bg-blue-50 px-1.5 py-0 text-[10px] text-blue-700"
@@ -614,7 +640,7 @@ function EditTab({
                   min={0}
                   max={maxFrame}
                   value={inFrame}
-                  disabled={isMutating}
+                  disabled={editDisabled}
                   onChange={(e) => setInFrame(Number(e.target.value))}
                   className="h-8 border-slate-200 bg-slate-50 font-mono text-xs tabular-nums"
                 />
@@ -622,7 +648,7 @@ function EditTab({
                   type="button"
                   variant="outline"
                   size="xs"
-                  disabled={isMutating}
+                  disabled={editDisabled}
                   onClick={() => setInFrame(playbackStore.getLiveFrame())}
                   className="w-full border-slate-200 bg-white text-[11px] text-slate-600"
                 >
@@ -637,7 +663,7 @@ function EditTab({
                   min={0}
                   max={maxFrame}
                   value={outFrame}
-                  disabled={isMutating}
+                  disabled={editDisabled}
                   onChange={(e) => setOutFrame(Number(e.target.value))}
                   className="h-8 border-slate-200 bg-slate-50 font-mono text-xs tabular-nums"
                 />
@@ -645,7 +671,7 @@ function EditTab({
                   type="button"
                   variant="outline"
                   size="xs"
-                  disabled={isMutating}
+                  disabled={editDisabled}
                   onClick={() => setOutFrame(playbackStore.getLiveFrame())}
                   className="w-full border-slate-200 bg-white text-[11px] text-slate-600"
                 >
@@ -668,7 +694,7 @@ function EditTab({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={isMutating || !episode.is_trimmed}
+                disabled={editDisabled || !activeSummaryTrimmed}
                 onClick={() => onResetTrim(episode.id)}
                 title="Reset all clips to full source frame range"
                 className="h-8 border-slate-200 bg-white text-xs text-slate-700"
@@ -686,7 +712,7 @@ function EditTab({
             <Input
               type="text"
               value={taskDraft}
-              disabled={isMutating}
+              disabled={editDisabled}
               onChange={(e) => setTaskDraft(e.target.value)}
               placeholder="Enter task instruction..."
               className="h-8 border-slate-200 bg-slate-50 text-xs text-slate-900 focus-visible:bg-white"
@@ -694,7 +720,7 @@ function EditTab({
             <Button
               type="button"
               size="sm"
-              disabled={!canSaveTask || taskDraft.trim() === episode.task_summary}
+              disabled={!canSaveTask || taskDraft.trim() === activeSummaryTask}
               onClick={() => onUpdateTask(episode.id, taskDraft)}
               className="h-8 w-full bg-slate-900 text-xs text-white hover:bg-slate-800"
             >
@@ -715,10 +741,10 @@ function EditTab({
               type="button"
               variant="outline"
               size="sm"
-              disabled={isMutating}
+              disabled={editDisabled}
               onClick={() => {
                 const target = playbackStore.getLiveFrame();
-                if (target >= 1 && target < episode.length) {
+                if (target >= 1 && target < activeSummaryLength) {
                   onSplitEpisode(episode.id, target);
                 }
               }}
@@ -763,7 +789,7 @@ function EditTab({
                       type="button"
                       variant="outline"
                       size="icon-xs"
-                      disabled={isMutating || idx === 0}
+                      disabled={editDisabled || idx === 0}
                       onClick={() => moveClip(idx, -1)}
                       title="Move clip up"
                       aria-label={`Move clip ${idx + 1} up`}
@@ -775,7 +801,7 @@ function EditTab({
                       type="button"
                       variant="outline"
                       size="icon-xs"
-                      disabled={isMutating || idx === episode.clips.length - 1}
+                      disabled={editDisabled || idx === episode.clips.length - 1}
                       onClick={() => moveClip(idx, 1)}
                       title="Move clip down"
                       aria-label={`Move clip ${idx + 1} down`}
@@ -787,7 +813,7 @@ function EditTab({
                       type="button"
                       variant="outline"
                       size="icon-xs"
-                      disabled={isMutating}
+                      disabled={editDisabled}
                       onClick={() => onUnmergeClip(episode.id, idx)}
                       title="Extract clip into a separate episode"
                       aria-label={`Unmerge clip ${idx + 1}`}
@@ -806,8 +832,9 @@ function EditTab({
   );
 }
 
-export const InspectorPane = memo(function InspectorPane({
+function InspectorPaneInner({
   episode,
+  selectedSummary,
   playbackStore,
   isLoading,
   isMutating,
@@ -869,6 +896,7 @@ export const InspectorPane = memo(function InspectorPane({
             <TabsContent value="overview">
               <OverviewTab
                 episode={episode}
+                selectedSummary={selectedSummary}
                 isMutating={isMutating}
                 confirmBeforeDelete={confirmBeforeDelete}
                 onDeleteEpisode={onDeleteEpisode}
@@ -887,6 +915,7 @@ export const InspectorPane = memo(function InspectorPane({
             <TabsContent value="edit">
               <EditTab
                 episode={episode}
+                selectedSummary={selectedSummary}
                 playbackStore={playbackStore}
                 isMutating={isMutating}
                 onTrimEpisode={onTrimEpisode}
@@ -902,4 +931,7 @@ export const InspectorPane = memo(function InspectorPane({
       </Tabs>
     </aside>
   );
-});
+}
+
+export const InspectorPane = memo(InspectorPaneInner);
+InspectorPane.displayName = "InspectorPane";
