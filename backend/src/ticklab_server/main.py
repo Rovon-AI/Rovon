@@ -11,6 +11,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .database import dispose_engine, init_db, load_env
+from .export_jobs import export_job_manager
+from .realtime import dataset_event_hub
 from .routers import router
 from .scanner import scan_datasets
 
@@ -42,9 +44,12 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         result.datasets_scanned,
         result.episodes_indexed,
     )
+    dataset_event_hub.start()
     try:
         yield
     finally:
+        dataset_event_hub.stop()
+        export_job_manager.shutdown()
         dispose_engine()
 
 

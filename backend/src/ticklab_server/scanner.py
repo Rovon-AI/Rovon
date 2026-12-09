@@ -236,6 +236,8 @@ def _sync_curated_episodes_on_scan(
                     "id": uuid.uuid4(),
                     "dataset_id": dataset_id,
                     "sort_key": initial_keys[idx],
+                    "version": 1,
+                    "frame_count": ep_len,
                     "task_text": str(ep_val["task_summary"]),
                     "clips": [
                         {
@@ -270,6 +272,8 @@ def _sync_curated_episodes_on_scan(
                 "id": uuid.uuid4(),
                 "dataset_id": dataset_id,
                 "sort_key": cursor_key,
+                "version": 1,
+                "frame_count": ep_len,
                 "task_text": str(ep_val["task_summary"]),
                 "clips": [
                     {

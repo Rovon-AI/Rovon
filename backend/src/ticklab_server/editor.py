@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any
@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from .database import CuratedEpisode, Dataset, EditOperation, Episode, session_scope
 from .models import EditHistoryState, EditMutationResult, EpisodeStatusResult
 from .order_key import key_between
+from .realtime import emit_dataset_event_in_tx
 
 MAX_HISTORY_GENERATIONS = 30
 MIN_CLIP_FRAMES = 1
@@ -283,6 +284,15 @@ def _get_curated_episode_for_update(db: Session, episode_id: str) -> CuratedEpis
     return row
 
 
+def _assert_expected_version(ce: CuratedEpisode, expected_version: int | None) -> None:
+    """Verify optimistic locking version matches when provided by the caller."""
+    if expected_version is not None and int(ce.version) != int(expected_version):
+        raise EditConflictError(
+            f"Episode '{ce.id}' was modified by another editor "
+            f"(expected version {expected_version}, current version {ce.version})."
+        )
+
+
 def _insert_episode_after(
     db: Session,
     *,
@@ -294,6 +304,7 @@ def _insert_episode_after(
     updated_at: datetime,
 ) -> CuratedEpisode:
     """Insert a new curated episode right after ``anchor_sort_key`` with O(1) retry on collision."""
+    frame_count = compute_total_frames(clips)
     for _ in range(MAX_SORT_KEY_INSERT_RETRIES):
         next_sort_key = db.scalar(
             select(CuratedEpisode.sort_key)
@@ -309,6 +320,8 @@ def _insert_episode_after(
             id=uuid.uuid4(),
             dataset_id=dataset_id,
             sort_key=new_sort_key,
+            version=1,
+            frame_count=frame_count,
             task_text=task_text,
             clips=clips,
             is_deleted=is_deleted,
@@ -331,16 +344,21 @@ def trim_episode(
     episode_id: str,
     start_frame: int,
     end_frame: int,
+    expected_version: int | None = None,
     actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Trim a curated episode to inclusive logical frame bounds ``[start_frame, end_frame]``."""
+    actor = normalize_actor_id(actor_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        _assert_expected_version(ce, expected_version)
         before_row = _serialize_curated_row(ce)
 
         new_clips = slice_clips(ce.clips, start_frame, end_frame)
         ce.clips = new_clips
+        ce.frame_count = compute_total_frames(new_clips)
+        ce.version = int(ce.version) + 1
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
@@ -349,12 +367,21 @@ def trim_episode(
         history = _record_operation(
             db,
             dataset_id=ce.dataset_id,
-            actor_id=actor_id,
+            actor_id=actor,
             op_type="trim",
             action_label=action_label,
             affected_episode_ids=[str(ce.id)],
             before_rows=[before_row],
             after_rows=[after_row],
+        )
+        emit_dataset_event_in_tx(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor,
+            op_type="trim",
+            action_label=action_label,
+            affected_episode_ids=[str(ce.id)],
+            requires_window_sync=False,
         )
         return EditMutationResult(
             dataset_id=ce.dataset_id,
@@ -367,12 +394,15 @@ def trim_episode(
 
 def reset_episode_trim(
     episode_id: str,
+    expected_version: int | None = None,
     actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Restore every clip inside a curated episode to its full source episode length."""
+    actor = normalize_actor_id(actor_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        _assert_expected_version(ce, expected_version)
         before_row = _serialize_curated_row(ce)
 
         source_ids = [str(c["source_episode_id"]) for c in ce.clips]
@@ -395,6 +425,8 @@ def reset_episode_trim(
             )
 
         ce.clips = reset_clips
+        ce.frame_count = compute_total_frames(reset_clips)
+        ce.version = int(ce.version) + 1
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
@@ -403,12 +435,21 @@ def reset_episode_trim(
         history = _record_operation(
             db,
             dataset_id=ce.dataset_id,
-            actor_id=actor_id,
+            actor_id=actor,
             op_type="reset_trim",
             action_label=action_label,
             affected_episode_ids=[str(ce.id)],
             before_rows=[before_row],
             after_rows=[after_row],
+        )
+        emit_dataset_event_in_tx(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor,
+            op_type="reset_trim",
+            action_label=action_label,
+            affected_episode_ids=[str(ce.id)],
+            requires_window_sync=False,
         )
         return EditMutationResult(
             dataset_id=ce.dataset_id,
@@ -422,6 +463,7 @@ def reset_episode_trim(
 def update_episode_task(
     episode_id: str,
     task_text: str,
+    expected_version: int | None = None,
     actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
@@ -430,11 +472,14 @@ def update_episode_task(
     if not cleaned:
         raise EditValidationError("Task description cannot be empty.")
 
+    actor = normalize_actor_id(actor_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        _assert_expected_version(ce, expected_version)
         before_row = _serialize_curated_row(ce)
 
         ce.task_text = cleaned
+        ce.version = int(ce.version) + 1
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
@@ -443,12 +488,21 @@ def update_episode_task(
         history = _record_operation(
             db,
             dataset_id=ce.dataset_id,
-            actor_id=actor_id,
+            actor_id=actor,
             op_type="edit_task",
             action_label=action_label,
             affected_episode_ids=[str(ce.id)],
             before_rows=[before_row],
             after_rows=[after_row],
+        )
+        emit_dataset_event_in_tx(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor,
+            op_type="edit_task",
+            action_label=action_label,
+            affected_episode_ids=[str(ce.id)],
+            requires_window_sync=False,
         )
         return EditMutationResult(
             dataset_id=ce.dataset_id,
@@ -462,12 +516,15 @@ def update_episode_task(
 def split_episode(
     episode_id: str,
     split_at_frame: int,
+    expected_version: int | None = None,
     actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Split a curated episode into ``[0, split_at_frame - 1]`` and ``[split_at_frame, end]`` in O(1)."""
+    actor = normalize_actor_id(actor_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        _assert_expected_version(ce, expected_version)
         total_frames = compute_total_frames(ce.clips)
         if split_at_frame < 1 or split_at_frame >= total_frames:
             raise EditValidationError(
@@ -480,6 +537,8 @@ def split_episode(
         now_dt = datetime.now(UTC)
 
         ce.clips = first_clips
+        ce.frame_count = compute_total_frames(first_clips)
+        ce.version = int(ce.version) + 1
         ce.updated_at = now_dt
         db.flush()
 
@@ -498,12 +557,21 @@ def split_episode(
         history = _record_operation(
             db,
             dataset_id=ce.dataset_id,
-            actor_id=actor_id,
+            actor_id=actor,
             op_type="split",
             action_label=action_label,
             affected_episode_ids=affected_ids,
             before_rows=[before_row],
             after_rows=[_serialize_curated_row(ce), _serialize_curated_row(second_ep)],
+        )
+        emit_dataset_event_in_tx(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor,
+            op_type="split",
+            action_label=action_label,
+            affected_episode_ids=affected_ids,
+            requires_window_sync=True,
         )
         # Focus the newly created second half so curators can immediately seek the next cut.
         return EditMutationResult(
@@ -518,6 +586,7 @@ def split_episode(
 def merge_episodes(
     dataset_id: str,
     episode_ids: Sequence[str],
+    expected_versions: Mapping[str, int] | None = None,
     actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
@@ -534,6 +603,15 @@ def merge_episodes(
         seen_uuids.add(parsed)
         unique_check.append(parsed)
 
+    normalized_expected: dict[str, int] | None = None
+    if expected_versions is not None:
+        normalized_expected = {}
+        for raw_key, ver in expected_versions.items():
+            if int(ver) < 1:
+                raise EditValidationError("Expected version must be >= 1.")
+            normalized_expected[str(parse_curated_id(raw_key))] = int(ver)
+
+    actor = normalize_actor_id(actor_id)
     with session_scope(session) as db:
         if db.get(Dataset, dataset_id) is None:
             raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
@@ -555,6 +633,10 @@ def merge_episodes(
             raise EditNotFoundError("One or more episodes were not found in this dataset.")
 
         ordered_targets = [rows_by_id[ep_uuid] for ep_uuid in unique_check]
+        if normalized_expected is not None:
+            for target in ordered_targets:
+                _assert_expected_version(target, normalized_expected.get(str(target.id)))
+
         before_rows = [_serialize_curated_row(target) for target in ordered_targets]
 
         primary = ordered_targets[0]
@@ -563,6 +645,8 @@ def merge_episodes(
             merged_clips.extend(deepcopy(list(target.clips)))
 
         primary.clips = merged_clips
+        primary.frame_count = compute_total_frames(merged_clips)
+        primary.version = int(primary.version) + 1
         primary.is_deleted = False
         primary.updated_at = datetime.now(UTC)
 
@@ -571,16 +655,26 @@ def merge_episodes(
         db.flush()
 
         after_row = _serialize_curated_row(primary)
+        affected_all_ids = [str(ep_uuid) for ep_uuid in unique_check]
         action_label = f"Merge {len(ordered_targets)} Episodes"
         history = _record_operation(
             db,
             dataset_id=dataset_id,
-            actor_id=actor_id,
+            actor_id=actor,
             op_type="merge",
             action_label=action_label,
-            affected_episode_ids=[str(ep_uuid) for ep_uuid in unique_check],
+            affected_episode_ids=affected_all_ids,
             before_rows=before_rows,
             after_rows=[after_row],
+        )
+        emit_dataset_event_in_tx(
+            db,
+            dataset_id=dataset_id,
+            actor_id=actor,
+            op_type="merge",
+            action_label=action_label,
+            affected_episode_ids=affected_all_ids,
+            requires_window_sync=True,
         )
         return EditMutationResult(
             dataset_id=dataset_id,
@@ -594,12 +688,15 @@ def merge_episodes(
 def reorder_episode_clips(
     episode_id: str,
     clip_indices: Sequence[int],
+    expected_version: int | None = None,
     actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Reorder clips inside a multi-clip curated episode according to ``clip_indices``."""
+    actor = normalize_actor_id(actor_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        _assert_expected_version(ce, expected_version)
         clip_count = len(ce.clips)
         if clip_count < 2:
             raise EditValidationError("Episode must contain at least 2 clips to reorder.")
@@ -609,7 +706,10 @@ def reorder_episode_clips(
             )
 
         before_row = _serialize_curated_row(ce)
-        ce.clips = [deepcopy(ce.clips[idx]) for idx in clip_indices]
+        reordered = [deepcopy(ce.clips[idx]) for idx in clip_indices]
+        ce.clips = reordered
+        ce.frame_count = compute_total_frames(reordered)
+        ce.version = int(ce.version) + 1
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
@@ -618,12 +718,21 @@ def reorder_episode_clips(
         history = _record_operation(
             db,
             dataset_id=ce.dataset_id,
-            actor_id=actor_id,
+            actor_id=actor,
             op_type="reorder_clips",
             action_label=action_label,
             affected_episode_ids=[str(ce.id)],
             before_rows=[before_row],
             after_rows=[after_row],
+        )
+        emit_dataset_event_in_tx(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor,
+            op_type="reorder_clips",
+            action_label=action_label,
+            affected_episode_ids=[str(ce.id)],
+            requires_window_sync=False,
         )
         return EditMutationResult(
             dataset_id=ce.dataset_id,
@@ -637,12 +746,15 @@ def reorder_episode_clips(
 def unmerge_clip(
     episode_id: str,
     clip_index: int,
+    expected_version: int | None = None,
     actor_id: str | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Extract one clip from a merged episode into an independent curated episode in O(1)."""
+    actor = normalize_actor_id(actor_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        _assert_expected_version(ce, expected_version)
         clip_count = len(ce.clips)
         if clip_count < 2:
             raise EditValidationError("Episode must contain at least 2 clips to unmerge.")
@@ -655,6 +767,8 @@ def unmerge_clip(
         now_dt = datetime.now(UTC)
 
         ce.clips = clips_copy
+        ce.frame_count = compute_total_frames(clips_copy)
+        ce.version = int(ce.version) + 1
         ce.updated_at = now_dt
         db.flush()
 
@@ -673,12 +787,21 @@ def unmerge_clip(
         history = _record_operation(
             db,
             dataset_id=ce.dataset_id,
-            actor_id=actor_id,
+            actor_id=actor,
             op_type="unmerge",
             action_label=action_label,
             affected_episode_ids=affected_ids,
             before_rows=[before_row],
             after_rows=[_serialize_curated_row(ce), _serialize_curated_row(new_ep)],
+        )
+        emit_dataset_event_in_tx(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor,
+            op_type="unmerge",
+            action_label=action_label,
+            affected_episode_ids=affected_ids,
+            requires_window_sync=True,
         )
         return EditMutationResult(
             dataset_id=ce.dataset_id,
@@ -692,35 +815,50 @@ def unmerge_clip(
 def set_curated_episode_deleted(
     episode_id: str,
     is_deleted: bool,
+    expected_version: int | None = None,
     actor_id: str | None = None,
     session: Session | None = None,
 ) -> EpisodeStatusResult:
     """Toggle logical ``is_deleted`` on a curated episode and record per-actor history."""
+    actor = normalize_actor_id(actor_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        _assert_expected_version(ce, expected_version)
         before_row = _serialize_curated_row(ce)
 
         ce.is_deleted = is_deleted
+        ce.version = int(ce.version) + 1
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
         after_row = _serialize_curated_row(ce)
+        op_type = "delete" if is_deleted else "restore"
         action_label = "Delete" if is_deleted else "Restore"
         history = _record_operation(
             db,
             dataset_id=ce.dataset_id,
-            actor_id=actor_id,
-            op_type="delete" if is_deleted else "restore",
+            actor_id=actor,
+            op_type=op_type,
             action_label=action_label,
             affected_episode_ids=[str(ce.id)],
             before_rows=[before_row],
             after_rows=[after_row],
+        )
+        emit_dataset_event_in_tx(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor,
+            op_type=op_type,
+            action_label=action_label,
+            affected_episode_ids=[str(ce.id)],
+            requires_window_sync=False,
         )
         ordinal_index = compute_episode_ordinal_index(db, ce.dataset_id, ce.sort_key)
         return EpisodeStatusResult(
             id=str(ce.id),
             dataset_id=ce.dataset_id,
             episode_index=ordinal_index,
+            version=int(ce.version),
             is_deleted=bool(ce.is_deleted),
             history=history,
         )
@@ -800,21 +938,27 @@ def _apply_row_diff(
     for ep_id in update_ids:
         current = current_by_id[ep_id]
         target = target_by_id[ep_id]
+        clips_copy = deepcopy(target["clips"])
         current.sort_key = target["sort_key"]
         current.task_text = target["task_text"]
-        current.clips = deepcopy(target["clips"])
+        current.clips = clips_copy
+        current.frame_count = compute_total_frames(clips_copy)
+        current.version = int(current.version) + 1
         current.is_deleted = bool(target["is_deleted"])
         current.updated_at = now_dt
 
     for ep_id in insert_ids:
         target = target_by_id[ep_id]
+        clips_copy = deepcopy(target["clips"])
         db.add(
             CuratedEpisode(
                 id=ep_id,
                 dataset_id=dataset_id,
                 sort_key=target["sort_key"],
+                version=1,
+                frame_count=compute_total_frames(clips_copy),
                 task_text=target["task_text"],
-                clips=deepcopy(target["clips"]),
+                clips=clips_copy,
                 is_deleted=bool(target["is_deleted"]),
                 updated_at=now_dt,
             )
@@ -887,6 +1031,15 @@ def _step_history(
             verb = "Redo"
 
         db.flush()
+        emit_dataset_event_in_tx(
+            db,
+            dataset_id=dataset_id,
+            actor_id=actor,
+            op_type="undo" if direction < 0 else "redo",
+            action_label=f"{verb}: {op.action_label}",
+            affected_episode_ids=list(op.affected_episode_ids),
+            requires_window_sync=True,
+        )
 
         selected_id: str | None = None
         if preferred_episode_id:

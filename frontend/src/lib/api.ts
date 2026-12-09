@@ -6,6 +6,7 @@ import type {
   EpisodeStatusResult,
   EpisodeSummary,
   EpisodeTelemetryResponse,
+  ExportJobStatus,
   ImportDatasetResult,
   ImportUploadProgress,
   LocalImportRequest,
@@ -25,8 +26,19 @@ export const API_BASE_URL: string = (process.env.NEXT_PUBLIC_API_URL ?? "")
 // Why delay object URL revocation: browsers initiate Blob downloads asynchronously after link.click();
 // revoking immediately on the same tick can cancel downloads before the stream starts.
 const OBJECT_URL_REVOKE_DELAY_MS = 60_000;
+const EXPORT_JOB_POLL_INTERVAL_MS = 500;
 const ACTOR_ID_STORAGE_KEY = "ticklab.actor_id";
 const ACTOR_ID_HEADER = "X-TickLab-Actor-Id";
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
 
 let fallbackMemoryActorId: string | null = null;
 
@@ -102,7 +114,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
+    throw new ApiError(await parseErrorMessage(response), response.status);
   }
 
   return (await response.json()) as T;
@@ -158,6 +170,7 @@ export async function fetchPaginatedDatasetEpisodes(
     query?: string;
     includeDeleted?: boolean;
     includeFirstPlayback?: boolean;
+    afterSortKey?: string;
     signal?: AbortSignal;
   },
 ): Promise<PaginatedDatasetEpisodesResponse> {
@@ -176,6 +189,9 @@ export async function fetchPaginatedDatasetEpisodes(
   }
   if (options?.includeFirstPlayback !== undefined) {
     params.set("include_first_playback", String(options.includeFirstPlayback));
+  }
+  if (options?.afterSortKey) {
+    params.set("after_sort_key", options.afterSortKey);
   }
   const suffix = params.toString();
   return requestJson<PaginatedDatasetEpisodesResponse>(
@@ -369,16 +385,30 @@ export async function importLocalDataset(
   });
 }
 
-export async function deleteEpisode(episodeId: string): Promise<EpisodeStatusResult> {
+export async function deleteEpisode(
+  episodeId: string,
+  expectedVersion?: number,
+): Promise<EpisodeStatusResult> {
+  const query =
+    expectedVersion !== undefined
+      ? `?expected_version=${encodeURIComponent(String(expectedVersion))}`
+      : "";
   return requestJson<EpisodeStatusResult>(
-    `/api/episodes/${encodeURIComponent(episodeId)}`,
+    `/api/episodes/${encodeURIComponent(episodeId)}${query}`,
     { method: "DELETE" },
   );
 }
 
-export async function restoreEpisode(episodeId: string): Promise<EpisodeStatusResult> {
+export async function restoreEpisode(
+  episodeId: string,
+  expectedVersion?: number,
+): Promise<EpisodeStatusResult> {
+  const query =
+    expectedVersion !== undefined
+      ? `?expected_version=${encodeURIComponent(String(expectedVersion))}`
+      : "";
   return requestJson<EpisodeStatusResult>(
-    `/api/episodes/${encodeURIComponent(episodeId)}/restore`,
+    `/api/episodes/${encodeURIComponent(episodeId)}/restore${query}`,
     { method: "POST" },
   );
 }
@@ -387,16 +417,28 @@ export async function trimEpisode(
   episodeId: string,
   startFrame: number,
   endFrame: number,
+  expectedVersion?: number,
 ): Promise<EditMutationResult> {
   return requestJson<EditMutationResult>(
     `/api/episodes/${encodeURIComponent(episodeId)}/trim`,
-    jsonRequestInit("PATCH", { start_frame: startFrame, end_frame: endFrame }),
+    jsonRequestInit("PATCH", {
+      start_frame: startFrame,
+      end_frame: endFrame,
+      expected_version: expectedVersion,
+    }),
   );
 }
 
-export async function resetEpisodeTrim(episodeId: string): Promise<EditMutationResult> {
+export async function resetEpisodeTrim(
+  episodeId: string,
+  expectedVersion?: number,
+): Promise<EditMutationResult> {
+  const query =
+    expectedVersion !== undefined
+      ? `?expected_version=${encodeURIComponent(String(expectedVersion))}`
+      : "";
   return requestJson<EditMutationResult>(
-    `/api/episodes/${encodeURIComponent(episodeId)}/trim/reset`,
+    `/api/episodes/${encodeURIComponent(episodeId)}/trim/reset${query}`,
     { method: "POST" },
   );
 }
@@ -404,50 +446,55 @@ export async function resetEpisodeTrim(episodeId: string): Promise<EditMutationR
 export async function updateEpisodeTask(
   episodeId: string,
   taskText: string,
+  expectedVersion?: number,
 ): Promise<EditMutationResult> {
   return requestJson<EditMutationResult>(
     `/api/episodes/${encodeURIComponent(episodeId)}/task`,
-    jsonRequestInit("PATCH", { task_text: taskText }),
+    jsonRequestInit("PATCH", { task_text: taskText, expected_version: expectedVersion }),
   );
 }
 
 export async function splitEpisode(
   episodeId: string,
   splitAtFrame: number,
+  expectedVersion?: number,
 ): Promise<EditMutationResult> {
   return requestJson<EditMutationResult>(
     `/api/episodes/${encodeURIComponent(episodeId)}/split`,
-    jsonRequestInit("POST", { split_at_frame: splitAtFrame }),
+    jsonRequestInit("POST", { split_at_frame: splitAtFrame, expected_version: expectedVersion }),
   );
 }
 
 export async function mergeEpisodes(
   datasetId: string,
   episodeIds: string[],
+  expectedVersions?: Record<string, number>,
 ): Promise<EditMutationResult> {
   return requestJson<EditMutationResult>(
     `/api/datasets/${encodeURIComponent(datasetId)}/episodes/merge`,
-    jsonRequestInit("POST", { episode_ids: episodeIds }),
+    jsonRequestInit("POST", { episode_ids: episodeIds, expected_versions: expectedVersions }),
   );
 }
 
 export async function reorderEpisodeClips(
   episodeId: string,
   clipIndices: number[],
+  expectedVersion?: number,
 ): Promise<EditMutationResult> {
   return requestJson<EditMutationResult>(
     `/api/episodes/${encodeURIComponent(episodeId)}/clips/reorder`,
-    jsonRequestInit("PATCH", { clip_indices: clipIndices }),
+    jsonRequestInit("PATCH", { clip_indices: clipIndices, expected_version: expectedVersion }),
   );
 }
 
 export async function unmergeClip(
   episodeId: string,
   clipIndex: number,
+  expectedVersion?: number,
 ): Promise<EditMutationResult> {
   return requestJson<EditMutationResult>(
     `/api/episodes/${encodeURIComponent(episodeId)}/clips/unmerge`,
-    jsonRequestInit("POST", { clip_index: clipIndex }),
+    jsonRequestInit("POST", { clip_index: clipIndex, expected_version: expectedVersion }),
   );
 }
 
@@ -503,13 +550,40 @@ function parseDownloadFilename(headerValue: string | null, fallback: string): st
   return fallback;
 }
 
-export async function exportDatasetZip(datasetId: string): Promise<void> {
-  const response = await fetch(
-    `${API_BASE_URL}/api/datasets/${encodeURIComponent(datasetId)}/export`,
-    { method: "GET", cache: "no-store" },
+export async function startExportJob(
+  datasetId: string,
+  episodesPerShard?: number,
+): Promise<ExportJobStatus> {
+  return requestJson<ExportJobStatus>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/export/jobs`,
+    jsonRequestInit(
+      "POST",
+      episodesPerShard !== undefined ? { episodes_per_shard: episodesPerShard } : {},
+    ),
   );
+}
+
+export async function fetchExportJobStatus(
+  datasetId: string,
+  jobId: string,
+): Promise<ExportJobStatus> {
+  return requestJson<ExportJobStatus>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/export/jobs/${encodeURIComponent(jobId)}`,
+  );
+}
+
+export async function downloadExportJobZip(
+  datasetId: string,
+  downloadUrl: string,
+): Promise<void> {
+  const normalizedPath = downloadUrl.startsWith("/") ? downloadUrl : `/${downloadUrl}`;
+  const targetUrl =
+    downloadUrl.startsWith("http://") || downloadUrl.startsWith("https://")
+      ? downloadUrl
+      : `${API_BASE_URL}${normalizedPath}`;
+  const response = await fetch(targetUrl, { method: "GET", cache: "no-store" });
   if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
+    throw new ApiError(await parseErrorMessage(response), response.status);
   }
 
   const fallbackFilename = `${datasetId}_exported.zip`;
@@ -526,6 +600,34 @@ export async function exportDatasetZip(datasetId: string): Promise<void> {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), OBJECT_URL_REVOKE_DELAY_MS);
+}
+
+export async function exportDatasetZip(
+  datasetId: string,
+  options?: { onProgress?: (job: ExportJobStatus) => void },
+): Promise<void> {
+  let job = await startExportJob(datasetId);
+  options?.onProgress?.(job);
+
+  while (job.status === "queued" || job.status === "running") {
+    await new Promise<void>((resolve) => {
+      window.setTimeout(resolve, EXPORT_JOB_POLL_INTERVAL_MS);
+    });
+    job = await fetchExportJobStatus(datasetId, job.job_id);
+    options?.onProgress?.(job);
+  }
+
+  if (job.status === "failed") {
+    throw new Error(job.error || "Failed to export dataset ZIP.");
+  }
+  if (!job.download_url) {
+    throw new Error("Export completed without a download URL.");
+  }
+  await downloadExportJobZip(datasetId, job.download_url);
+}
+
+export function getDatasetEventsUrl(datasetId: string): string {
+  return `${API_BASE_URL}/api/datasets/${encodeURIComponent(datasetId)}/events`;
 }
 
 export function getVideoStreamUrl(streamPath: string): string {

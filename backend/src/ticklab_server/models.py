@@ -133,6 +133,7 @@ class EpisodeSummary(BaseModel):
     id: str
     dataset_id: str
     sort_key: str = ""
+    version: int = 1
     display_order: int
     episode_index: int
     length: int
@@ -190,6 +191,7 @@ class ResolvedDatasetEpisodeItem(BaseModel):
 
     id: str
     sort_key: str = ""
+    version: int = 1
     display_order: int
     episode_index: int
     length: int
@@ -235,6 +237,7 @@ class PaginatedDatasetEpisodesResponse(BaseModel):
     offset: int
     limit: int
     has_more: bool
+    next_cursor: str | None = None
     episodes: list[EpisodeSummary] = Field(default_factory=list)
     initial_episode_detail: CuratedEpisodeDetail | None = None
 
@@ -274,6 +277,7 @@ class CuratedEpisodeDetail(BaseModel):
     id: str
     dataset_id: str
     sort_key: str = ""
+    version: int = 1
     display_order: int
     episode_index: int
     robot_type: str | None = None
@@ -304,6 +308,7 @@ class EpisodeStatusResult(BaseModel):
     id: str
     dataset_id: str
     episode_index: int
+    version: int = 1
     is_deleted: bool
     history: EditHistoryState | None = None
 
@@ -313,36 +318,42 @@ class TrimEpisodeRequest(BaseModel):
 
     start_frame: int = Field(ge=0)
     end_frame: int = Field(ge=0)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class UpdateTaskRequest(BaseModel):
     """Updated natural-language task instruction for a curated episode."""
 
     task_text: str
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class SplitEpisodeRequest(BaseModel):
     """Zero-based logical frame index where the second part begins."""
 
     split_at_frame: int = Field(ge=1)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class MergeEpisodesRequest(BaseModel):
     """Ordered list of 2+ curated episode IDs to concatenate into one episode."""
 
     episode_ids: list[str] = Field(min_length=2)
+    expected_versions: dict[str, int] | None = None
 
 
 class ReorderClipsRequest(BaseModel):
     """Permutation of current clip indices ``[0..N-1]``."""
 
     clip_indices: list[int] = Field(min_length=1)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class UnmergeClipRequest(BaseModel):
     """Zero-based clip index to extract into its own curated episode."""
 
     clip_index: int = Field(ge=0)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class EditMutationResult(BaseModel):
@@ -381,3 +392,26 @@ class ScanResult(BaseModel):
     episodes_indexed: int
     dataset_ids: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
+
+
+class ExportJobCreateRequest(BaseModel):
+    """Optional configuration for asynchronous sharded dataset export."""
+
+    episodes_per_shard: int | None = Field(default=None, ge=1, le=10000)
+
+
+class ExportJobStatus(BaseModel):
+    """Progress and download status of a background sharded dataset export job."""
+
+    job_id: str
+    dataset_id: str
+    status: Literal["queued", "running", "completed", "failed"]
+    stage: str
+    progress_percent: int = Field(ge=0, le=100)
+    processed_episodes: int = 0
+    total_episodes: int = 0
+    total_shards: int = 0
+    download_url: str | None = None
+    error: str | None = None
+    created_at: str
+    updated_at: str
