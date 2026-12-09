@@ -44,6 +44,7 @@ interface HeaderBarProps {
   autoPlay: boolean;
   authSession: AuthSession;
   isLoggingOut?: boolean;
+  logoutError?: string;
   onSelectDataset: (datasetId: string) => void;
   onRescan: () => void;
   onUndo: () => void;
@@ -87,6 +88,7 @@ function HeaderBarInner({
   autoPlay,
   authSession,
   isLoggingOut = false,
+  logoutError = "",
   onSelectDataset,
   onRescan,
   onUndo,
@@ -388,6 +390,15 @@ function HeaderBarInner({
                   ))}
                 </select>
               </label>
+
+              {logoutError && (
+                <p
+                  role="alert"
+                  className="rounded border border-rose-200 bg-rose-50 px-2 py-1.5 text-xs text-rose-700"
+                >
+                  {logoutError}
+                </p>
+              )}
 
               <Button
                 type="button"
