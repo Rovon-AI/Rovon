@@ -11,6 +11,7 @@ import type {
 } from "@/types/ticklab";
 
 export const DEFAULT_FPS = 30;
+export const DEFAULT_PREVIEW_FRAME_MAX_WIDTH = 640;
 // Small offset lands browser media decoders cleanly inside the target frame boundary.
 export const FRAME_SEEK_EPSILON_S = 0.001;
 // Guard keeps video currentTime inside [from_timestamp, to_timestamp) of a concatenated MP4.
@@ -37,6 +38,24 @@ export function buildVersionedStreamUrl(streamPath: string, cacheVersion: number
   }
   const separator = baseUrl.includes("?") ? "&" : "?";
   return `${baseUrl}${separator}v=${cacheVersion}`;
+}
+
+export function buildPreviewFrameUrl(
+  streamPath: string,
+  timestampSeconds: number,
+  cacheVersion: number,
+  maxWidth: number = DEFAULT_PREVIEW_FRAME_MAX_WIDTH,
+): string {
+  const baseUrl = getVideoStreamUrl(streamPath).split("?")[0].replace(/\/+$/, "");
+  const safeTs = Number.isFinite(timestampSeconds) && timestampSeconds > 0 ? timestampSeconds : 0;
+  const params = new URLSearchParams({
+    t: safeTs.toFixed(3),
+    w: String(Math.round(maxWidth)),
+  });
+  if (cacheVersion > 0) {
+    params.set("v", String(cacheVersion));
+  }
+  return `${baseUrl}/frame?${params.toString()}`;
 }
 
 export function applyAutoplayVideoAttributes(video: HTMLVideoElement): void {
