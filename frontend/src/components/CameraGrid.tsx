@@ -11,6 +11,11 @@ import {
   VIDEO_READY_STATE_METADATA,
 } from "@/lib/clipPlayback";
 import type { PlaybackStore } from "@/lib/playbackStore";
+import {
+  SPRITE_TILE_HEIGHT,
+  SPRITE_TILE_WIDTH,
+  type SpritePreviewStore,
+} from "@/lib/spritePreviewStore";
 import type { CameraInfo, ResolvedClip } from "@/types/ticklab";
 
 interface CameraGridProps {
@@ -21,6 +26,7 @@ interface CameraGridProps {
   isWaitingForSyncBarrier: boolean;
   cacheVersion: number;
   playbackStore: PlaybackStore;
+  spritePreviewStore?: SpritePreviewStore;
 }
 
 interface CameraVideoTileProps {
@@ -30,6 +36,7 @@ interface CameraVideoTileProps {
   previewTimestamp: number;
   cacheVersion: number;
   playbackStore: PlaybackStore;
+  spritePreviewStore?: SpritePreviewStore;
 }
 
 const SKELETON_PLACEHOLDER_COUNT = 2;
@@ -61,9 +68,11 @@ const CameraVideoTile = memo(function CameraVideoTile({
   previewTimestamp,
   cacheVersion,
   playbackStore,
+  spritePreviewStore,
 }: CameraVideoTileProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const scrubCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pendingSeekTimeRef = useRef<number | null>(null);
   const currentStreamUrlRef = useRef<string>(streamUrl);
   currentStreamUrlRef.current = streamUrl;
@@ -106,10 +115,11 @@ const CameraVideoTile = memo(function CameraVideoTile({
       Math.abs(video.currentTime - previewTimestampRef.current) <= SEEK_SYNC_TOLERANCE_S
     ) {
       setIsVideoReadyForClip(true);
+      spritePreviewStore?.hideCameraScrubCanvas(cameraInfo.key);
       return;
     }
     setIsVideoReadyForClip(false);
-  }, [streamUrl, previewFrameUrl]);
+  }, [cameraInfo.key, streamUrl, previewFrameUrl, spritePreviewStore]);
 
   useEffect(() => {
     if (!previewFrameUrl) {
@@ -145,6 +155,17 @@ const CameraVideoTile = memo(function CameraVideoTile({
     };
   }, [cameraInfo.key, playbackStore, requestCoalescedSeek]);
 
+  useEffect(() => {
+    const canvas = scrubCanvasRef.current;
+    if (!canvas || !spritePreviewStore) {
+      return;
+    }
+    spritePreviewStore.registerCanvas(cameraInfo.key, canvas);
+    return () => {
+      spritePreviewStore.unregisterCanvas(cameraInfo.key, canvas);
+    };
+  }, [cameraInfo.key, spritePreviewStore]);
+
   // Only swap video.src and reload when crossing to a different physical MP4 shard;
   // episodes inside the same shard reuse the live decoder via coalesced currentTime seeks.
   useEffect(() => {
@@ -154,6 +175,7 @@ const CameraVideoTile = memo(function CameraVideoTile({
     }
     if (!streamUrl) {
       pendingSeekTimeRef.current = null;
+      spritePreviewStore?.hideCameraScrubCanvas(cameraInfo.key);
       if (video.hasAttribute("src")) {
         video.pause();
         video.removeAttribute("src");
@@ -204,6 +226,7 @@ const CameraVideoTile = memo(function CameraVideoTile({
       (!video.paused || Math.abs(video.currentTime - previewTimestampRef.current) <= 0.15)
     ) {
       setIsVideoReadyForClip(true);
+      spritePreviewStore?.hideCameraScrubCanvas(cameraInfo.key);
     }
   };
 
@@ -263,6 +286,15 @@ const CameraVideoTile = memo(function CameraVideoTile({
             }`}
           />
         )}
+
+        {/* Zero-rerender direct canvas controlled by SpritePreviewStore during fast arrow-key scrubbing. */}
+        <canvas
+          ref={scrubCanvasRef}
+          width={SPRITE_TILE_WIDTH}
+          height={SPRITE_TILE_HEIGHT}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain opacity-0"
+        />
       </div>
     </div>
   );
@@ -276,6 +308,7 @@ export const CameraGrid = memo(function CameraGrid({
   isWaitingForSyncBarrier,
   cacheVersion,
   playbackStore,
+  spritePreviewStore,
 }: CameraGridProps) {
   if (isLoadingMetadata) {
     return (
@@ -342,6 +375,7 @@ export const CameraGrid = memo(function CameraGrid({
               previewTimestamp={previewTimestamp}
               cacheVersion={cacheVersion}
               playbackStore={playbackStore}
+              spritePreviewStore={spritePreviewStore}
             />
           );
         })}
