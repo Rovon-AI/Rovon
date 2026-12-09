@@ -21,7 +21,7 @@ FRAME_CACHE_CAPACITY = 256
 MAX_DECODE_FRAMES_PER_PREVIEW = 300
 FRAME_TIMESTAMP_TOLERANCE_S = 0.002
 
-_FrameCacheKey = tuple[str, int, int, float, int]
+_FrameCacheKey = tuple[str, int, int, float, int, bool]
 _cache_lock = threading.Lock()
 _frame_cache: OrderedDict[_FrameCacheKey, bytes] = OrderedDict()
 
@@ -40,8 +40,18 @@ def _clamp_max_width(max_width: int) -> int:
     return max(MIN_FRAME_MAX_WIDTH, min(MAX_FRAME_MAX_WIDTH, int(max_width)))
 
 
-def _decode_closest_frame(container: Any, stream: Any, safe_ts: float) -> Any | None:
-    """Seek near ``safe_ts`` and return the closest decoded frame, falling back to frame 0."""
+def _decode_closest_frame(
+    container: Any,
+    stream: Any,
+    safe_ts: float,
+    *,
+    fast: bool = False,
+) -> Any | None:
+    """Seek near ``safe_ts`` and return the closest decoded frame (or first keyframe if ``fast``)."""
+    if fast:
+        # Skip P/B frames so AV1 / long-GOP streams decode only the nearest keyframe in O(1).
+        stream.codec_context.skip_frame = "NONKEY"
+
     if safe_ts > 0.0 and stream.time_base is not None:
         seek_pts = max(0, int(round(safe_ts / float(stream.time_base))))
         container.seek(seek_pts, any_frame=False, backward=True, stream=stream)
@@ -51,6 +61,8 @@ def _decode_closest_frame(container: Any, stream: Any, safe_ts: float) -> Any | 
     for frame in container.decode(video=0):
         decoded_count += 1
         selected_frame = frame
+        if fast:
+            return frame
         frame_time = float(frame.time) if frame.time is not None else 0.0
         if frame_time >= safe_ts - FRAME_TIMESTAMP_TOLERANCE_S:
             return frame
@@ -65,7 +77,7 @@ def _decode_closest_frame(container: Any, stream: Any, safe_ts: float) -> Any | 
     return selected_frame
 
 
-def _encode_frame_jpeg(frame: Any, safe_width: int) -> bytes:
+def _encode_frame_jpeg(frame: Any, safe_width: int, *, fast: bool = False) -> bytes:
     """Convert one decoded PyAV VideoFrame into an optionally downscaled JPEG payload."""
     img = frame.to_image()
     if img.mode != "RGB":
@@ -77,7 +89,7 @@ def _encode_frame_jpeg(frame: Any, safe_width: int) -> bytes:
         img = img.resize((safe_width, scaled_height), Image.Resampling.BILINEAR)
 
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=FRAME_JPEG_QUALITY, optimize=True)
+    img.save(buf, format="JPEG", quality=FRAME_JPEG_QUALITY, optimize=not fast)
     return buf.getvalue()
 
 
@@ -85,6 +97,8 @@ def extract_video_frame_jpeg(
     video_path: Path,
     timestamp_s: float = 0.0,
     max_width: int = DEFAULT_FRAME_MAX_WIDTH,
+    *,
+    fast: bool = False,
 ) -> bytes:
     """Decode one video frame near ``timestamp_s`` and return a cached JPEG byte string."""
     safe_ts = _normalize_timestamp(timestamp_s)
@@ -101,6 +115,7 @@ def extract_video_frame_jpeg(
         stat_result.st_size,
         round(safe_ts, 3),
         safe_width,
+        bool(fast),
     )
     with _cache_lock:
         cached = _frame_cache.get(cache_key)
@@ -118,10 +133,10 @@ def extract_video_frame_jpeg(
             raise VideoFrameExtractionError(f"No video stream found in '{video_path.name}'.")
         stream = container.streams.video[0]
         stream.codec_context.thread_type = "AUTO"
-        frame = _decode_closest_frame(container, stream, safe_ts)
+        frame = _decode_closest_frame(container, stream, safe_ts, fast=fast)
         if frame is None:
             raise VideoFrameExtractionError(f"Video shard '{video_path.name}' contains no decodable frames.")
-        jpeg_bytes = _encode_frame_jpeg(frame, safe_width)
+        jpeg_bytes = _encode_frame_jpeg(frame, safe_width, fast=fast)
     except VideoFrameExtractionError:
         raise
     except (av.AVError, OSError, ValueError) as exc:

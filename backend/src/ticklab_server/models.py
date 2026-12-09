@@ -145,6 +145,8 @@ class EpisodeSummary(BaseModel):
     is_trimmed: bool = False
     is_merged: bool = False
     is_edited: bool = False
+    preview_source_episode_index: int | None = None
+    preview_start_frame: int = 0
 
 
 class ParquetColumnInfo(BaseModel):
