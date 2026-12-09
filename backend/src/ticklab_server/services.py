@@ -48,6 +48,7 @@ from .models import (
     WorkspaceBootstrapResponse,
 )
 from .scanner import resolve_video_rel_path
+from .video_sprites import SPRITE_BLOCK_SIZE, SpriteSlotSpec
 
 PREVIEW_ROW_LIMIT = 10
 PREVIEW_CACHE_CAPACITY = 128
@@ -221,6 +222,15 @@ def _build_episode_summary(
     is_trimmed, is_merged, is_edited = _compute_episode_curation_flags(
         ce.clips, ce.task_text, source_by_id
     )
+    first_src_episode_index: int | None = None
+    first_start_frame = 0
+    if ce.clips:
+        first_clip = ce.clips[0]
+        first_src_ep = source_by_id.get(str(first_clip["source_episode_id"]))
+        if first_src_ep is not None:
+            first_src_episode_index = int(first_src_ep.episode_index)
+        first_start_frame = max(0, int(first_clip["start_frame"]))
+
     return EpisodeSummary(
         id=str(ce.id),
         dataset_id=ce.dataset_id,
@@ -237,6 +247,8 @@ def _build_episode_summary(
         is_trimmed=is_trimmed,
         is_merged=is_merged,
         is_edited=is_edited,
+        preview_source_episode_index=first_src_episode_index,
+        preview_start_frame=first_start_frame,
     )
 
 
@@ -1425,3 +1437,111 @@ def resolve_dataset_video_path(
     if not candidate.is_relative_to(dataset_root) or not candidate.is_file():
         return None
     return candidate
+
+
+def resolve_episode_first_frame_target(
+    episode_id: str,
+    camera_key: str,
+    session: Session | None = None,
+) -> tuple[Path, float] | None:
+    """Resolve the physical MP4 shard path and first-frame timestamp for a curated or source episode."""
+    with session_scope(session) as db:
+        source_ep: Episode | None = None
+        start_frame = 0
+        try:
+            curated_uuid = parse_curated_id(episode_id)
+            ce = db.get(CuratedEpisode, curated_uuid)
+            if ce is not None and ce.clips:
+                first_clip = ce.clips[0]
+                start_frame = max(0, int(first_clip["start_frame"]))
+                source_ep = db.scalar(
+                    select(Episode)
+                    .options(joinedload(Episode.dataset))
+                    .where(Episode.id == str(first_clip["source_episode_id"]))
+                )
+        except EditNotFoundError:
+            source_ep = db.scalar(
+                select(Episode)
+                .options(joinedload(Episode.dataset))
+                .where(Episode.id == episode_id)
+            )
+
+        if source_ep is None:
+            return None
+        dataset_root_path = source_ep.dataset.root_path
+        fps = int(source_ep.dataset.fps) if int(source_ep.dataset.fps) > 0 else 30
+        video_segments_json = source_ep.video_segments_json
+
+    segments: list[dict[str, Any]] = json.loads(video_segments_json)
+    matched = next((seg for seg in segments if str(seg["camera_key"]) == camera_key), None)
+    if matched is None:
+        return None
+
+    try:
+        dataset_root = resolve_dataset_root(dataset_root_path)
+    except ValueError:
+        return None
+
+    candidate = (dataset_root / str(matched["relative_path"])).resolve()
+    if not candidate.is_relative_to(dataset_root) or not candidate.is_file():
+        return None
+
+    target_ts = max(0.0, float(matched["from_timestamp"]) + start_frame / float(fps))
+    return candidate, target_ts
+
+
+def resolve_dataset_sprite_block_specs(
+    dataset_id: str,
+    camera_key: str,
+    block_index: int,
+    session: Session | None = None,
+) -> list[SpriteSlotSpec] | None:
+    """Resolve up to 100 Layer-1 source episode frame targets for one camera sprite sheet block."""
+    if block_index < 0:
+        return None
+
+    start_ep = block_index * SPRITE_BLOCK_SIZE
+    end_ep = start_ep + SPRITE_BLOCK_SIZE
+
+    with session_scope(session) as db:
+        dataset = db.get(Dataset, dataset_id)
+        if dataset is None:
+            return None
+        registered_cameras = json.loads(dataset.cameras_json)
+        if not any(str(cam.get("key")) == camera_key for cam in registered_cameras):
+            return None
+        root_path = dataset.root_path
+        ep_rows = list(
+            db.execute(
+                select(Episode.episode_index, Episode.video_segments_json)
+                .where(
+                    Episode.dataset_id == dataset_id,
+                    Episode.episode_index >= start_ep,
+                    Episode.episode_index < end_ep,
+                )
+                .order_by(Episode.episode_index.asc())
+            ).all()
+        )
+
+    try:
+        dataset_root = resolve_dataset_root(root_path)
+    except ValueError:
+        return None
+
+    specs: list[SpriteSlotSpec] = []
+    for ep_idx, video_segments_json in ep_rows:
+        segments: list[dict[str, Any]] = json.loads(str(video_segments_json))
+        matched = next((seg for seg in segments if str(seg["camera_key"]) == camera_key), None)
+        if matched is None:
+            continue
+        candidate = (dataset_root / str(matched["relative_path"])).resolve()
+        if not candidate.is_relative_to(dataset_root):
+            continue
+        specs.append(
+            SpriteSlotSpec(
+                slot=int(ep_idx) - start_ep,
+                video_path=candidate,
+                from_timestamp=max(0.0, float(matched["from_timestamp"])),
+            )
+        )
+    return specs

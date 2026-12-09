@@ -39,6 +39,7 @@ import {
 } from "@/lib/clipPlayback";
 import { LruCache } from "@/lib/lruCache";
 import { PlaybackStore } from "@/lib/playbackStore";
+import { SpritePreviewStore } from "@/lib/spritePreviewStore";
 import { useTickLabSettings } from "@/lib/settings";
 import { useIsDesktop } from "@/lib/useViewport";
 import type {
@@ -61,6 +62,7 @@ const SEARCH_DEBOUNCE_MS = 200;
 // Delay heavy <video> seeks, shard switches, and telemetry fetches during arrow-key long-press repeats.
 const EPISODE_NAV_DEBOUNCE_MS = 80;
 const PREFETCH_NEIGHBOR_OFFSETS = [-1, 1, 2] as const;
+const SPRITE_WARM_DELAY_MS = 250;
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -224,6 +226,12 @@ export default function TickLabWorkspacePage() {
   const playbackStore = useMemo(() => new PlaybackStore(), []);
   const playbackStoreRef = useRef<PlaybackStore>(playbackStore);
   playbackStoreRef.current = playbackStore;
+  const spritePreviewStore = useMemo(() => new SpritePreviewStore(), []);
+
+  const selectedDatasetIdRef = useRef<string>("");
+  selectedDatasetIdRef.current = selectedDatasetId;
+  const datasetCamerasRef = useRef<CameraInfo[]>([]);
+  datasetCamerasRef.current = datasetCameras;
 
   const pendingMediaTimerRef = useRef<number | null>(null);
   const pendingFallbackAbortRef = useRef<AbortController | null>(null);
@@ -273,9 +281,29 @@ export default function TickLabWorkspacePage() {
     return () => {
       clearPendingNavigation();
       loadMoreAbortRef.current?.abort();
+      spritePreviewStore.destroy();
       playbackStore.destroy();
     };
-  }, [clearPendingNavigation, playbackStore]);
+  }, [clearPendingNavigation, playbackStore, spritePreviewStore]);
+
+  // Deferred background warming of 100-episode WebP sprite sheets without competing with initial LCP.
+  useEffect(() => {
+    if (!selectedDatasetId || datasetCameras.length === 0 || allEpisodes.length === 0) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      spritePreviewStore.warmBlocksForEpisodes(
+        selectedDatasetId,
+        datasetCameras,
+        allEpisodes,
+        scanRevision,
+        Math.max(2, Math.ceil(allEpisodes.length / 100)),
+      );
+    }, SPRITE_WARM_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [allEpisodes, datasetCameras, scanRevision, selectedDatasetId, spritePreviewStore]);
 
   useEffect(() => {
     playbackStore.setAutoPlayEnabled(settings.autoPlay);
@@ -411,11 +439,28 @@ export default function TickLabWorkspacePage() {
       setSelectedEpisodeId(episodeId);
 
       if (!episodeId) {
+        spritePreviewStore.clearAllScrubPreviews();
         episodeDetailRef.current = null;
         setEpisodeDetail(null);
         setCommittedMediaDetail(null);
         store.setEpisode(null);
         return;
+      }
+
+      if (options?.debounceMedia) {
+        const targetSummary =
+          visibleEpisodesRef.current.find((ep) => ep.id === episodeId) ??
+          allEpisodesRef.current.find((ep) => ep.id === episodeId);
+        if (targetSummary) {
+          spritePreviewStore.showScrubPreview(
+            selectedDatasetIdRef.current,
+            datasetCamerasRef.current,
+            targetSummary,
+            scanRevisionRef.current,
+          );
+        }
+      } else {
+        spritePreviewStore.clearAllScrubPreviews();
       }
 
       const commitResolvedDetail = (detail: EpisodeDetail) => {
@@ -478,7 +523,7 @@ export default function TickLabWorkspacePage() {
         loadFallback();
       }
     },
-    [clearPendingNavigation, scheduleNeighborPrefetch],
+    [clearPendingNavigation, scheduleNeighborPrefetch, spritePreviewStore],
   );
 
   const applyPagePayload = useCallback(
@@ -1730,6 +1775,7 @@ export default function TickLabWorkspacePage() {
             isWaitingForSyncBarrier={isWaitingForSyncBarrier}
             cacheVersion={scanRevision}
             playbackStore={playbackStore}
+            spritePreviewStore={spritePreviewStore}
           />
 
           <TelemetryGraph
