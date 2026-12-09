@@ -9,7 +9,7 @@ import os
 import tempfile
 import threading
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +28,10 @@ SPRITE_WEBP_QUALITY = 75
 SPRITE_WEBP_METHOD = 4
 SPRITE_JPEG_QUALITY = 78
 SPRITE_BG_RGB = (15, 23, 42)
+SPRITE_FORMAT_VERSION = "v2"
+MAX_FORWARD_DECODE_STEP_S = 4.0
+MAX_DECODE_FRAMES_PER_SPRITE_SLOT = 400
+FRAME_TIMESTAMP_TOLERANCE_S = 0.002
 
 _inflight_registry_lock = threading.Lock()
 _inflight_block_locks: dict[tuple[str, str, int], threading.Lock] = {}
@@ -84,6 +88,7 @@ def _get_block_lock(dataset_id: str, camera_key: str, block_index: int) -> threa
 def compute_sprite_fingerprint(slot_specs: Sequence[SpriteSlotSpec]) -> str:
     """Compute a deterministic content fingerprint across all slot MP4 shards and timestamps."""
     digest = hashlib.sha256()
+    digest.update(f"{SPRITE_FORMAT_VERSION}|".encode("utf-8"))
     for spec in sorted(slot_specs, key=lambda item: item.slot):
         try:
             st = spec.video_path.stat()
@@ -99,35 +104,96 @@ def compute_sprite_fingerprint(slot_specs: Sequence[SpriteSlotSpec]) -> str:
     return digest.hexdigest()[:16]
 
 
-def _extract_keyframe_image(container: Any, stream: Any, safe_ts: float) -> Image.Image | None:
-    """Seek near ``safe_ts`` using ``NONKEY`` skipping and decode one PIL RGB thumbnail."""
+def _video_frame_to_rgb(frame: Any) -> Image.Image | None:
     try:
-        if safe_ts > 0.0 and stream.time_base is not None:
-            seek_pts = max(0, int(round(safe_ts / float(stream.time_base))))
-            container.seek(seek_pts, any_frame=False, backward=True, stream=stream)
-        else:
-            container.seek(0, any_frame=False, backward=True, stream=stream)
-
-        decoded: Any | None = None
-        for frame in container.decode(video=0):
-            decoded = frame
-            break
-
-        if decoded is None and safe_ts > 0.0:
-            container.seek(0, any_frame=False, backward=True, stream=stream)
-            for frame in container.decode(video=0):
-                decoded = frame
-                break
+        img = frame.to_image()
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        return img
     except (av.AVError, OSError, ValueError):
         return None
 
-    if decoded is None:
-        return None
 
-    img = decoded.to_image()
-    if img.mode != "RGB":
-        img = img.convert("RGB")
-    return img
+def _extract_slot_frames_from_container(
+    container: Any,
+    stream: Any,
+    sorted_specs: Sequence[SpriteSlotSpec],
+) -> Iterator[tuple[SpriteSlotSpec, Image.Image]]:
+    """Extract timestamp-accurate PIL frames sequentially or via keyframe seek for sorted slots.
+
+    Why sequential-when-close: consecutive LeRobot episodes sharing a long GOP avoid redundant
+    backward seeks while still landing on each episode's true start frame instead of the same IDR.
+    """
+    frame_iter = container.decode(video=0)
+    last_frame: Any | None = None
+    last_time: float | None = None
+
+    for spec in sorted_specs:
+        safe_ts = _normalize_timestamp(spec.from_timestamp)
+        if (
+            last_frame is not None
+            and last_time is not None
+            and abs(last_time - safe_ts) <= FRAME_TIMESTAMP_TOLERANCE_S
+        ):
+            img = _video_frame_to_rgb(last_frame)
+            if img is not None:
+                yield spec, img
+            continue
+
+        need_seek = (
+            last_time is None
+            or safe_ts < last_time - FRAME_TIMESTAMP_TOLERANCE_S
+            or (safe_ts - last_time) > MAX_FORWARD_DECODE_STEP_S
+        )
+        if need_seek:
+            try:
+                if safe_ts > 0.0 and stream.time_base is not None:
+                    start_pts = int(stream.start_time) if stream.start_time is not None else 0
+                    seek_pts = max(0, start_pts + int(round(safe_ts / float(stream.time_base))))
+                    container.seek(seek_pts, any_frame=False, backward=True, stream=stream)
+                else:
+                    container.seek(0, any_frame=False, backward=True, stream=stream)
+                frame_iter = container.decode(video=0)
+            except (av.AVError, OSError, ValueError):
+                continue
+            last_frame = None
+            last_time = None
+
+        selected: Any | None = None
+        decoded_count = 0
+        try:
+            while decoded_count < MAX_DECODE_FRAMES_PER_SPRITE_SLOT:
+                frame = next(frame_iter)
+                decoded_count += 1
+                frame_time = float(frame.time) if frame.time is not None else 0.0
+                last_frame = frame
+                last_time = frame_time
+                selected = frame
+                if frame_time >= safe_ts - FRAME_TIMESTAMP_TOLERANCE_S:
+                    break
+        except StopIteration:
+            pass
+        except (av.AVError, OSError, ValueError):
+            selected = None
+
+        if selected is None and last_frame is not None:
+            selected = last_frame
+
+        if selected is None and safe_ts > 0.0:
+            try:
+                container.seek(0, any_frame=False, backward=True, stream=stream)
+                frame_iter = container.decode(video=0)
+                selected = next(frame_iter, None)
+                if selected is not None:
+                    last_frame = selected
+                    last_time = float(selected.time) if selected.time is not None else 0.0
+            except (av.AVError, OSError, ValueError):
+                selected = None
+
+        if selected is not None:
+            img = _video_frame_to_rgb(selected)
+            if img is not None:
+                yield spec, img
 
 
 def _render_sprite_sheet_bytes(
@@ -135,7 +201,7 @@ def _render_sprite_sheet_bytes(
     rows: int,
     ext: str,
 ) -> bytes:
-    """Open each distinct MP4 shard once, sample keyframe tiles, and encode a sprite sheet."""
+    """Open each distinct MP4 shard once, decode slot start frames, and encode a sprite sheet."""
     canvas_width = SPRITE_COLUMNS * SPRITE_TILE_WIDTH
     canvas_height = rows * SPRITE_TILE_HEIGHT
     canvas = Image.new("RGB", (canvas_width, canvas_height), SPRITE_BG_RGB)
@@ -158,14 +224,9 @@ def _render_sprite_sheet_bytes(
                 continue
             stream = container.streams.video[0]
             stream.codec_context.thread_type = "AUTO"
-            stream.codec_context.skip_frame = "NONKEY"
 
-            for spec in sorted(specs, key=lambda item: item.from_timestamp):
-                img = _extract_keyframe_image(
-                    container, stream, _normalize_timestamp(spec.from_timestamp)
-                )
-                if img is None:
-                    continue
+            sorted_specs = sorted(specs, key=lambda item: item.from_timestamp)
+            for spec, img in _extract_slot_frames_from_container(container, stream, sorted_specs):
                 fitted = ImageOps.contain(
                     img,
                     (SPRITE_TILE_WIDTH, SPRITE_TILE_HEIGHT),

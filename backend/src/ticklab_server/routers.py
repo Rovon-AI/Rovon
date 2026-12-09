@@ -89,10 +89,16 @@ from .services import (
     list_paginated_dataset_episodes,
     list_resolved_dataset_episodes,
     resolve_dataset_sprite_block_specs,
+    resolve_dataset_telemetry_block_specs,
     resolve_dataset_video_path,
     resolve_episode_first_frame_target,
     resolve_episode_video_path,
     set_episode_deleted,
+)
+from .telemetry_blocks import (
+    TelemetryBlockError,
+    compute_telemetry_block_fingerprint,
+    get_or_build_telemetry_block,
 )
 from .upload_stream import stream_multipart_zip_to_staging
 from .video_frame import (
@@ -1064,6 +1070,66 @@ async def get_dataset_camera_sprite(
             "X-TickLab-Sprite-Rows": str(sprite.rows),
             "X-TickLab-Sprite-Tile-Width": str(sprite.tile_width),
             "X-TickLab-Sprite-Tile-Height": str(sprite.tile_height),
+        },
+    )
+
+
+@router.get("/datasets/{dataset_id}/telemetry/blocks/{block_index}")
+async def get_dataset_telemetry_block(
+    dataset_id: str,
+    block_index: int,
+    request: Request,
+) -> Response:
+    """Serve a lazy-generated disk-cached TLB1 binary telemetry block for 100 episodes."""
+    if block_index < 0:
+        raise HTTPException(status_code=404, detail="Telemetry block index must be non-negative")
+
+    resolved = await _resolve_db_read(
+        request, resolve_dataset_telemetry_block_specs, dataset_id, block_index
+    )
+    if resolved is None or not resolved.slot_specs:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Telemetry block {block_index} not found for dataset '{dataset_id}'",
+        )
+
+    fingerprint = compute_telemetry_block_fingerprint(
+        resolved.slot_specs,
+        resolved.state_names,
+        resolved.action_names,
+        resolved.fps,
+    )
+    etag = f'"{fingerprint}"'
+    if request.headers.get("if-none-match", "").strip() == etag:
+        return Response(
+            status_code=304,
+            headers={"Cache-Control": "private, max-age=86400", "ETag": etag},
+        )
+
+    try:
+        block = await run_in_threadpool(
+            get_or_build_telemetry_block,
+            dataset_id,
+            block_index,
+            resolved.slot_specs,
+            resolved.state_names,
+            resolved.action_names,
+            resolved.fps,
+            fingerprint,
+        )
+    except TelemetryBlockError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return Response(
+        content=block.content,
+        media_type="application/octet-stream",
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "ETag": etag,
+            "X-TickLab-Telemetry-Slots": str(block.slot_count),
+            "X-TickLab-Telemetry-Samples": str(block.samples_per_slot),
+            "X-TickLab-Telemetry-State-Dim": str(block.state_dim),
+            "X-TickLab-Telemetry-Action-Dim": str(block.action_dim),
         },
     )
 

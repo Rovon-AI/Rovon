@@ -40,6 +40,7 @@ import {
 import { LruCache } from "@/lib/lruCache";
 import { PlaybackStore } from "@/lib/playbackStore";
 import { SpritePreviewStore } from "@/lib/spritePreviewStore";
+import { TelemetryBlockStore } from "@/lib/telemetryBlockStore";
 import { useTickLabSettings } from "@/lib/settings";
 import { useIsDesktop } from "@/lib/useViewport";
 import type {
@@ -62,7 +63,8 @@ const SEARCH_DEBOUNCE_MS = 200;
 // Delay heavy <video> seeks, shard switches, and telemetry fetches during arrow-key long-press repeats.
 const EPISODE_NAV_DEBOUNCE_MS = 80;
 const PREFETCH_NEIGHBOR_OFFSETS = [-1, 1, 2] as const;
-const SPRITE_WARM_DELAY_MS = 250;
+const SPRITE_WARM_DELAY_MS = 50;
+const TELEMETRY_WARM_DELAY_MS = 120;
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -227,6 +229,7 @@ export default function TickLabWorkspacePage() {
   const playbackStoreRef = useRef<PlaybackStore>(playbackStore);
   playbackStoreRef.current = playbackStore;
   const spritePreviewStore = useMemo(() => new SpritePreviewStore(), []);
+  const telemetryBlockStore = useMemo(() => new TelemetryBlockStore(), []);
 
   const selectedDatasetIdRef = useRef<string>("");
   selectedDatasetIdRef.current = selectedDatasetId;
@@ -243,6 +246,8 @@ export default function TickLabWorkspacePage() {
   );
   const episodeDetailRef = useRef<EpisodeDetail | null>(null);
   episodeDetailRef.current = episodeDetail;
+  const committedMediaDetailRef = useRef<EpisodeDetail | null>(null);
+  committedMediaDetailRef.current = committedMediaDetail;
   const selectedEpisodeIdRef = useRef<string>("");
   selectedEpisodeIdRef.current = selectedEpisodeId;
   const scanRevisionRef = useRef<number>(0);
@@ -282,9 +287,10 @@ export default function TickLabWorkspacePage() {
       clearPendingNavigation();
       loadMoreAbortRef.current?.abort();
       spritePreviewStore.destroy();
+      telemetryBlockStore.destroy();
       playbackStore.destroy();
     };
-  }, [clearPendingNavigation, playbackStore, spritePreviewStore]);
+  }, [clearPendingNavigation, playbackStore, spritePreviewStore, telemetryBlockStore]);
 
   // Deferred background warming of 100-episode WebP sprite sheets without competing with initial LCP.
   useEffect(() => {
@@ -297,13 +303,31 @@ export default function TickLabWorkspacePage() {
         datasetCameras,
         allEpisodes,
         scanRevision,
-        Math.max(2, Math.ceil(allEpisodes.length / 100)),
+        2,
       );
     }, SPRITE_WARM_DELAY_MS);
     return () => {
       window.clearTimeout(timer);
     };
   }, [allEpisodes, datasetCameras, scanRevision, selectedDatasetId, spritePreviewStore]);
+
+  // Deferred background warming of 100-episode TLB1 binary telemetry blocks for instant graph scrubbing.
+  useEffect(() => {
+    if (!selectedDatasetId || allEpisodes.length === 0) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      telemetryBlockStore.warmBlocksForEpisodes(
+        selectedDatasetId,
+        allEpisodes,
+        scanRevision,
+        2,
+      );
+    }, TELEMETRY_WARM_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [allEpisodes, scanRevision, selectedDatasetId, telemetryBlockStore]);
 
   useEffect(() => {
     playbackStore.setAutoPlayEnabled(settings.autoPlay);
@@ -440,6 +464,7 @@ export default function TickLabWorkspacePage() {
 
       if (!episodeId) {
         spritePreviewStore.clearAllScrubPreviews();
+        telemetryBlockStore.clearScrubTelemetry();
         episodeDetailRef.current = null;
         setEpisodeDetail(null);
         setCommittedMediaDetail(null);
@@ -458,14 +483,32 @@ export default function TickLabWorkspacePage() {
             targetSummary,
             scanRevisionRef.current,
           );
+          telemetryBlockStore.showScrubTelemetry(
+            selectedDatasetIdRef.current,
+            targetSummary,
+            scanRevisionRef.current,
+          );
         }
       } else {
         spritePreviewStore.clearAllScrubPreviews();
+        telemetryBlockStore.clearScrubTelemetry();
       }
 
       const commitResolvedDetail = (detail: EpisodeDetail) => {
         if (selectedEpisodeIdRef.current !== detail.id) {
           return;
+        }
+        const prevMedia = committedMediaDetailRef.current;
+        const isSameMediaEpisode =
+          prevMedia !== null &&
+          prevMedia.id === detail.id &&
+          getClipsSignature(prevMedia.clips) === getClipsSignature(detail.clips);
+        if (isSameMediaEpisode) {
+          spritePreviewStore.clearAllScrubPreviews();
+          telemetryBlockStore.clearScrubTelemetry();
+        } else {
+          spritePreviewStore.endScrubbing();
+          telemetryBlockStore.endScrubbing();
         }
         episodeDetailRef.current = detail;
         setEpisodeDetail(detail);
@@ -523,7 +566,7 @@ export default function TickLabWorkspacePage() {
         loadFallback();
       }
     },
-    [clearPendingNavigation, scheduleNeighborPrefetch, spritePreviewStore],
+    [clearPendingNavigation, scheduleNeighborPrefetch, spritePreviewStore, telemetryBlockStore],
   );
 
   const applyPagePayload = useCallback(
@@ -1704,6 +1747,7 @@ export default function TickLabWorkspacePage() {
 
   const sharedInspectorProps = {
     episode: episodeDetail,
+    selectedSummary: selectedEpisodeSummary,
     playbackStore,
     isLoading: isLoadingDataset,
     isMutating: isMutatingEpisode,
@@ -1784,6 +1828,7 @@ export default function TickLabWorkspacePage() {
             totalFrames={committedMediaDetail?.length ?? 0}
             clipBoundaries={committedMediaDetail?.clip_boundaries ?? []}
             playbackStore={playbackStore}
+            telemetryBlockStore={telemetryBlockStore}
             visible={showTelemetryGraph}
           />
 

@@ -75,6 +75,10 @@ app.add_middleware(
         "X-TickLab-Sprite-Rows",
         "X-TickLab-Sprite-Tile-Width",
         "X-TickLab-Sprite-Tile-Height",
+        "X-TickLab-Telemetry-Slots",
+        "X-TickLab-Telemetry-Samples",
+        "X-TickLab-Telemetry-State-Dim",
+        "X-TickLab-Telemetry-Action-Dim",
     ],
 )
 
