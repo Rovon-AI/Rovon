@@ -66,7 +66,16 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Accept-Ranges", "Content-Range", "Content-Length", "ETag"],
+    expose_headers=[
+        "Accept-Ranges",
+        "Content-Range",
+        "Content-Length",
+        "ETag",
+        "X-TickLab-Sprite-Cols",
+        "X-TickLab-Sprite-Rows",
+        "X-TickLab-Sprite-Tile-Width",
+        "X-TickLab-Sprite-Tile-Height",
+    ],
 )
 
 app.include_router(router)
