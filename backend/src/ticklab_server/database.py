@@ -41,6 +41,7 @@ from sqlalchemy.orm import (
 from .order_key import generate_initial_keys
 
 DEFAULT_DATASETS_REL_PATH = Path("data") / "datasets"
+DEFAULT_CACHE_REL_PATH = Path("data") / ".ticklab_cache"
 
 _engine: Engine | None = None
 _engine_url: str | None = None
@@ -81,6 +82,11 @@ def _resolve_configured_path(env_var: str, default_relative: Path) -> Path:
 def get_datasets_dir() -> Path:
     """Return the runtime datasets root directory."""
     return _resolve_configured_path("TICKLAB_DATASETS_DIR", DEFAULT_DATASETS_REL_PATH)
+
+
+def get_cache_dir() -> Path:
+    """Return the runtime cache root directory for generated thumbnail sprites."""
+    return _resolve_configured_path("TICKLAB_CACHE_DIR", DEFAULT_CACHE_REL_PATH)
 
 
 def resolve_dataset_root(stored_root_path: str, datasets_dir: Path | None = None) -> Path:
