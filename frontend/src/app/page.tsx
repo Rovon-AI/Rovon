@@ -62,7 +62,7 @@ const SEARCH_DEBOUNCE_MS = 200;
 // Delay heavy <video> seeks, shard switches, and telemetry fetches during arrow-key long-press repeats.
 const EPISODE_NAV_DEBOUNCE_MS = 80;
 const PREFETCH_NEIGHBOR_OFFSETS = [-1, 1, 2] as const;
-const SPRITE_WARM_DELAY_MS = 250;
+const SPRITE_WARM_DELAY_MS = 50;
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -243,6 +243,8 @@ export default function TickLabWorkspacePage() {
   );
   const episodeDetailRef = useRef<EpisodeDetail | null>(null);
   episodeDetailRef.current = episodeDetail;
+  const committedMediaDetailRef = useRef<EpisodeDetail | null>(null);
+  committedMediaDetailRef.current = committedMediaDetail;
   const selectedEpisodeIdRef = useRef<string>("");
   selectedEpisodeIdRef.current = selectedEpisodeId;
   const scanRevisionRef = useRef<number>(0);
@@ -297,7 +299,7 @@ export default function TickLabWorkspacePage() {
         datasetCameras,
         allEpisodes,
         scanRevision,
-        Math.max(2, Math.ceil(allEpisodes.length / 100)),
+        2,
       );
     }, SPRITE_WARM_DELAY_MS);
     return () => {
@@ -466,6 +468,16 @@ export default function TickLabWorkspacePage() {
       const commitResolvedDetail = (detail: EpisodeDetail) => {
         if (selectedEpisodeIdRef.current !== detail.id) {
           return;
+        }
+        const prevMedia = committedMediaDetailRef.current;
+        const isSameMediaEpisode =
+          prevMedia !== null &&
+          prevMedia.id === detail.id &&
+          getClipsSignature(prevMedia.clips) === getClipsSignature(detail.clips);
+        if (isSameMediaEpisode) {
+          spritePreviewStore.clearAllScrubPreviews();
+        } else {
+          spritePreviewStore.endScrubbing();
         }
         episodeDetailRef.current = detail;
         setEpisodeDetail(detail);
