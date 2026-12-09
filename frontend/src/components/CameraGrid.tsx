@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { API_BASE_URL } from "@/lib/api";
 import {
   computeCameraGridLayout,
   computeScrubCanvasSize,
@@ -312,6 +313,7 @@ function CameraVideoTileInner({
         {/* Why preload="metadata": avoids competing multi-camera full-shard downloads at startup so LCP renders first. */}
         <video
           ref={videoRef}
+          crossOrigin={API_BASE_URL ? "use-credentials" : undefined}
           preload="metadata"
           playsInline
           muted
@@ -329,6 +331,7 @@ function CameraVideoTileInner({
             ref={imgRef}
             src={previewFrameUrl}
             alt={`${cameraInfo.label || cameraInfo.key} frame preview`}
+            crossOrigin={API_BASE_URL ? "use-credentials" : undefined}
             decoding="async"
             onLoad={() => {
               setLoadedPreviewUrl(previewFrameUrl);

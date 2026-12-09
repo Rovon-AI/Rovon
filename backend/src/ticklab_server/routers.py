@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
+from .auth import require_authenticated_user
 from .database import Dataset, get_db, session_scope
 from .editor import (
     EditConflictError,
@@ -114,7 +115,11 @@ from .video_sprites import (
     get_or_build_sprite_sheet,
 )
 
-router = APIRouter(prefix="/api", tags=["ticklab"])
+router = APIRouter(
+    prefix="/api",
+    tags=["ticklab"],
+    dependencies=[Depends(require_authenticated_user)],
+)
 
 DISCONNECT_POLL_INTERVAL_S = 0.25
 CLIENT_CLOSED_REQUEST_STATUS = 499

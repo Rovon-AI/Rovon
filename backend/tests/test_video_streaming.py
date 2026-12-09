@@ -118,6 +118,7 @@ class TestVideoStreamingEndpoints(PostgreSQLTransactionTestCase):
         )
         self.env_patch.start()
         scan_datasets(datasets_dir=self.datasets_dir, session=self.db)
+        self.authenticate_test_user()
 
         status, _, body = self.request("GET", f"/api/datasets/{self.dataset_id}/episodes")
         self.assertEqual(status, 200)

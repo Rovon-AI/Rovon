@@ -183,6 +183,7 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
             {"TICKLAB_DATASETS_DIR": str(self.datasets_dir)},
         )
         self.env_patch.start()
+        self.authenticate_test_user()
 
     def tearDown(self) -> None:
         self.env_patch.stop()
@@ -201,7 +202,12 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
         _build_zip_from_dir(src_ds, nested_zip, wrap_top_folder="wrapped_ds")
         headers, body = _encode_multipart_upload(nested_zip.read_bytes(), "ignored_name.zip")
         st_nested, _, res_nested = asyncio.run(
-            asgi_request("POST", "/api/datasets/import", headers=headers, body=body)
+            asgi_request(
+                "POST",
+                "/api/datasets/import",
+                headers={**self.auth_headers, **headers},
+                body=body,
+            )
         )
         self.assertEqual(st_nested, 200)
         self.assertEqual(json.loads(res_nested)["dataset_id"], "wrapped_ds")
@@ -210,7 +216,12 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
 
         # Duplicate target ID must return 409 Conflict and leave no staging dir behind.
         st_dup, _, _ = asyncio.run(
-            asgi_request("POST", "/api/datasets/import", headers=headers, body=body)
+            asgi_request(
+                "POST",
+                "/api/datasets/import",
+                headers={**self.auth_headers, **headers},
+                body=body,
+            )
         )
         self.assertEqual(st_dup, 409)
         self._assert_no_staging_leftovers()
@@ -222,7 +233,12 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
             root_zip.read_bytes(), "root_level.zip", dataset_name="root_custom_ds"
         )
         st_root, _, res_root = asyncio.run(
-            asgi_request("POST", "/api/datasets/import", headers=headers2, body=body2)
+            asgi_request(
+                "POST",
+                "/api/datasets/import",
+                headers={**self.auth_headers, **headers2},
+                body=body2,
+            )
         )
         self.assertEqual(st_root, 200)
         self.assertEqual(json.loads(res_root)["dataset_id"], "root_custom_ds")
@@ -234,7 +250,12 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
             zf.writestr("../escape.txt", "bad")
         headers_evil, body_evil = _encode_multipart_upload(evil_zip.read_bytes(), "evil.zip")
         st_evil, _, _ = asyncio.run(
-            asgi_request("POST", "/api/datasets/import", headers=headers_evil, body=body_evil)
+            asgi_request(
+                "POST",
+                "/api/datasets/import",
+                headers={**self.auth_headers, **headers_evil},
+                body=body_evil,
+            )
         )
         self.assertEqual(st_evil, 400)
         self._assert_no_staging_leftovers()
@@ -323,7 +344,12 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
         _build_zip_from_dir(src_ds, zip_file, wrap_top_folder="only_imported")
         headers, body = _encode_multipart_upload(zip_file.read_bytes(), "only_imported.zip")
         st_ok, _, _ = asyncio.run(
-            asgi_request("POST", "/api/datasets/import", headers=headers, body=body)
+            asgi_request(
+                "POST",
+                "/api/datasets/import",
+                headers={**self.auth_headers, **headers},
+                body=body,
+            )
         )
         self.assertEqual(st_ok, 200)
         self._assert_no_staging_leftovers()
@@ -346,7 +372,10 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
             asgi_request(
                 "POST",
                 "/api/datasets/import",
-                headers={"content-type": f"multipart/form-data; boundary={boundary}"},
+                headers={
+                    **self.auth_headers,
+                    "content-type": f"multipart/form-data; boundary={boundary}",
+                },
                 body=no_file_body,
             )
         )
@@ -358,7 +387,7 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
             asgi_request(
                 "POST",
                 "/api/datasets/import",
-                headers={"content-type": "application/octet-stream"},
+                headers={**self.auth_headers, "content-type": "application/octet-stream"},
                 body=b"PK\x03\x04",
             )
         )
