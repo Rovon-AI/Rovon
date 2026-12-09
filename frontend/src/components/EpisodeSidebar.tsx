@@ -79,21 +79,33 @@ function EpisodeRowInner({
 
   return (
     <div
-      className={`flex h-[58px] items-start gap-2.5 border-b border-l-2 border-b-slate-100 px-3 py-2 transition-colors ${rowStyle}`}
+      onClick={() => onSelectEpisode(episode.id)}
+      className={`flex h-[58px] cursor-pointer select-none items-stretch border-b border-l-2 border-b-slate-100 transition-colors ${rowStyle}`}
     >
-      <div className="pt-0.5">
-        <Checkbox
-          checked={isCheckedForMerge}
-          disabled={isMutating}
-          aria-label={`Select episode ${episode.episode_index} for merge`}
-          onCheckedChange={() => onToggleMergeId(episode.id)}
-        />
+      <div
+        onClick={(event) => event.stopPropagation()}
+        className="flex shrink-0 items-start pt-1.5 pl-1.5"
+      >
+        <label
+          title="Select for merge"
+          className="flex cursor-pointer select-none items-center justify-center rounded p-1.5 hover:bg-slate-200/50"
+        >
+          <Checkbox
+            checked={isCheckedForMerge}
+            disabled={isMutating}
+            aria-label={`Select episode ${episode.episode_index} for merge`}
+            onCheckedChange={() => onToggleMergeId(episode.id)}
+          />
+        </label>
       </div>
 
       <button
         type="button"
-        onClick={() => onSelectEpisode(episode.id)}
-        className="min-w-0 flex-1 cursor-pointer text-left"
+        onClick={(event) => {
+          event.stopPropagation();
+          onSelectEpisode(episode.id);
+        }}
+        className="flex h-full min-w-0 flex-1 cursor-pointer select-none flex-col justify-center py-2 pr-3 pl-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
       >
         <span className="flex items-center justify-between gap-1.5">
           <span className="flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden">
@@ -320,7 +332,7 @@ function EpisodeSidebarInner({
         </div>
       )}
       {/* Top Import / Export actions */}
-      <div className="grid grid-cols-2 gap-2 border-b border-slate-200 p-3">
+      <div className="grid select-none grid-cols-2 gap-2 border-b border-slate-200 p-3">
         <Button
           variant="outline"
           size="sm"
@@ -370,7 +382,7 @@ function EpisodeSidebarInner({
             className="h-8 border-slate-200 bg-slate-50 pl-8 pr-2 text-xs text-slate-900 placeholder:text-slate-400 focus-visible:bg-white"
           />
         </div>
-        <div className="mt-2 font-mono text-xs tabular-nums text-slate-500">
+        <div className="mt-2 select-none font-mono text-xs tabular-nums text-slate-500">
           {formatEpisodeStatsLabel(totalMatchingCount, showDeleted ? deletedCount : 0)}
         </div>
       </div>
@@ -379,7 +391,7 @@ function EpisodeSidebarInner({
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto [scrollbar-gutter:stable]"
+        className="flex-1 select-none overflow-y-auto [scrollbar-gutter:stable]"
       >
         {isLoadingEpisodes ? (
           <div className="px-4 py-6 text-center text-xs text-slate-500">
@@ -426,7 +438,7 @@ function EpisodeSidebarInner({
 
       {/* Compact Merge bar when 2+ episodes are checked */}
       {selectedMergeIds.length >= 2 && (
-        <div className="flex items-center gap-1.5 border-t border-slate-200 bg-slate-50 p-2.5">
+        <div className="flex select-none items-center gap-1.5 border-t border-slate-200 bg-slate-50 p-2.5">
           <Button
             size="sm"
             disabled={isMutating}
