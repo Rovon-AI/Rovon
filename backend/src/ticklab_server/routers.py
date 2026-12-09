@@ -93,6 +93,13 @@ from .services import (
     set_episode_deleted,
 )
 from .upload_stream import stream_multipart_zip_to_staging
+from .video_frame import (
+    DEFAULT_FRAME_MAX_WIDTH,
+    MAX_FRAME_MAX_WIDTH,
+    MIN_FRAME_MAX_WIDTH,
+    VideoFrameExtractionError,
+    extract_video_frame_jpeg,
+)
 
 router = APIRouter(prefix="/api", tags=["ticklab"])
 
@@ -876,6 +883,88 @@ def _build_video_stream_response(video_path: Path, request: Request) -> Response
             },
         )
     return file_response
+
+
+def _resolve_dataset_video_path_with_override(
+    override: Callable[[], object],
+    dataset_id: str,
+    camera_key: str,
+    chunk_index: int,
+    file_index: int,
+) -> Path | None:
+    """Resolve a physical video path through a test ``get_db`` override and close its savepoint."""
+    db_gen = override()  # type: ignore[operator]
+    session = next(db_gen)  # type: ignore[arg-type]
+    try:
+        result = resolve_dataset_video_path(
+            dataset_id, camera_key, chunk_index, file_index, session=session
+        )
+    except BaseException as exc:
+        try:
+            db_gen.throw(exc)  # type: ignore[attr-defined]
+        except StopIteration:
+            pass
+        raise
+    else:
+        try:
+            next(db_gen)  # type: ignore[arg-type]
+        except StopIteration:
+            pass
+        return result
+
+
+@router.get("/datasets/{dataset_id}/videos/{camera_key}/{chunk_index}/{file_index}/frame")
+async def get_dataset_video_frame(
+    dataset_id: str,
+    camera_key: str,
+    chunk_index: int,
+    file_index: int,
+    request: Request,
+    t: float = Query(default=0.0, ge=0.0),
+    w: int = Query(default=DEFAULT_FRAME_MAX_WIDTH, ge=MIN_FRAME_MAX_WIDTH, le=MAX_FRAME_MAX_WIDTH),
+) -> Response:
+    """Serve a fast still-frame JPEG preview near timestamp ``t`` while the MP4 stream buffers."""
+    override = request.app.dependency_overrides.get(get_db)
+    if override is None:
+        video_path = await run_in_threadpool(
+            resolve_dataset_video_path, dataset_id, camera_key, chunk_index, file_index
+        )
+    else:
+        video_path = _resolve_dataset_video_path_with_override(
+            override, dataset_id, camera_key, chunk_index, file_index
+        )
+
+    if video_path is None or not video_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                f"Video stream not found for dataset '{dataset_id}' camera '{camera_key}' "
+                f"(chunk {chunk_index}, file {file_index})"
+            ),
+        )
+
+    try:
+        stat_result = video_path.stat()
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="Video shard file is unavailable") from exc
+
+    etag = f'"{stat_result.st_mtime_ns:x}-{stat_result.st_size:x}-{round(t, 3):.3f}-{w}"'
+    if request.headers.get("if-none-match", "").strip() == etag:
+        return Response(
+            status_code=304,
+            headers={"Cache-Control": "private, max-age=3600", "ETag": etag},
+        )
+
+    try:
+        jpeg_bytes = await run_in_threadpool(extract_video_frame_jpeg, video_path, t, w)
+    except VideoFrameExtractionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return Response(
+        content=jpeg_bytes,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=3600", "ETag": etag},
+    )
 
 
 @router.api_route(

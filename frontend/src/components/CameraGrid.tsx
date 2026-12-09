@@ -1,9 +1,10 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { memo, useCallback, useEffect, useRef } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   applyAutoplayVideoAttributes,
+  buildPreviewFrameUrl,
   buildVersionedStreamUrl,
   SEEK_SYNC_TOLERANCE_S,
   VIDEO_READY_STATE_CURRENT_DATA,
@@ -25,6 +26,8 @@ interface CameraGridProps {
 interface CameraVideoTileProps {
   cameraInfo: CameraInfo;
   streamUrl: string;
+  previewFrameUrl: string;
+  previewTimestamp: number;
   cacheVersion: number;
   playbackStore: PlaybackStore;
 }
@@ -54,13 +57,21 @@ function formatResolution(width: number | null, height: number | null): string {
 const CameraVideoTile = memo(function CameraVideoTile({
   cameraInfo,
   streamUrl,
+  previewFrameUrl,
+  previewTimestamp,
   cacheVersion,
   playbackStore,
 }: CameraVideoTileProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const pendingSeekTimeRef = useRef<number | null>(null);
   const currentStreamUrlRef = useRef<string>(streamUrl);
   currentStreamUrlRef.current = streamUrl;
+  const previewTimestampRef = useRef<number>(previewTimestamp);
+  previewTimestampRef.current = previewTimestamp;
+
+  const [isVideoReadyForClip, setIsVideoReadyForClip] = useState<boolean>(false);
+  const [loadedPreviewUrl, setLoadedPreviewUrl] = useState<string>("");
 
   const requestCoalescedSeek = useCallback((targetTime: number) => {
     const video = videoRef.current;
@@ -79,6 +90,37 @@ const CameraVideoTile = memo(function CameraVideoTile({
     pendingSeekTimeRef.current = null;
     video.currentTime = targetTime;
   }, []);
+
+  useEffect(() => {
+    if (!streamUrl) {
+      setIsVideoReadyForClip(false);
+      return;
+    }
+    const video = videoRef.current;
+    if (
+      video &&
+      video.getAttribute("src") === streamUrl &&
+      video.readyState >= VIDEO_READY_STATE_CURRENT_DATA &&
+      !video.seeking &&
+      pendingSeekTimeRef.current === null &&
+      Math.abs(video.currentTime - previewTimestampRef.current) <= SEEK_SYNC_TOLERANCE_S
+    ) {
+      setIsVideoReadyForClip(true);
+      return;
+    }
+    setIsVideoReadyForClip(false);
+  }, [streamUrl, previewFrameUrl]);
+
+  useEffect(() => {
+    if (!previewFrameUrl) {
+      setLoadedPreviewUrl("");
+      return;
+    }
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoadedPreviewUrl(previewFrameUrl);
+    }
+  }, [previewFrameUrl]);
 
   // Register this fixed per-camera <video> element once for the lifetime of the dataset.
   useEffect(() => {
@@ -148,8 +190,20 @@ const CameraVideoTile = memo(function CameraVideoTile({
 
   const notifyReady = () => {
     const url = currentStreamUrlRef.current;
+    const video = videoRef.current;
     if (url) {
       playbackStore.handleCameraReady(cameraInfo.key, url);
+    }
+    if (
+      video &&
+      url &&
+      video.getAttribute("src") === url &&
+      video.readyState >= VIDEO_READY_STATE_CURRENT_DATA &&
+      !video.seeking &&
+      pendingSeekTimeRef.current === null &&
+      (!video.paused || Math.abs(video.currentTime - previewTimestampRef.current) <= 0.15)
+    ) {
+      setIsVideoReadyForClip(true);
     }
   };
 
@@ -190,9 +244,25 @@ const CameraVideoTile = memo(function CameraVideoTile({
           onLoadedMetadata={handleLoadedMetadata}
           onLoadedData={notifyReady}
           onCanPlay={notifyReady}
+          onPlaying={notifyReady}
           onSeeked={handleSeeked}
           className="h-full w-full object-contain"
         />
+
+        {/* Instant still-frame JPEG overlay shown until the MP4 decoder seeks to the active clip frame. */}
+        {previewFrameUrl && !isVideoReadyForClip && (
+          <img
+            ref={imgRef}
+            src={previewFrameUrl}
+            alt={`${cameraInfo.label || cameraInfo.key} frame preview`}
+            decoding="async"
+            onLoad={() => setLoadedPreviewUrl(previewFrameUrl)}
+            onError={() => setLoadedPreviewUrl("")}
+            className={`pointer-events-none absolute inset-0 h-full w-full object-contain transition-opacity duration-150 ${
+              loadedPreviewUrl === previewFrameUrl ? "opacity-100" : "opacity-0"
+            }`}
+          />
+        )}
       </div>
     </div>
   );
@@ -259,11 +329,17 @@ export const CameraGrid = memo(function CameraGrid({
           const streamUrl = activeCam
             ? buildVersionedStreamUrl(activeCam.stream_url, cacheVersion)
             : "";
+          const previewTimestamp = activeCam ? activeCam.from_timestamp : 0;
+          const previewFrameUrl = activeCam
+            ? buildPreviewFrameUrl(activeCam.stream_url, previewTimestamp, cacheVersion)
+            : "";
           return (
             <CameraVideoTile
               key={`${datasetId}:${camInfo.key}`}
               cameraInfo={camInfo}
               streamUrl={streamUrl}
+              previewFrameUrl={previewFrameUrl}
+              previewTimestamp={previewTimestamp}
               cacheVersion={cacheVersion}
               playbackStore={playbackStore}
             />
