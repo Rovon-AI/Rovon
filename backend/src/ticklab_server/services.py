@@ -48,6 +48,7 @@ from .models import (
     WorkspaceBootstrapResponse,
 )
 from .scanner import resolve_video_rel_path
+from .telemetry_blocks import TELEMETRY_BLOCK_SIZE, TelemetrySlotSpec
 from .video_sprites import SPRITE_BLOCK_SIZE, SpriteSlotSpec
 
 PREVIEW_ROW_LIMIT = 10
@@ -1545,3 +1546,74 @@ def resolve_dataset_sprite_block_specs(
             )
         )
     return specs
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedTelemetryBlockInput:
+    """Resolved Layer-1 Parquet shard slots and axis metadata for one telemetry block."""
+
+    slot_specs: list[TelemetrySlotSpec]
+    state_names: list[str]
+    action_names: list[str]
+    fps: int
+
+
+def resolve_dataset_telemetry_block_specs(
+    dataset_id: str,
+    block_index: int,
+    session: Session | None = None,
+) -> ResolvedTelemetryBlockInput | None:
+    """Resolve up to 100 Layer-1 source episodes for a dataset's binary telemetry block."""
+    if block_index < 0:
+        return None
+
+    start_ep = block_index * TELEMETRY_BLOCK_SIZE
+    end_ep = start_ep + TELEMETRY_BLOCK_SIZE
+
+    with session_scope(session) as db:
+        dataset = db.get(Dataset, dataset_id)
+        if dataset is None:
+            return None
+        root_path = dataset.root_path
+        fps = int(dataset.fps) if int(dataset.fps) > 0 else 30
+        state_info = _parse_axis_info(dataset.state_info_json)
+        action_info = _parse_axis_info(dataset.action_info_json)
+        ep_rows = list(
+            db.execute(
+                select(Episode.episode_index, Episode.data_relative_path, Episode.length)
+                .where(
+                    Episode.dataset_id == dataset_id,
+                    Episode.episode_index >= start_ep,
+                    Episode.episode_index < end_ep,
+                )
+                .order_by(Episode.episode_index.asc())
+            ).all()
+        )
+
+    try:
+        dataset_root = resolve_dataset_root(root_path)
+    except ValueError:
+        return None
+
+    slot_specs: list[TelemetrySlotSpec] = []
+    for ep_idx, data_rel_path, length in ep_rows:
+        candidate = (dataset_root / str(data_rel_path)).resolve()
+        if not candidate.is_relative_to(dataset_root):
+            continue
+        slot_specs.append(
+            TelemetrySlotSpec(
+                slot=int(ep_idx) - start_ep,
+                episode_index=int(ep_idx),
+                parquet_path=candidate,
+                length=max(0, int(length)),
+            )
+        )
+
+    state_names = list(state_info.axis_names) if state_info is not None else []
+    action_names = list(action_info.axis_names) if action_info is not None else []
+    return ResolvedTelemetryBlockInput(
+        slot_specs=slot_specs,
+        state_names=state_names,
+        action_names=action_names,
+        fps=fps,
+    )
