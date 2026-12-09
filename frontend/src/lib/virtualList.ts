@@ -58,3 +58,13 @@ export function computeScrollTargetForIndex(
   }
   return null;
 }
+
+/**
+ * Compute the scrollTop offset that places `index` flush at the top edge of the list.
+ */
+export function computePinnedTopScrollOffset(index: number, rowHeight: number): number {
+  if (index <= 0 || rowHeight <= 0) {
+    return 0;
+  }
+  return index * rowHeight;
+}

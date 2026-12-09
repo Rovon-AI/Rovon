@@ -16,9 +16,11 @@ DEFAULT_FRAME_MAX_WIDTH = 640
 MIN_FRAME_MAX_WIDTH = 160
 MAX_FRAME_MAX_WIDTH = 1280
 FRAME_JPEG_QUALITY = 80
+FAST_FRAME_JPEG_QUALITY = 70
 FRAME_CACHE_CAPACITY = 256
 # Why bounded decode loop: prevents a corrupt or missing-timestamp stream from burning CPU.
 MAX_DECODE_FRAMES_PER_PREVIEW = 300
+FAST_MAX_DECODE_FRAMES = 180
 FRAME_TIMESTAMP_TOLERANCE_S = 0.002
 
 _FrameCacheKey = tuple[str, int, int, float, int, bool]
@@ -47,26 +49,22 @@ def _decode_closest_frame(
     *,
     fast: bool = False,
 ) -> Any | None:
-    """Seek near ``safe_ts`` and return the closest decoded frame (or first keyframe if ``fast``)."""
-    if fast:
-        # Skip P/B frames so AV1 / long-GOP streams decode only the nearest keyframe in O(1).
-        stream.codec_context.skip_frame = "NONKEY"
-
+    """Seek near ``safe_ts`` and advance to the timestamp-accurate frame."""
     if safe_ts > 0.0 and stream.time_base is not None:
-        seek_pts = max(0, int(round(safe_ts / float(stream.time_base))))
+        start_pts = int(stream.start_time) if stream.start_time is not None else 0
+        seek_pts = max(0, start_pts + int(round(safe_ts / float(stream.time_base))))
         container.seek(seek_pts, any_frame=False, backward=True, stream=stream)
 
+    max_decode = FAST_MAX_DECODE_FRAMES if fast else MAX_DECODE_FRAMES_PER_PREVIEW
     selected_frame: Any | None = None
     decoded_count = 0
     for frame in container.decode(video=0):
         decoded_count += 1
         selected_frame = frame
-        if fast:
-            return frame
         frame_time = float(frame.time) if frame.time is not None else 0.0
         if frame_time >= safe_ts - FRAME_TIMESTAMP_TOLERANCE_S:
             return frame
-        if decoded_count >= MAX_DECODE_FRAMES_PER_PREVIEW:
+        if decoded_count >= max_decode:
             return frame
 
     # If seeking past EOF yielded zero frames, retry from the start of the shard.
@@ -89,7 +87,8 @@ def _encode_frame_jpeg(frame: Any, safe_width: int, *, fast: bool = False) -> by
         img = img.resize((safe_width, scaled_height), Image.Resampling.BILINEAR)
 
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=FRAME_JPEG_QUALITY, optimize=not fast)
+    quality = FAST_FRAME_JPEG_QUALITY if fast else FRAME_JPEG_QUALITY
+    img.save(buf, format="JPEG", quality=quality, optimize=not fast)
     return buf.getvalue()
 
 

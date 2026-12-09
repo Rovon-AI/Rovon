@@ -1,12 +1,12 @@
 "use client";
 
 import { Download, GitMerge, Loader2, Search, Upload, X } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { computeScrollTargetForIndex, computeVirtualWindow } from "@/lib/virtualList";
+import { computePinnedTopScrollOffset, computeVirtualWindow } from "@/lib/virtualList";
 import type { EpisodeSummary } from "@/types/ticklab";
 
 const EPISODE_ROW_HEIGHT_PX = 58;
@@ -14,6 +14,7 @@ const VIRTUAL_OVERSCAN_ROWS = 8;
 const LOAD_MORE_THRESHOLD_ROWS = 40;
 // Why fixed SSR fallback: ensures deterministic initial render before post-mount ResizeObserver runs.
 const DEFAULT_VIEWPORT_HEIGHT_PX = 600;
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 interface EpisodeSidebarProps {
   episodes: EpisodeSummary[];
@@ -72,7 +73,7 @@ function EpisodeRowInner({
   onToggleMergeId,
 }: EpisodeRowProps) {
   const rowStyle = isSelected
-    ? "border-l-blue-600 bg-blue-50/80 text-blue-700"
+    ? "border-l-blue-600 bg-blue-50 text-blue-700"
     : episode.is_deleted
       ? "border-l-transparent bg-slate-50 text-slate-400 opacity-65 hover:bg-slate-100"
       : "border-l-transparent bg-white text-slate-900 hover:bg-slate-100";
@@ -80,7 +81,7 @@ function EpisodeRowInner({
   return (
     <div
       onClick={() => onSelectEpisode(episode.id)}
-      className={`flex h-[58px] cursor-pointer select-none items-stretch border-b border-l-2 border-b-slate-100 transition-colors ${rowStyle}`}
+      className={`flex h-[58px] cursor-pointer select-none items-stretch border-b border-l-2 border-b-slate-100 ${rowStyle}`}
     >
       <div
         onClick={(event) => event.stopPropagation()}
@@ -205,8 +206,6 @@ function EpisodeSidebarInner({
     () => (showDeleted ? episodes : episodes.filter((ep) => !ep.is_deleted)),
     [episodes, showDeleted],
   );
-  const visibleEpisodesRef = useRef<EpisodeSummary[]>(visibleEpisodes);
-  visibleEpisodesRef.current = visibleEpisodes;
 
   useEffect(() => {
     const container = scrollContainerRef.current;
@@ -271,6 +270,18 @@ function EpisodeSidebarInner({
     [visibleEpisodes, virtualWindow.startIndex, virtualWindow.endIndex],
   );
 
+  const selectedIndex = useMemo(
+    () => (selectedEpisodeId ? visibleEpisodes.findIndex((ep) => ep.id === selectedEpisodeId) : -1),
+    [visibleEpisodes, selectedEpisodeId],
+  );
+  const selectedEpisode = selectedIndex >= 0 ? visibleEpisodes[selectedIndex] : null;
+  const bottomSlackPx =
+    visibleEpisodes.length > 0 ? Math.max(0, viewportHeight - EPISODE_ROW_HEIGHT_PX) : 0;
+  const isSelectedScrolledOut =
+    selectedIndex >= 0 &&
+    (selectedIndex * EPISODE_ROW_HEIGHT_PX < scrollTop - 2 ||
+      (selectedIndex + 1) * EPISODE_ROW_HEIGHT_PX > scrollTop + viewportHeight + 2);
+
   useEffect(() => {
     if (
       hasMore &&
@@ -290,26 +301,38 @@ function EpisodeSidebarInner({
     visibleEpisodes.length,
   ]);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const container = scrollContainerRef.current;
-    if (!container || !selectedEpisodeId) {
+    if (!container || selectedIndex < 0 || isLoadingEpisodes) {
       return;
     }
-    const idx = visibleEpisodesRef.current.findIndex((ep) => ep.id === selectedEpisodeId);
-    if (idx < 0) {
-      return;
+    if (scrollRafRef.current !== null && typeof window !== "undefined") {
+      window.cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = null;
     }
-    const targetTop = computeScrollTargetForIndex(
-      idx,
-      container.scrollTop,
-      container.clientHeight || viewportHeight,
-      EPISODE_ROW_HEIGHT_PX,
-    );
-    if (targetTop !== null) {
+    const targetTop = computePinnedTopScrollOffset(selectedIndex, EPISODE_ROW_HEIGHT_PX);
+    if (Math.abs(container.scrollTop - targetTop) > 1) {
       container.scrollTop = targetTop;
-      setScrollTop(targetTop);
     }
-  }, [selectedEpisodeId, viewportHeight]);
+    setScrollTop((prev) => (prev === targetTop ? prev : targetTop));
+  }, [selectedIndex, viewportHeight, isLoadingEpisodes]);
+
+  const handlePinnedRowClick = useCallback(
+    (episodeId: string) => {
+      const container = scrollContainerRef.current;
+      if (container && selectedIndex >= 0) {
+        if (scrollRafRef.current !== null && typeof window !== "undefined") {
+          window.cancelAnimationFrame(scrollRafRef.current);
+          scrollRafRef.current = null;
+        }
+        const targetTop = computePinnedTopScrollOffset(selectedIndex, EPISODE_ROW_HEIGHT_PX);
+        container.scrollTop = targetTop;
+        setScrollTop(targetTop);
+      }
+      onSelectEpisode(episodeId);
+    },
+    [onSelectEpisode, selectedIndex],
+  );
 
   return (
     <aside
@@ -387,46 +410,62 @@ function EpisodeSidebarInner({
         </div>
       </div>
 
-      {/* Virtualized episode list */}
-      <div
-        ref={scrollContainerRef}
-        onScroll={handleScroll}
-        className="flex-1 select-none overflow-y-auto [scrollbar-gutter:stable]"
-      >
-        {isLoadingEpisodes ? (
-          <div className="px-4 py-6 text-center text-xs text-slate-500">
-            Loading...
-          </div>
-        ) : visibleEpisodes.length === 0 ? (
-          <div className="px-4 py-6 text-center text-xs text-slate-500">
-            No matching episodes
-          </div>
-        ) : (
-          <div
-            className="relative w-full"
-            style={{ height: `${virtualWindow.totalHeight}px` }}
-          >
-            {visibleRows.map((ep, offsetIdx) => {
-              const rowIdx = virtualWindow.startIndex + offsetIdx;
-              return (
-                <div
-                  key={ep.id}
-                  className="absolute inset-x-0 top-0"
-                  style={{ transform: `translateY(${rowIdx * EPISODE_ROW_HEIGHT_PX}px)` }}
-                >
-                  <EpisodeRow
-                    episode={ep}
-                    isSelected={ep.id === selectedEpisodeId}
-                    isCheckedForMerge={selectedMergeSet.has(ep.id)}
-                    isMutating={isMutating}
-                    onSelectEpisode={onSelectEpisode}
-                    onToggleMergeId={onToggleMergeId}
-                  />
+      {/* Virtualized episode list with selected row pinned to the top */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleScroll}
+          className="flex-1 select-none overflow-y-auto [scrollbar-gutter:stable]"
+        >
+          {isLoadingEpisodes ? (
+            <div className="px-4 py-6 text-center text-xs text-slate-500">
+              Loading...
+            </div>
+          ) : visibleEpisodes.length === 0 ? (
+            <div className="px-4 py-6 text-center text-xs text-slate-500">
+              No matching episodes
+            </div>
+          ) : (
+            <div
+              className="relative w-full"
+              style={{ height: `${virtualWindow.totalHeight + bottomSlackPx}px` }}
+            >
+              {selectedEpisode && isSelectedScrolledOut && (
+                <div className="sticky top-0 z-20 h-0 overflow-visible">
+                  <div className="shadow-xs">
+                    <EpisodeRow
+                      episode={selectedEpisode}
+                      isSelected
+                      isCheckedForMerge={selectedMergeSet.has(selectedEpisode.id)}
+                      isMutating={isMutating}
+                      onSelectEpisode={handlePinnedRowClick}
+                      onToggleMergeId={onToggleMergeId}
+                    />
+                  </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
+              )}
+              {visibleRows.map((ep, offsetIdx) => {
+                const rowIdx = virtualWindow.startIndex + offsetIdx;
+                return (
+                  <div
+                    key={ep.id}
+                    className="absolute inset-x-0 top-0"
+                    style={{ transform: `translateY(${rowIdx * EPISODE_ROW_HEIGHT_PX}px)` }}
+                  >
+                    <EpisodeRow
+                      episode={ep}
+                      isSelected={ep.id === selectedEpisodeId}
+                      isCheckedForMerge={selectedMergeSet.has(ep.id)}
+                      isMutating={isMutating}
+                      onSelectEpisode={onSelectEpisode}
+                      onToggleMergeId={onToggleMergeId}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {isLoadingMore && (
