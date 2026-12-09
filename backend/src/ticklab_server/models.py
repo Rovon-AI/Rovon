@@ -132,6 +132,7 @@ class EpisodeSummary(BaseModel):
 
     id: str
     dataset_id: str
+    sort_key: str = ""
     display_order: int
     episode_index: int
     length: int
@@ -188,6 +189,7 @@ class ResolvedDatasetEpisodeItem(BaseModel):
     """Pre-resolved curated episode entry returned in bulk for instant UI switching."""
 
     id: str
+    sort_key: str = ""
     display_order: int
     episode_index: int
     length: int
@@ -271,6 +273,7 @@ class CuratedEpisodeDetail(BaseModel):
 
     id: str
     dataset_id: str
+    sort_key: str = ""
     display_order: int
     episode_index: int
     robot_type: str | None = None

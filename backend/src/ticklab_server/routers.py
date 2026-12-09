@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 from typing import TypeVar
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -22,10 +22,12 @@ from starlette.types import Receive, Scope, Send
 
 from .database import get_db
 from .editor import (
+    EditConflictError,
     EditNotFoundError,
     EditValidationError,
     get_history_state,
     merge_episodes,
+    normalize_actor_id,
     redo_edit,
     reorder_episode_clips,
     reset_episode_trim,
@@ -91,7 +93,15 @@ router = APIRouter(prefix="/api", tags=["ticklab"])
 
 DISCONNECT_POLL_INTERVAL_S = 0.25
 CLIENT_CLOSED_REQUEST_STATUS = 499
+ACTOR_ID_HEADER = "X-TickLab-Actor-Id"
 _T = TypeVar("_T")
+
+
+def get_actor_id(
+    x_ticklab_actor_id: str | None = Header(default=None, alias=ACTOR_ID_HEADER),
+) -> str:
+    """Extract and normalize the per-client actor identifier for isolated Undo/Redo history."""
+    return normalize_actor_id(x_ticklab_actor_id)
 
 
 async def _watch_client_disconnect(
@@ -174,6 +184,7 @@ def get_bootstrap_workspace(
     dataset_id: str | None = Query(default=None),
     limit: int = Query(default=DEFAULT_EPISODE_PAGE_LIMIT, ge=1, le=MAX_EPISODE_PAGE_LIMIT),
     include_deleted: bool = Query(default=True),
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> WorkspaceBootstrapResponse:
     """Fetch datasets, initial episode page, and first episode playback metadata in one roundtrip."""
@@ -181,6 +192,7 @@ def get_bootstrap_workspace(
         dataset_id=dataset_id,
         limit=limit,
         include_deleted=include_deleted,
+        actor_id=actor_id,
         session=db,
     )
 
@@ -308,6 +320,7 @@ def get_paginated_dataset_episodes(
     q: str | None = Query(default=None, description="Optional filter on task text or episode index"),
     include_deleted: bool = Query(default=True),
     include_first_playback: bool = Query(default=False),
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> PaginatedDatasetEpisodesResponse:
     """Fetch a paginated slice of curated episodes with server-side filtering."""
@@ -318,6 +331,7 @@ def get_paginated_dataset_episodes(
         query=q,
         include_deleted=include_deleted,
         include_first_playback=include_first_playback,
+        actor_id=actor_id,
         session=db,
     )
     if payload is None:
@@ -331,10 +345,11 @@ def get_paginated_dataset_episodes(
 )
 def get_resolved_dataset_episodes(
     dataset_id: str,
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> ResolvedDatasetEpisodesResponse:
     """Fetch all curated episodes and clip coordinates for instant client switching."""
-    payload = list_resolved_dataset_episodes(dataset_id=dataset_id, session=db)
+    payload = list_resolved_dataset_episodes(dataset_id=dataset_id, actor_id=actor_id, session=db)
     if payload is None:
         raise HTTPException(status_code=404, detail=f"Dataset '{dataset_id}' not found")
     return payload
@@ -343,22 +358,28 @@ def get_resolved_dataset_episodes(
 @router.get("/datasets/{dataset_id}/history", response_model=EditHistoryState)
 def get_dataset_history(
     dataset_id: str,
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditHistoryState:
-    """Fetch Undo/Redo history availability for ``dataset_id``."""
+    """Fetch Undo/Redo history availability for ``dataset_id`` and the requesting actor."""
     try:
-        return get_history_state(dataset_id, session=db)
+        return get_history_state(dataset_id, actor_id=actor_id, session=db)
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-def _attach_episode_detail(result: EditMutationResult, db: Session) -> EditMutationResult:
+def _attach_episode_detail(
+    result: EditMutationResult,
+    db: Session,
+    actor_id: str,
+) -> EditMutationResult:
     """Populate ``episode_detail`` in-band without Parquet preview I/O for fast edit roundtrips."""
     if result.selected_episode_id:
         result.episode_detail = get_episode_detail(
             result.selected_episode_id,
             session=db,
             include_preview=False,
+            actor_id=actor_id,
         )
     return result
 
@@ -367,61 +388,82 @@ def _attach_episode_detail(result: EditMutationResult, db: Session) -> EditMutat
 def post_merge_episodes(
     dataset_id: str,
     payload: MergeEpisodesRequest,
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
     """Concatenate 2+ curated episodes into a single unified episode."""
     try:
         return _attach_episode_detail(
-            merge_episodes(dataset_id, payload.episode_ids, session=db), db
+            merge_episodes(dataset_id, payload.episode_ids, actor_id=actor_id, session=db),
+            db,
+            actor_id,
         )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EditConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/datasets/{dataset_id}/undo", response_model=EditMutationResult)
 def post_undo_edit(
     dataset_id: str,
     episode_id: str | None = Query(default=None),
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
-    """Undo the most recent curation operation for ``dataset_id``."""
+    """Undo the most recent curation operation for ``(dataset_id, actor_id)``."""
     try:
         return _attach_episode_detail(
-            undo_edit(dataset_id, preferred_episode_id=episode_id, session=db), db
+            undo_edit(dataset_id, preferred_episode_id=episode_id, actor_id=actor_id, session=db),
+            db,
+            actor_id,
         )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EditConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/datasets/{dataset_id}/redo", response_model=EditMutationResult)
 def post_redo_edit(
     dataset_id: str,
     episode_id: str | None = Query(default=None),
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
-    """Redo the next curation operation for ``dataset_id``."""
+    """Redo the next curation operation for ``(dataset_id, actor_id)``."""
     try:
         return _attach_episode_detail(
-            redo_edit(dataset_id, preferred_episode_id=episode_id, session=db), db
+            redo_edit(dataset_id, preferred_episode_id=episode_id, actor_id=actor_id, session=db),
+            db,
+            actor_id,
         )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EditConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/episodes/{episode_id}", response_model=CuratedEpisodeDetail)
 def get_episode(
     episode_id: str,
     include_preview: bool = Query(default=True),
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> CuratedEpisodeDetail:
     """Fetch curated episode metadata, resolved clips, optional Parquet preview, and history."""
-    detail = get_episode_detail(episode_id, session=db, include_preview=include_preview)
+    detail = get_episode_detail(
+        episode_id,
+        session=db,
+        include_preview=include_preview,
+        actor_id=actor_id,
+    )
     if detail is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
     return detail
@@ -455,108 +497,147 @@ def get_episode_telemetry_endpoint(
 def patch_trim_episode(
     episode_id: str,
     payload: TrimEpisodeRequest,
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
     """Trim a curated episode to inclusive ``[start_frame, end_frame]``."""
     try:
         return _attach_episode_detail(
-            trim_episode(episode_id, payload.start_frame, payload.end_frame, session=db), db
+            trim_episode(
+                episode_id,
+                payload.start_frame,
+                payload.end_frame,
+                actor_id=actor_id,
+                session=db,
+            ),
+            db,
+            actor_id,
         )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EditConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/episodes/{episode_id}/trim/reset", response_model=EditMutationResult)
 def post_reset_trim_episode(
     episode_id: str,
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
     """Restore each clip in a curated episode to its full underlying source length."""
     try:
-        return _attach_episode_detail(reset_episode_trim(episode_id, session=db), db)
+        return _attach_episode_detail(
+            reset_episode_trim(episode_id, actor_id=actor_id, session=db),
+            db,
+            actor_id,
+        )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EditConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.patch("/episodes/{episode_id}/task", response_model=EditMutationResult)
 def patch_update_episode_task(
     episode_id: str,
     payload: UpdateTaskRequest,
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
     """Update the natural-language task instruction for a curated episode."""
     try:
         return _attach_episode_detail(
-            update_episode_task(episode_id, payload.task_text, session=db), db
+            update_episode_task(episode_id, payload.task_text, actor_id=actor_id, session=db),
+            db,
+            actor_id,
         )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EditConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/episodes/{episode_id}/split", response_model=EditMutationResult)
 def post_split_episode(
     episode_id: str,
     payload: SplitEpisodeRequest,
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
     """Split a curated episode into two consecutive curated episodes at ``split_at_frame``."""
     try:
         return _attach_episode_detail(
-            split_episode(episode_id, payload.split_at_frame, session=db), db
+            split_episode(episode_id, payload.split_at_frame, actor_id=actor_id, session=db),
+            db,
+            actor_id,
         )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EditConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.patch("/episodes/{episode_id}/clips/reorder", response_model=EditMutationResult)
 def patch_reorder_episode_clips(
     episode_id: str,
     payload: ReorderClipsRequest,
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
     """Reorder clips inside a multi-clip curated episode."""
     try:
         return _attach_episode_detail(
-            reorder_episode_clips(episode_id, payload.clip_indices, session=db), db
+            reorder_episode_clips(episode_id, payload.clip_indices, actor_id=actor_id, session=db),
+            db,
+            actor_id,
         )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EditConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/episodes/{episode_id}/clips/unmerge", response_model=EditMutationResult)
 def post_unmerge_clip(
     episode_id: str,
     payload: UnmergeClipRequest,
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
     """Extract one clip from a merged episode into a standalone curated episode."""
     try:
         return _attach_episode_detail(
-            unmerge_clip(episode_id, payload.clip_index, session=db), db
+            unmerge_clip(episode_id, payload.clip_index, actor_id=actor_id, session=db),
+            db,
+            actor_id,
         )
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EditConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.delete("/episodes/{episode_id}", response_model=EpisodeStatusResult)
 def delete_episode(
     episode_id: str,
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EpisodeStatusResult:
     """Logically mark a curated episode as deleted (non-destructive; reversible via restore)."""
-    result = set_episode_deleted(episode_id, is_deleted=True, session=db)
+    result = set_episode_deleted(episode_id, is_deleted=True, actor_id=actor_id, session=db)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
     return result
@@ -565,10 +646,11 @@ def delete_episode(
 @router.post("/episodes/{episode_id}/restore", response_model=EpisodeStatusResult)
 def restore_episode(
     episode_id: str,
+    actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EpisodeStatusResult:
     """Restore a logically deleted curated episode (Undo)."""
-    result = set_episode_deleted(episode_id, is_deleted=False, session=db)
+    result = set_episode_deleted(episode_id, is_deleted=False, actor_id=actor_id, session=db)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Episode '{episode_id}' not found")
     return result

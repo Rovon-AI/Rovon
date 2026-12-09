@@ -18,8 +18,8 @@ Thank you for your interest in contributing to **TickLab**! Issues and Pull Requ
 1. **Reference-Separated LeRobot v3.0+ Loader**:
    - Do not add `lerobot` or `torch` as runtime dependencies. Read and write datasets directly via standard Parquet (`pyarrow` / `pandas`), MP4 (`av`), and JSON specifications.
 2. **Two-Layer Non-Destructive Curation on PostgreSQL**:
-   - Keep immutable source episode metadata (`episodes`) separate from user curation states (`curated_episodes` and `edit_history`). Re-scanning datasets must never overwrite existing curation edits.
-   - Because multiple developers share this codebase, if you modify existing database columns or constraints, ensure backward compatibility or document migration steps clearly (`create_all()` only creates missing tables).
+   - Keep immutable source episode metadata (`episodes`) separate from user curation states (`curated_episodes` and `edit_operations`). Re-scanning datasets must never overwrite existing curation edits.
+   - Because multiple developers share this codebase, if you modify existing database columns or constraints, ensure backward compatibility or document migration steps clearly (`init_db()` runs idempotent migrations for `curated_episodes.sort_key` and `edit_operations`; `create_all()` alone only creates missing tables).
 3. **Unidirectional Layer Dependencies**:
    - **Backend (`backend/src/ticklab_server/`)**: API router boundary → domain/use-case modules → persistence/schema models. Keep routers thin and avoid holding DB sessions during heavy file or media I/O.
    - **Frontend (`frontend/src/`)**: UI components → state/sync stores/API clients → type definitions. Keep high-frequency playback synchronization decoupled from React component state to avoid full-tree re-renders.

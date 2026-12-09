@@ -239,6 +239,7 @@ export function detailToEpisodeSummary(detail: EpisodeDetail): EpisodeSummary {
   return {
     id: detail.id,
     dataset_id: detail.dataset_id,
+    sort_key: detail.sort_key,
     display_order: detail.display_order,
     episode_index: detail.episode_index,
     length: detail.length,
@@ -332,6 +333,7 @@ export function hydrateResolvedDataset(payload: ResolvedDatasetEpisodesResponse)
     const detail: EpisodeDetail = {
       id: ep.id,
       dataset_id: payload.dataset_id,
+      sort_key: ep.sort_key,
       display_order: ep.display_order,
       episode_index: ep.episode_index,
       robot_type: payload.robot_type,
@@ -357,6 +359,7 @@ export function hydrateResolvedDataset(payload: ResolvedDatasetEpisodesResponse)
     summaries.push({
       id: ep.id,
       dataset_id: payload.dataset_id,
+      sort_key: ep.sort_key,
       display_order: ep.display_order,
       episode_index: ep.episode_index,
       length: ep.length,

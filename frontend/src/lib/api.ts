@@ -25,6 +25,44 @@ export const API_BASE_URL: string = (process.env.NEXT_PUBLIC_API_URL ?? "")
 // Why delay object URL revocation: browsers initiate Blob downloads asynchronously after link.click();
 // revoking immediately on the same tick can cancel downloads before the stream starts.
 const OBJECT_URL_REVOKE_DELAY_MS = 60_000;
+const ACTOR_ID_STORAGE_KEY = "ticklab.actor_id";
+const ACTOR_ID_HEADER = "X-TickLab-Actor-Id";
+
+let fallbackMemoryActorId: string | null = null;
+
+function generateActorUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const rand = () => Math.floor((1 + Math.random()) * 0x10000).toString(16).slice(1);
+  return `${rand()}${rand()}-${rand()}-${rand()}-${rand()}-${rand()}${rand()}${rand()}`;
+}
+
+/**
+ * Return a stable per-browser-tab actor identifier for isolated Undo/Redo history.
+ *
+ * Why sessionStorage: each tab gets an independent Undo/Redo stack even when multiple
+ * curators or browser tabs edit the same dataset concurrently, while staying SSR-safe.
+ */
+export function getClientActorId(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const existing = window.sessionStorage.getItem(ACTOR_ID_STORAGE_KEY);
+    if (existing && existing.trim().length > 0) {
+      return existing;
+    }
+    const created = generateActorUuid();
+    window.sessionStorage.setItem(ACTOR_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    if (!fallbackMemoryActorId) {
+      fallbackMemoryActorId = generateActorUuid();
+    }
+    return fallbackMemoryActorId;
+  }
+}
 
 async function parseErrorMessage(response: Response): Promise<string> {
   const raw = await response.text().catch(() => "");
@@ -50,8 +88,16 @@ export function isAbortError(error: unknown): boolean {
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (!headers.has(ACTOR_ID_HEADER)) {
+    const actorId = getClientActorId();
+    if (actorId) {
+      headers.set(ACTOR_ID_HEADER, actorId);
+    }
+  }
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
+    headers,
     cache: "no-store",
   });
 
