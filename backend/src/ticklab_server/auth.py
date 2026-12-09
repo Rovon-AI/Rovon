@@ -1,0 +1,674 @@
+"""Authentication, password hashing, session management, CSRF protection, and rate limiting."""
+
+from __future__ import annotations
+
+import base64
+from collections import deque
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+import hashlib
+import hmac
+import math
+import os
+import secrets
+import threading
+import time
+from urllib.parse import urlparse
+
+from fastapi import Depends, HTTPException, Request, Response, status
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload
+
+from .database import User, UserSession, get_db
+from .models import (
+    PASSWORD_MAX_LENGTH,
+    PASSWORD_MIN_LENGTH,
+    USERNAME_MAX_LENGTH,
+    USERNAME_MIN_LENGTH,
+    AuthConfigResponse,
+    AuthSessionResponse,
+    AuthUserResponse,
+)
+
+SESSION_COOKIE_NAME = "ticklab_session"
+DEV_NON_LOGINABLE_HASH = "!dev-account-no-password-login!"
+RESERVED_USERNAMES = frozenset({"dev", "guest", "system", "root", "admin", "anonymous"})
+
+SCRYPT_N = 16384
+SCRYPT_R = 8
+SCRYPT_P = 1
+SCRYPT_DKLEN = 32
+SCRYPT_MAXMEM = 33_554_432
+SALT_BYTES = 16
+
+DEFAULT_SESSION_TTL_HOURS = 168
+DEFAULT_DEV_SESSION_TTL_HOURS = 24
+LAST_SEEN_UPDATE_INTERVAL = timedelta(minutes=5)
+UNSAFE_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+DEFAULT_ALLOWED_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+)
+
+LOGIN_WINDOW_SECONDS = 300
+LOGIN_MAX_ATTEMPTS_PER_ACCOUNT = 10
+LOGIN_MAX_ATTEMPTS_PER_IP = 30
+REGISTER_WINDOW_SECONDS = 900
+REGISTER_MAX_ATTEMPTS_PER_IP = 10
+
+
+class AuthConflictError(ValueError):
+    """Raised when registering an already existing username."""
+
+
+class AuthValidationError(ValueError):
+    """Raised when an auth input violates business rules such as reserved usernames."""
+
+
+class AuthCredentialsError(PermissionError):
+    """Raised when login credentials are invalid or the account cannot sign in."""
+
+
+class AuthDisabledError(PermissionError):
+    """Raised when a requested auth flow (e.g. registration or dev mode) is disabled."""
+
+
+class AuthRateLimitError(PermissionError):
+    """Raised when a client exceeds login or registration rate limits."""
+
+    def __init__(self, retry_after_seconds: int) -> None:
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
+        super().__init__(
+            f"Too many authentication attempts. Please try again in {self.retry_after_seconds} seconds."
+        )
+
+
+@dataclass(frozen=True)
+class AuthenticatedContext:
+    """Authenticated user and active session attached to the current request."""
+
+    user: User
+    session: UserSession
+
+
+def _parse_bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    normalized = raw.strip().lower()
+    if normalized in ("1", "true", "yes", "on"):
+        return True
+    if normalized in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def _parse_int_env(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        parsed = int(raw.strip())
+    except ValueError:
+        return default
+    return max(minimum, min(maximum, parsed))
+
+
+def is_dev_auth_mode_enabled() -> bool:
+    """Return True only when ``TICKLAB_DEV_AUTH_MODE`` is explicitly enabled."""
+    return _parse_bool_env("TICKLAB_DEV_AUTH_MODE", False)
+
+
+def is_registration_enabled() -> bool:
+    """Return whether public account registration is enabled."""
+    return _parse_bool_env("TICKLAB_ALLOW_REGISTRATION", True)
+
+
+def get_session_ttl_hours(auth_mode: str) -> int:
+    """Return session lifetime in hours for password or dev auth mode."""
+    if auth_mode == "dev":
+        return _parse_int_env("TICKLAB_DEV_SESSION_TTL_HOURS", DEFAULT_DEV_SESSION_TTL_HOURS, 1, 168)
+    return _parse_int_env("TICKLAB_SESSION_TTL_HOURS", DEFAULT_SESSION_TTL_HOURS, 1, 720)
+
+
+def get_auth_config() -> AuthConfigResponse:
+    """Build the public auth configuration payload for the login UI."""
+    return AuthConfigResponse(
+        dev_mode_enabled=is_dev_auth_mode_enabled(),
+        registration_enabled=is_registration_enabled(),
+        password_min_length=PASSWORD_MIN_LENGTH,
+        password_max_length=PASSWORD_MAX_LENGTH,
+        username_min_length=USERNAME_MIN_LENGTH,
+        username_max_length=USERNAME_MAX_LENGTH,
+    )
+
+
+def should_set_secure_cookie(request: Request) -> bool:
+    """Determine whether the session cookie should carry the ``Secure`` attribute."""
+    raw = os.getenv("TICKLAB_COOKIE_SECURE", "auto").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+
+    forwarded_proto = request.headers.get("x-forwarded-proto", "")
+    if forwarded_proto:
+        first_proto = forwarded_proto.split(",")[0].strip().lower()
+        if first_proto == "https":
+            return True
+    return request.url.scheme.lower() == "https"
+
+
+def _get_allowed_origins() -> set[str]:
+    raw = os.getenv("TICKLAB_CORS_ORIGINS", "")
+    if not raw.strip():
+        return set(DEFAULT_ALLOWED_ORIGINS)
+    return {origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()}
+
+
+def hash_password(password: str) -> str:
+    """Hash a validated password with per-user random salt using stdlib ``hashlib.scrypt``."""
+    salt = os.urandom(SALT_BYTES)
+    derived = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=SCRYPT_N,
+        r=SCRYPT_R,
+        p=SCRYPT_P,
+        maxmem=SCRYPT_MAXMEM,
+        dklen=SCRYPT_DKLEN,
+    )
+    salt_b64 = base64.b64encode(salt).decode("ascii")
+    dk_b64 = base64.b64encode(derived).decode("ascii")
+    return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt_b64}${dk_b64}"
+
+
+_DUMMY_PASSWORD_HASH = hash_password("DummyPass12345")
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Verify a password against a stored scrypt hash in constant time."""
+    if not stored_hash or not stored_hash.startswith("scrypt$"):
+        _run_dummy_verify(password)
+        return False
+
+    parts = stored_hash.split("$")
+    if len(parts) != 6:
+        _run_dummy_verify(password)
+        return False
+
+    try:
+        n_val = int(parts[1])
+        r_val = int(parts[2])
+        p_val = int(parts[3])
+        salt = base64.b64decode(parts[4].encode("ascii"), validate=True)
+        expected_dk = base64.b64decode(parts[5].encode("ascii"), validate=True)
+        if n_val <= 1 or r_val <= 0 or p_val <= 0 or not salt or not expected_dk:
+            _run_dummy_verify(password)
+            return False
+        candidate_dk = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=salt,
+            n=n_val,
+            r=r_val,
+            p=p_val,
+            maxmem=SCRYPT_MAXMEM,
+            dklen=len(expected_dk),
+        )
+    except (ValueError, MemoryError):
+        _run_dummy_verify(password)
+        return False
+
+    return hmac.compare_digest(candidate_dk, expected_dk)
+
+
+def _run_dummy_verify(password: str) -> None:
+    """Execute a dummy scrypt computation to keep invalid-account response timing uniform."""
+    parts = _DUMMY_PASSWORD_HASH.split("$")
+    salt = base64.b64decode(parts[4].encode("ascii"))
+    expected_dk = base64.b64decode(parts[5].encode("ascii"))
+    candidate = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=SCRYPT_N,
+        r=SCRYPT_R,
+        p=SCRYPT_P,
+        maxmem=SCRYPT_MAXMEM,
+        dklen=len(expected_dk),
+    )
+    hmac.compare_digest(candidate, expected_dk)
+
+
+def generate_session_token() -> str:
+    """Generate a high-entropy URL-safe opaque session token."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_session_token(raw_token: str) -> str:
+    """Hash a raw session token using SHA-256 for server-side lookup."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def set_session_cookie(
+    response: Response,
+    request: Request,
+    raw_token: str,
+    max_age_seconds: int,
+) -> None:
+    """Attach the host-only ``HttpOnly`` session cookie to an HTTP response."""
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=raw_token,
+        max_age=max_age_seconds,
+        path="/",
+        secure=should_set_secure_cookie(request),
+        httponly=True,
+        samesite="lax",
+    )
+
+
+def clear_session_cookie(response: Response, request: Request) -> None:
+    """Delete the session cookie from the browser."""
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        path="/",
+        secure=should_set_secure_cookie(request),
+        httponly=True,
+        samesite="lax",
+    )
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe bounded in-memory sliding-window rate limiter."""
+
+    def __init__(self, max_keys: int = 4096) -> None:
+        self._max_keys = max_keys
+        self._lock = threading.Lock()
+        self._buckets: dict[str, deque[float]] = {}
+
+    def check_and_record(
+        self,
+        key: str,
+        limit: int,
+        window_seconds: int,
+        now: float | None = None,
+    ) -> tuple[bool, int]:
+        """Record an attempt if under limit, or return ``(False, retry_after_seconds)``."""
+        current = time.monotonic() if now is None else now
+        cutoff = current - window_seconds
+
+        with self._lock:
+            if key not in self._buckets and len(self._buckets) >= self._max_keys:
+                self._evict_stale_locked(cutoff)
+            bucket = self._buckets.setdefault(key, deque())
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+
+            if len(bucket) >= limit:
+                retry_after = max(1, math.ceil(window_seconds - (current - bucket[0])))
+                return False, retry_after
+
+            bucket.append(current)
+            return True, 0
+
+    def _evict_stale_locked(self, cutoff: float) -> None:
+        stale_keys = [k for k, q in self._buckets.items() if not q or q[-1] <= cutoff]
+        for k in stale_keys:
+            self._buckets.pop(k, None)
+        if len(self._buckets) >= self._max_keys:
+            oldest_key = next(iter(self._buckets), None)
+            if oldest_key is not None:
+                self._buckets.pop(oldest_key, None)
+
+    def clear(self) -> None:
+        """Clear all recorded rate-limit buckets (used by tests)."""
+        with self._lock:
+            self._buckets.clear()
+
+
+_login_limiter = SlidingWindowRateLimiter()
+_register_limiter = SlidingWindowRateLimiter()
+
+
+def reset_rate_limiters() -> None:
+    """Reset in-memory auth rate limiters (intended for unit/integration tests)."""
+    _login_limiter.clear()
+    _register_limiter.clear()
+
+
+def get_client_ip(request: Request) -> str:
+    """Extract client IP address, respecting reverse-proxy ``X-Forwarded-For`` if present."""
+    forwarded_for = request.headers.get("x-forwarded-for", "")
+    if forwarded_for:
+        first_ip = forwarded_for.split(",")[0].strip()
+        if first_ip:
+            return first_ip[:128]
+    if request.client and request.client.host:
+        return request.client.host[:128]
+    return "unknown"
+
+
+def get_user_agent(request: Request) -> str | None:
+    """Extract bounded User-Agent header for session metadata."""
+    ua = request.headers.get("user-agent", "").strip()
+    return ua[:512] if ua else None
+
+
+def check_login_rate_limit(client_ip: str, username_normalized: str) -> None:
+    """Enforce per-IP and per-(IP, username) login rate limits."""
+    allowed_ip, retry_ip = _login_limiter.check_and_record(
+        f"ip:{client_ip}",
+        limit=LOGIN_MAX_ATTEMPTS_PER_IP,
+        window_seconds=LOGIN_WINDOW_SECONDS,
+    )
+    if not allowed_ip:
+        raise AuthRateLimitError(retry_ip)
+
+    allowed_acct, retry_acct = _login_limiter.check_and_record(
+        f"acct:{client_ip}:{username_normalized}",
+        limit=LOGIN_MAX_ATTEMPTS_PER_ACCOUNT,
+        window_seconds=LOGIN_WINDOW_SECONDS,
+    )
+    if not allowed_acct:
+        raise AuthRateLimitError(retry_acct)
+
+
+def check_register_rate_limit(client_ip: str) -> None:
+    """Enforce per-IP registration rate limit."""
+    allowed, retry_after = _register_limiter.check_and_record(
+        f"reg:{client_ip}",
+        limit=REGISTER_MAX_ATTEMPTS_PER_IP,
+        window_seconds=REGISTER_WINDOW_SECONDS,
+    )
+    if not allowed:
+        raise AuthRateLimitError(retry_after)
+
+
+def verify_same_origin_request(request: Request) -> None:
+    """Defense-in-depth CSRF check for state-changing requests using cookies."""
+    if request.method.upper() not in UNSAFE_HTTP_METHODS:
+        return
+
+    allowed_origins = _get_allowed_origins()
+    origin_raw = request.headers.get("origin", "").strip()
+    origin_norm = origin_raw.rstrip("/")
+    sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+
+    if sec_fetch_site == "cross-site" and origin_norm not in allowed_origins:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cross-site request blocked.",
+        )
+
+    if origin_norm and sec_fetch_site != "same-origin":
+        if origin_norm in allowed_origins:
+            return
+        parsed = urlparse(origin_norm)
+        origin_host = parsed.netloc.lower()
+        forwarded_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip().lower()
+        host_header = request.headers.get("host", "").strip().lower()
+        request_hosts = {h for h in (forwarded_host, host_header) if h}
+        if not origin_host or origin_host not in request_hosts:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Request origin is not allowed.",
+            )
+
+
+def _as_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def build_auth_user_response(user: User) -> AuthUserResponse:
+    """Serialize a ``User`` ORM instance into ``AuthUserResponse``."""
+    return AuthUserResponse(
+        id=str(user.id),
+        username=str(user.username),
+        display_name=str(user.display_name),
+        role=str(user.role),
+        is_dev_account=bool(user.is_dev_account),
+        created_at=_as_utc(user.created_at).isoformat(),
+        last_login_at=_as_utc(user.last_login_at).isoformat() if user.last_login_at else None,
+    )
+
+
+def build_auth_session_response(user: User, session: UserSession) -> AuthSessionResponse:
+    """Serialize a ``User`` + ``UserSession`` pair into ``AuthSessionResponse``."""
+    return AuthSessionResponse(
+        user=build_auth_user_response(user),
+        auth_mode=str(session.auth_mode),
+        expires_at=_as_utc(session.expires_at).isoformat(),
+    )
+
+
+def _create_user_session(
+    db: Session,
+    user: User,
+    *,
+    auth_mode: str,
+    ip_address: str | None,
+    user_agent: str | None,
+) -> tuple[UserSession, str, int]:
+    now = datetime.now(UTC)
+    ttl_hours = get_session_ttl_hours(auth_mode)
+    max_age_seconds = ttl_hours * 3600
+    raw_token = generate_session_token()
+    session_row = UserSession(
+        user_id=user.id,
+        token_hash=hash_session_token(raw_token),
+        auth_mode=auth_mode,
+        ip_address=ip_address,
+        user_agent=user_agent,
+        created_at=now,
+        last_seen_at=now,
+        expires_at=now + timedelta(seconds=max_age_seconds),
+    )
+    db.add(session_row)
+    db.flush()
+    return session_row, raw_token, max_age_seconds
+
+
+def register_user(
+    db: Session,
+    username: str,
+    password: str,
+    display_name: str | None,
+    *,
+    ip_address: str | None,
+    user_agent: str | None,
+) -> tuple[AuthSessionResponse, str, int]:
+    """Create a new member account and issue an authenticated session."""
+    if not is_registration_enabled():
+        raise AuthDisabledError("Account registration is currently disabled.")
+
+    normalized = username.lower()
+    if normalized in RESERVED_USERNAMES:
+        raise AuthValidationError(f"Username '{username}' is reserved and cannot be registered.")
+
+    existing = db.scalar(select(User.id).where(User.username_normalized == normalized))
+    if existing is not None:
+        raise AuthConflictError("This username is already taken.")
+
+    now = datetime.now(UTC)
+    user = User(
+        username=username,
+        username_normalized=normalized,
+        display_name=display_name or username,
+        password_hash=hash_password(password),
+        role="member",
+        is_active=True,
+        is_dev_account=False,
+        created_at=now,
+        updated_at=now,
+        last_login_at=now,
+    )
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        raise AuthConflictError("This username is already taken.") from exc
+
+    session_row, raw_token, max_age = _create_user_session(
+        db,
+        user,
+        auth_mode="password",
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
+    return build_auth_session_response(user, session_row), raw_token, max_age
+
+
+def authenticate_user(
+    db: Session,
+    username: str,
+    password: str,
+    *,
+    ip_address: str | None,
+    user_agent: str | None,
+) -> tuple[AuthSessionResponse, str, int]:
+    """Verify username and password, then create a new DB-backed session."""
+    normalized = username.lower()
+    user = db.scalar(select(User).where(User.username_normalized == normalized))
+
+    if user is None or not user.is_active or user.is_dev_account:
+        _run_dummy_verify(password)
+        raise AuthCredentialsError("Invalid username or password.")
+
+    if not verify_password(password, user.password_hash):
+        raise AuthCredentialsError("Invalid username or password.")
+
+    now = datetime.now(UTC)
+    user.last_login_at = now
+    user.updated_at = now
+
+    session_row, raw_token, max_age = _create_user_session(
+        db,
+        user,
+        auth_mode="password",
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
+    return build_auth_session_response(user, session_row), raw_token, max_age
+
+
+def login_dev_user(
+    db: Session,
+    *,
+    ip_address: str | None,
+    user_agent: str | None,
+) -> tuple[AuthSessionResponse, str, int]:
+    """Issue a session for the dedicated system dev user when ``TICKLAB_DEV_AUTH_MODE`` is active."""
+    if not is_dev_auth_mode_enabled():
+        raise AuthDisabledError("Development mode login is disabled on this server.")
+
+    now = datetime.now(UTC)
+    stmt = (
+        pg_insert(User)
+        .values(
+            username="dev",
+            username_normalized="dev",
+            display_name="Developer",
+            password_hash=DEV_NON_LOGINABLE_HASH,
+            role="dev",
+            is_active=True,
+            is_dev_account=True,
+            created_at=now,
+            updated_at=now,
+            last_login_at=now,
+        )
+        .on_conflict_do_nothing(index_elements=[User.username_normalized])
+    )
+    db.execute(stmt)
+
+    dev_user = db.scalar(select(User).where(User.username_normalized == "dev"))
+    if dev_user is None or not dev_user.is_dev_account or not dev_user.is_active:
+        raise AuthDisabledError("Development account is unavailable.")
+
+    dev_user.last_login_at = now
+    dev_user.updated_at = now
+    session_row, raw_token, max_age = _create_user_session(
+        db,
+        dev_user,
+        auth_mode="dev",
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
+    return build_auth_session_response(dev_user, session_row), raw_token, max_age
+
+
+def resolve_session(db: Session, raw_token: str | None) -> tuple[User, UserSession] | None:
+    """Validate an opaque cookie token against active non-expired DB sessions."""
+    if not raw_token or not raw_token.strip():
+        return None
+
+    token_hash = hash_session_token(raw_token.strip())
+    session_row = db.scalar(
+        select(UserSession)
+        .options(joinedload(UserSession.user))
+        .where(UserSession.token_hash == token_hash)
+    )
+    if session_row is None:
+        return None
+
+    now = datetime.now(UTC)
+    if session_row.revoked_at is not None or _as_utc(session_row.expires_at) <= now:
+        return None
+
+    user = session_row.user
+    if user is None or not user.is_active:
+        return None
+
+    if (session_row.auth_mode == "dev" or user.is_dev_account) and not is_dev_auth_mode_enabled():
+        return None
+
+    if now - _as_utc(session_row.last_seen_at) >= LAST_SEEN_UPDATE_INTERVAL:
+        session_row.last_seen_at = now
+        db.flush()
+
+    return user, session_row
+
+
+def revoke_session_by_token(db: Session, raw_token: str | None) -> None:
+    """Revoke an existing session by raw cookie token if present and not yet revoked."""
+    if not raw_token or not raw_token.strip():
+        return
+
+    token_hash = hash_session_token(raw_token.strip())
+    session_row = db.scalar(
+        select(UserSession).where(
+            UserSession.token_hash == token_hash,
+            UserSession.revoked_at.is_(None),
+        )
+    )
+    if session_row is not None:
+        session_row.revoked_at = datetime.now(UTC)
+        db.flush()
+
+
+def require_authenticated_context(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> AuthenticatedContext:
+    """FastAPI dependency enforcing same-origin CSRF checks and a valid session cookie."""
+    verify_same_origin_request(request)
+    raw_token = request.cookies.get(SESSION_COOKIE_NAME)
+    resolved = resolve_session(db, raw_token)
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+        )
+    user, session_row = resolved
+    return AuthenticatedContext(user=user, session=session_row)
+
+
+def require_authenticated_user(
+    ctx: AuthenticatedContext = Depends(require_authenticated_context),
+) -> User:
+    """FastAPI dependency returning the authenticated ``User`` for protected API routes."""
+    return ctx.user
