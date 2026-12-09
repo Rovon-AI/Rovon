@@ -88,7 +88,9 @@ from .services import (
     list_episodes,
     list_paginated_dataset_episodes,
     list_resolved_dataset_episodes,
+    resolve_dataset_sprite_block_specs,
     resolve_dataset_video_path,
+    resolve_episode_first_frame_target,
     resolve_episode_video_path,
     set_episode_deleted,
 )
@@ -99,6 +101,11 @@ from .video_frame import (
     MIN_FRAME_MAX_WIDTH,
     VideoFrameExtractionError,
     extract_video_frame_jpeg,
+)
+from .video_sprites import (
+    SpriteGenerationError,
+    compute_sprite_fingerprint,
+    get_or_build_sprite_sheet,
 )
 
 router = APIRouter(prefix="/api", tags=["ticklab"])
@@ -885,20 +892,21 @@ def _build_video_stream_response(video_path: Path, request: Request) -> Response
     return file_response
 
 
-def _resolve_dataset_video_path_with_override(
-    override: Callable[[], object],
-    dataset_id: str,
-    camera_key: str,
-    chunk_index: int,
-    file_index: int,
-) -> Path | None:
-    """Resolve a physical video path through a test ``get_db`` override and close its savepoint."""
+async def _resolve_db_read(
+    request: Request,
+    fn: Callable[..., _T],
+    *args: object,
+    **kwargs: object,
+) -> _T:
+    """Run a short-lived DB read via test override or threadpool, closing session before media I/O."""
+    override = request.app.dependency_overrides.get(get_db)
+    if override is None:
+        return await run_in_threadpool(fn, *args, **kwargs)
+
     db_gen = override()  # type: ignore[operator]
     session = next(db_gen)  # type: ignore[arg-type]
     try:
-        result = resolve_dataset_video_path(
-            dataset_id, camera_key, chunk_index, file_index, session=session
-        )
+        result = fn(*args, session=session, **kwargs)
     except BaseException as exc:
         try:
             db_gen.throw(exc)  # type: ignore[attr-defined]
@@ -922,17 +930,12 @@ async def get_dataset_video_frame(
     request: Request,
     t: float = Query(default=0.0, ge=0.0),
     w: int = Query(default=DEFAULT_FRAME_MAX_WIDTH, ge=MIN_FRAME_MAX_WIDTH, le=MAX_FRAME_MAX_WIDTH),
+    fast: bool = Query(default=False),
 ) -> Response:
     """Serve a fast still-frame JPEG preview near timestamp ``t`` while the MP4 stream buffers."""
-    override = request.app.dependency_overrides.get(get_db)
-    if override is None:
-        video_path = await run_in_threadpool(
-            resolve_dataset_video_path, dataset_id, camera_key, chunk_index, file_index
-        )
-    else:
-        video_path = _resolve_dataset_video_path_with_override(
-            override, dataset_id, camera_key, chunk_index, file_index
-        )
+    video_path = await _resolve_db_read(
+        request, resolve_dataset_video_path, dataset_id, camera_key, chunk_index, file_index
+    )
 
     if video_path is None or not video_path.is_file():
         raise HTTPException(
@@ -948,7 +951,7 @@ async def get_dataset_video_frame(
     except OSError as exc:
         raise HTTPException(status_code=404, detail="Video shard file is unavailable") from exc
 
-    etag = f'"{stat_result.st_mtime_ns:x}-{stat_result.st_size:x}-{round(t, 3):.3f}-{w}"'
+    etag = f'"{stat_result.st_mtime_ns:x}-{stat_result.st_size:x}-{round(t, 3):.3f}-{w}-{int(fast)}"'
     if request.headers.get("if-none-match", "").strip() == etag:
         return Response(
             status_code=304,
@@ -956,7 +959,7 @@ async def get_dataset_video_frame(
         )
 
     try:
-        jpeg_bytes = await run_in_threadpool(extract_video_frame_jpeg, video_path, t, w)
+        jpeg_bytes = await run_in_threadpool(extract_video_frame_jpeg, video_path, t, w, fast=fast)
     except VideoFrameExtractionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -964,6 +967,104 @@ async def get_dataset_video_frame(
         content=jpeg_bytes,
         media_type="image/jpeg",
         headers={"Cache-Control": "private, max-age=3600", "ETag": etag},
+    )
+
+
+@router.get("/episodes/{episode_id}/frame/{camera_key}")
+async def get_episode_fast_frame(
+    episode_id: str,
+    camera_key: str,
+    request: Request,
+    w: int = Query(default=DEFAULT_FRAME_MAX_WIDTH, ge=MIN_FRAME_MAX_WIDTH, le=MAX_FRAME_MAX_WIDTH),
+    fast: bool = Query(default=True),
+) -> Response:
+    """Serve a fast first-frame JPEG for an edited or uncached curated episode."""
+    target = await _resolve_db_read(
+        request, resolve_episode_first_frame_target, episode_id, camera_key
+    )
+    if target is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Preview frame not found for episode '{episode_id}' camera '{camera_key}'",
+        )
+    video_path, target_ts = target
+    try:
+        stat_result = video_path.stat()
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="Video shard file is unavailable") from exc
+
+    etag = f'"{stat_result.st_mtime_ns:x}-{stat_result.st_size:x}-{round(target_ts, 3):.3f}-{w}-{int(fast)}"'
+    if request.headers.get("if-none-match", "").strip() == etag:
+        return Response(
+            status_code=304,
+            headers={"Cache-Control": "private, max-age=3600", "ETag": etag},
+        )
+
+    try:
+        jpeg_bytes = await run_in_threadpool(
+            extract_video_frame_jpeg, video_path, target_ts, w, fast=fast
+        )
+    except VideoFrameExtractionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return Response(
+        content=jpeg_bytes,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=3600", "ETag": etag},
+    )
+
+
+@router.get("/datasets/{dataset_id}/sprites/{camera_key}/{block_index}")
+async def get_dataset_camera_sprite(
+    dataset_id: str,
+    camera_key: str,
+    block_index: int,
+    request: Request,
+) -> Response:
+    """Serve a lazy-generated disk-cached 10x10 WebP sprite sheet for 100 source episodes."""
+    if block_index < 0:
+        raise HTTPException(status_code=404, detail="Sprite block index must be non-negative")
+
+    slot_specs = await _resolve_db_read(
+        request, resolve_dataset_sprite_block_specs, dataset_id, camera_key, block_index
+    )
+    if not slot_specs:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Sprite block {block_index} not found for '{dataset_id}' camera '{camera_key}'",
+        )
+
+    fingerprint = compute_sprite_fingerprint(slot_specs)
+    etag = f'"{fingerprint}"'
+    if request.headers.get("if-none-match", "").strip() == etag:
+        return Response(
+            status_code=304,
+            headers={"Cache-Control": "private, max-age=86400", "ETag": etag},
+        )
+
+    try:
+        sprite = await run_in_threadpool(
+            get_or_build_sprite_sheet,
+            dataset_id,
+            camera_key,
+            block_index,
+            slot_specs,
+            fingerprint,
+        )
+    except SpriteGenerationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return Response(
+        content=sprite.content,
+        media_type=sprite.media_type,
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "ETag": etag,
+            "X-TickLab-Sprite-Cols": str(sprite.cols),
+            "X-TickLab-Sprite-Rows": str(sprite.rows),
+            "X-TickLab-Sprite-Tile-Width": str(sprite.tile_width),
+            "X-TickLab-Sprite-Tile-Height": str(sprite.tile_height),
+        },
     )
 
 

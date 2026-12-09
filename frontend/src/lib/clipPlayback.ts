@@ -12,6 +12,7 @@ import type {
 
 export const DEFAULT_FPS = 30;
 export const DEFAULT_PREVIEW_FRAME_MAX_WIDTH = 640;
+export const FAST_SCRUB_FRAME_MAX_WIDTH = 320;
 // Small offset lands browser media decoders cleanly inside the target frame boundary.
 export const FRAME_SEEK_EPSILON_S = 0.001;
 // Guard keeps video currentTime inside [from_timestamp, to_timestamp) of a concatenated MP4.
@@ -45,6 +46,7 @@ export function buildPreviewFrameUrl(
   timestampSeconds: number,
   cacheVersion: number,
   maxWidth: number = DEFAULT_PREVIEW_FRAME_MAX_WIDTH,
+  fast = false,
 ): string {
   const baseUrl = getVideoStreamUrl(streamPath).split("?")[0].replace(/\/+$/, "");
   const safeTs = Number.isFinite(timestampSeconds) && timestampSeconds > 0 ? timestampSeconds : 0;
@@ -52,10 +54,41 @@ export function buildPreviewFrameUrl(
     t: safeTs.toFixed(3),
     w: String(Math.round(maxWidth)),
   });
+  if (fast) {
+    params.set("fast", "true");
+  }
   if (cacheVersion > 0) {
     params.set("v", String(cacheVersion));
   }
   return `${baseUrl}/frame?${params.toString()}`;
+}
+
+export function buildEpisodeFastFrameUrl(
+  episodeId: string,
+  cameraKey: string,
+  cacheVersion: number,
+  maxWidth: number = FAST_SCRUB_FRAME_MAX_WIDTH,
+): string {
+  const path = `/api/episodes/${encodeURIComponent(episodeId)}/frame/${encodeURIComponent(cameraKey)}`;
+  const params = new URLSearchParams({
+    w: String(Math.round(maxWidth)),
+    fast: "true",
+  });
+  if (cacheVersion > 0) {
+    params.set("v", String(cacheVersion));
+  }
+  return `${getVideoStreamUrl(path)}?${params.toString()}`;
+}
+
+export function buildSpriteSheetUrl(
+  datasetId: string,
+  cameraKey: string,
+  blockIndex: number,
+  cacheVersion: number,
+): string {
+  const path = `/api/datasets/${encodeURIComponent(datasetId)}/sprites/${encodeURIComponent(cameraKey)}/${blockIndex}`;
+  const base = getVideoStreamUrl(path);
+  return cacheVersion > 0 ? `${base}?v=${cacheVersion}` : base;
 }
 
 export function applyAutoplayVideoAttributes(video: HTMLVideoElement): void {
@@ -255,6 +288,7 @@ export function areClipCamerasReady(
 }
 
 export function detailToEpisodeSummary(detail: EpisodeDetail): EpisodeSummary {
+  const firstClip = detail.clips[0];
   return {
     id: detail.id,
     dataset_id: detail.dataset_id,
@@ -271,6 +305,8 @@ export function detailToEpisodeSummary(detail: EpisodeDetail): EpisodeSummary {
     is_trimmed: detail.is_trimmed,
     is_merged: detail.is_merged,
     is_edited: detail.is_trimmed || detail.is_merged || detail.clips.length > 1,
+    preview_source_episode_index: firstClip?.source_episode_index ?? null,
+    preview_start_frame: firstClip?.start_frame ?? 0,
   };
 }
 
@@ -376,6 +412,7 @@ export function hydrateResolvedDataset(payload: ResolvedDatasetEpisodesResponse)
       history: payload.history,
     };
 
+    const firstClip = hydratedClips[0];
     detailsById.set(detail.id, detail);
     summaries.push({
       id: ep.id,
@@ -393,6 +430,8 @@ export function hydrateResolvedDataset(payload: ResolvedDatasetEpisodesResponse)
       is_trimmed: ep.is_trimmed,
       is_merged: ep.is_merged,
       is_edited: ep.is_edited,
+      preview_source_episode_index: firstClip?.source_episode_index ?? null,
+      preview_start_frame: firstClip?.start_frame ?? 0,
     });
   }
 

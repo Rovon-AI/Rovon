@@ -125,6 +125,8 @@ export interface EpisodeSummary {
   is_trimmed: boolean;
   is_merged: boolean;
   is_edited: boolean;
+  preview_source_episode_index?: number | null;
+  preview_start_frame?: number;
 }
 
 export type CuratedEpisodeSummary = EpisodeSummary;

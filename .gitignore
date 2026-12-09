@@ -1,5 +1,6 @@
-# TickLab datasets & SQLite database
+# TickLab datasets & cache
 data/datasets/
+data/.ticklab_cache/
 data/ticklab.db
 data/*.db
 data/*.db-*
