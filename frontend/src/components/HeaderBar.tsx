@@ -133,7 +133,7 @@ function HeaderBarInner({
         </Button>
 
         <Link
-          href="/home"
+          href="/datasets"
           className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-zinc-600 transition-colors duration-100 hover:bg-zinc-100 hover:text-zinc-900"
         >
           <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />

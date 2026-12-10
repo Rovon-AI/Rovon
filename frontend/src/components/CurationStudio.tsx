@@ -48,6 +48,7 @@ import { SpritePreviewStore } from "@/lib/spritePreviewStore";
 import { TelemetryBlockStore } from "@/lib/telemetryBlockStore";
 import { useTickLabSettings } from "@/lib/settings";
 import { useIsDesktop } from "@/lib/useViewport";
+import { recordRecentDataset } from "@/lib/workspacePreferences";
 import type {
   AuthSession,
   CameraInfo,
@@ -852,6 +853,13 @@ export function CurationStudio({
           return;
         }
         applyBootstrapPayload(bootstrap, initialIncludeDeleted, 0);
+        if (bootstrap.selected_team_id && bootstrap.selected_dataset_id) {
+          recordRecentDataset(
+            authSession.user.id,
+            bootstrap.selected_team_id,
+            bootstrap.selected_dataset_id,
+          );
+        }
         bootstrapCompletedRef.current = true;
         setIsLoadingDataset(false);
       } catch (err) {
@@ -1974,7 +1982,7 @@ export function CurationStudio({
         <p className="mt-1 max-w-sm text-xs text-zinc-500">
           {messages.studio.datasetNotFoundDescription}
         </p>
-        <Link href="/home" className="mt-5">
+        <Link href="/datasets" className="mt-5">
           <Button
             type="button"
             variant="outline"
