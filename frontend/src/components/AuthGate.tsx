@@ -257,16 +257,16 @@ export function AuthGate({
   const bannerError = resolveErrorBanner();
 
   return (
-    <div className="flex min-h-dvh w-full items-center justify-center bg-slate-50 px-4 py-8 text-slate-900">
+    <div className="flex min-h-dvh w-full items-center justify-center bg-zinc-50 px-4 py-8 text-zinc-900">
       <div className="w-full max-w-md space-y-4">
         <div className="flex justify-end">
-          <label className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600 shadow-xs">
-            <Globe className="h-3.5 w-3.5 text-slate-400" />
+          <label className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-600">
+            <Globe className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
             <select
               aria-label={messages.auth.languageLabel}
               value={locale}
               onChange={(event) => setLocale(event.target.value as Locale)}
-              className="cursor-pointer bg-transparent text-xs font-medium text-slate-700 outline-none"
+              className="cursor-pointer bg-transparent text-xs font-medium text-zinc-700 outline-none"
             >
               {SUPPORTED_LOCALES.map((item) => (
                 <option key={item.code} value={item.code}>
@@ -278,13 +278,13 @@ export function AuthGate({
         </div>
 
         <div className="text-center">
-          <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white shadow-xs">
-            <ShieldCheck className="h-5 w-5 text-blue-600" />
+          <div className="mx-auto mb-3 flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-200 bg-white">
+            <ShieldCheck className="h-4 w-4 text-blue-600" strokeWidth={1.75} />
           </div>
-          <h1 className="text-lg font-semibold tracking-tight text-slate-900">
+          <h1 className="text-base font-semibold tracking-tight text-zinc-900">
             TickLab
           </h1>
-          <p className="mt-1 text-xs text-slate-500">{messages.auth.subtitle}</p>
+          <p className="mt-0.5 text-xs text-zinc-500">{messages.auth.subtitle}</p>
         </div>
 
         {noticeMessage && (
@@ -309,14 +309,14 @@ export function AuthGate({
           </div>
         )}
 
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-          <div className="mb-4 border-b border-slate-100 pb-3">
-            <h2 className="text-sm font-semibold text-slate-900">
+        <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white p-5">
+          <div className="mb-4 border-b border-zinc-100 pb-3">
+            <h2 className="text-sm font-semibold text-zinc-900">
               {view === "login"
                 ? messages.auth.loginTitle
                 : messages.auth.registerTitle}
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 text-xs text-zinc-500">
               {view === "login"
                 ? messages.auth.loginDescription
                 : messages.auth.registerDescription}
@@ -632,7 +632,7 @@ export function AuthGate({
         </div>
 
         {config.dev_mode_enabled && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+          <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Terminal className="h-4 w-4 text-amber-700" />

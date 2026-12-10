@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowLeft,
   Globe,
   HelpCircle,
   LogOut,
@@ -11,8 +12,8 @@ import {
   Settings,
   Undo2,
   User,
-  Users,
 } from "lucide-react";
+import Link from "next/link";
 import { memo } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,20 +26,14 @@ import {
 } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { SUPPORTED_LOCALES, useLocale, type Locale } from "@/lib/i18n";
-import type {
-  AuthSession,
-  DatasetSummary,
-  EditHistoryState,
-  TeamSummary,
-} from "@/types/ticklab";
+import type { AuthSession, EditHistoryState } from "@/types/ticklab";
 
 interface HeaderBarProps {
-  teams: TeamSummary[];
-  selectedTeamId: string;
+  teamId?: string;
+  teamName?: string;
+  datasetName: string;
   canEdit: boolean;
   canImport: boolean;
-  datasets: DatasetSummary[];
-  selectedDatasetId: string;
   selectedEpisodeIndex: number | null;
   selectedEpisodeDeleted: boolean;
   errorMessage: string;
@@ -55,9 +50,6 @@ interface HeaderBarProps {
   authSession: AuthSession;
   isLoggingOut?: boolean;
   logoutError?: string;
-  onSelectTeam: (teamId: string) => void;
-  onOpenTeamModal: () => void;
-  onSelectDataset: (datasetId: string) => void;
   onRescan: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -83,12 +75,11 @@ const KEYBOARD_SHORTCUT_ITEMS: ReadonlyArray<{ keys: string; action: string }> =
 ];
 
 function HeaderBarInner({
-  teams,
-  selectedTeamId,
+  teamId,
+  teamName,
+  datasetName,
   canEdit,
   canImport,
-  datasets,
-  selectedDatasetId,
   selectedEpisodeIndex,
   selectedEpisodeDeleted,
   errorMessage,
@@ -105,9 +96,6 @@ function HeaderBarInner({
   authSession,
   isLoggingOut = false,
   logoutError = "",
-  onSelectTeam,
-  onOpenTeamModal,
-  onSelectDataset,
   onRescan,
   onUndo,
   onRedo,
@@ -125,8 +113,8 @@ function HeaderBarInner({
   const canRedo = canEdit && Boolean(history?.can_redo) && !isMutating;
 
   return (
-    <header className="flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 sm:px-4">
-      {/* Left: Mobile drawer trigger, Dataset selector & episode breadcrumb */}
+    <header className="flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-zinc-200 bg-white px-2.5 sm:px-3.5">
+      {/* Left: Focused studio breadcrumb (<- Datasets / Team / Dataset / Episode) */}
       <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
         <Button
           variant="outline"
@@ -135,97 +123,72 @@ function HeaderBarInner({
           title={isLeftDrawerOpen ? "Hide episode drawer" : "Show episode drawer"}
           aria-label="Toggle episodes drawer"
           aria-pressed={isLeftDrawerOpen}
-          className={`inline-flex h-8 w-8 shrink-0 border-slate-200 lg:hidden ${
+          className={`inline-flex h-7 w-7 shrink-0 rounded-md border-zinc-200 lg:hidden ${
             isLeftDrawerOpen
               ? "bg-blue-50 text-blue-700 hover:bg-blue-100"
-              : "bg-white text-slate-600 hover:bg-slate-100"
+              : "bg-white text-zinc-600 hover:bg-zinc-100"
           }`}
         >
-          <PanelLeft className="h-4 w-4" />
+          <PanelLeft className="h-4 w-4" strokeWidth={1.75} />
         </Button>
 
-        <span className="hidden text-sm font-semibold tracking-tight text-slate-900 sm:inline">
-          TickLab
+        <Link
+          href="/home"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-zinc-600 transition-colors duration-100 hover:bg-zinc-100 hover:text-zinc-900"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
+          <span>{messages.studio.backToDatasets}</span>
+        </Link>
+
+        {teamName && (
+          <>
+            <span className="hidden text-zinc-300 sm:inline">/</span>
+            {teamId ? (
+              <Link
+                href={`/teams/${encodeURIComponent(teamId)}`}
+                className="hidden max-w-[140px] truncate rounded-md px-1 py-0.5 text-xs font-medium text-zinc-500 transition-colors duration-100 hover:bg-zinc-100 hover:text-zinc-900 sm:inline"
+              >
+                {teamName}
+              </Link>
+            ) : (
+              <span className="hidden max-w-[140px] truncate text-xs font-medium text-zinc-500 sm:inline">
+                {teamName}
+              </span>
+            )}
+          </>
+        )}
+
+        <span className="text-zinc-300">/</span>
+
+        <span
+          title={datasetName}
+          className="max-w-[140px] truncate text-[13px] font-semibold text-zinc-900 sm:max-w-[220px] md:max-w-xs"
+        >
+          {datasetName}
         </span>
-        <span className="hidden text-slate-300 sm:inline">/</span>
-
-        <select
-          aria-label="Team selector"
-          value={selectedTeamId}
-          onChange={(event) => onSelectTeam(event.target.value)}
-          className="min-w-0 max-w-[110px] cursor-pointer truncate rounded-md bg-slate-50 px-1.5 py-1 text-xs font-medium text-slate-800 outline-none ring-1 ring-slate-200 transition-colors hover:bg-slate-100 focus:bg-slate-100 sm:max-w-[160px] sm:px-2"
-        >
-          {teams.length === 0 ? (
-            <option value="">No teams</option>
-          ) : (
-            teams.map((team) => {
-              const tag = team.is_personal
-                ? ` (${messages.team.personalTag})`
-                : team.is_default
-                  ? ` (${messages.team.defaultTag})`
-                  : "";
-              return (
-                <option key={team.id} value={team.id}>
-                  {team.name}
-                  {tag}
-                </option>
-              );
-            })
-          )}
-        </select>
-
-        <Button
-          variant="outline"
-          size="icon"
-          onClick={onOpenTeamModal}
-          title={messages.team.manageButton}
-          aria-label={messages.team.manageButton}
-          className="h-7 w-7 shrink-0 border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
-        >
-          <Users className="h-3.5 w-3.5" />
-        </Button>
 
         {!canEdit && (
           <Badge
             variant="outline"
-            className="hidden border-amber-200 bg-amber-50 text-[11px] font-medium text-amber-800 sm:inline-flex"
+            className="hidden h-5 rounded-md border-amber-200 bg-amber-50 px-1.5 text-[11px] font-medium text-amber-800 sm:inline-flex"
           >
             {messages.team.readOnlyBadge}
           </Badge>
         )}
 
-        <span className="hidden text-slate-300 sm:inline">/</span>
-
-        <select
-          aria-label="Dataset selector"
-          value={selectedDatasetId}
-          onChange={(event) => onSelectDataset(event.target.value)}
-          className="min-w-0 max-w-[110px] cursor-pointer truncate rounded-md bg-transparent px-1.5 py-1 text-sm font-medium text-slate-900 outline-none transition-colors hover:bg-slate-100 focus:bg-slate-100 sm:max-w-[200px] sm:px-2 md:max-w-xs"
-        >
-          {datasets.length === 0 ? (
-            <option value="">No datasets</option>
-          ) : (
-            datasets.map((dataset) => (
-              <option key={dataset.id} value={dataset.id}>
-                {dataset.name || dataset.id}
-              </option>
-            ))
-          )}
-        </select>
-
         {selectedEpisodeIndex !== null && (
           <>
-            <span className="hidden text-slate-300 md:inline">/</span>
-            <span className="hidden font-mono text-sm tabular-nums text-slate-500 md:inline">
+            <span className="hidden text-zinc-300 md:inline">/</span>
+            <span className="hidden font-mono text-xs tabular-nums text-zinc-500 md:inline">
               Episode #{selectedEpisodeIndex}
             </span>
-            <span className="hidden shrink-0 font-mono text-xs tabular-nums text-slate-500 sm:inline md:hidden">
+            <span className="hidden shrink-0 font-mono text-xs tabular-nums text-zinc-500 sm:inline md:hidden">
               #{selectedEpisodeIndex}
             </span>
             {selectedEpisodeDeleted && (
               <Badge
                 variant="outline"
-                className="hidden border-slate-300 bg-slate-100 text-slate-600 sm:inline-flex"
+                className="hidden h-5 rounded-md border-zinc-300 bg-zinc-100 px-1.5 text-[11px] text-zinc-600 sm:inline-flex"
               >
                 Deleted
               </Badge>
@@ -234,7 +197,7 @@ function HeaderBarInner({
         )}
       </div>
 
-      {/* Right: Error notice (isolated sibling so button bar never shifts), Undo/Redo, Rescan, Help, Settings, Panel toggles */}
+      {/* Right: Error notice, Undo/Redo, Rescan, Help, Quick Settings, Account, Panel toggles */}
       {errorMessage && (
         <span
           title={errorMessage}
@@ -244,9 +207,8 @@ function HeaderBarInner({
         </span>
       )}
 
-      <div className="flex shrink-0 items-center gap-1 sm:gap-1.5 md:gap-2">
-
-        <div className="flex items-center gap-1 border-r border-slate-200 pr-1.5 sm:pr-2">
+      <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+        <div className="flex items-center gap-1 border-r border-zinc-200 pr-1.5">
           <Button
             variant="outline"
             size="icon"
@@ -258,9 +220,9 @@ function HeaderBarInner({
                 : "Undo (Ctrl/Cmd+Z)"
             }
             aria-label="Undo edit"
-            className="h-8 w-8 border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+            className="h-7 w-7 rounded-md border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100"
           >
-            <Undo2 className="h-4 w-4" />
+            <Undo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
           </Button>
 
           <Button
@@ -274,9 +236,9 @@ function HeaderBarInner({
                 : "Redo (Ctrl+Y / Cmd+Shift+Z)"
             }
             aria-label="Redo edit"
-            className="h-8 w-8 border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+            className="h-7 w-7 rounded-md border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100"
           >
-            <Redo2 className="h-4 w-4" />
+            <Redo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
           </Button>
         </div>
 
@@ -287,9 +249,12 @@ function HeaderBarInner({
           disabled={isScanning || !canImport}
           title={isScanning ? "Rescanning..." : "Rescan datasets"}
           aria-label={isScanning ? "Rescanning datasets" : "Rescan datasets"}
-          className="h-8 border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:bg-slate-100 sm:min-w-[5.5rem] sm:px-2.5"
+          className="h-7 rounded-md border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 sm:px-2.5"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? "animate-spin" : ""}`} />
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${isScanning ? "animate-spin" : ""}`}
+            strokeWidth={1.75}
+          />
           <span className="hidden sm:inline">{isScanning ? "Rescanning..." : "Rescan"}</span>
         </Button>
 
@@ -301,15 +266,18 @@ function HeaderBarInner({
                 size="icon"
                 title="Keyboard shortcuts"
                 aria-label="Keyboard shortcuts"
-                className="hidden h-8 w-8 border-slate-200 bg-white text-slate-600 hover:bg-slate-100 md:inline-flex"
+                className="hidden h-7 w-7 rounded-md border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 md:inline-flex"
               />
             }
           >
-            <HelpCircle className="h-4 w-4" />
+            <HelpCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-[min(92vw,20rem)] border border-slate-200 bg-white p-3">
-            <PopoverHeader className="border-b border-slate-100 pb-2">
-              <PopoverTitle className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <PopoverContent
+            align="end"
+            className="w-[min(92vw,20rem)] rounded-lg border border-zinc-200 bg-white p-3 shadow-md"
+          >
+            <PopoverHeader className="border-b border-zinc-100 pb-2">
+              <PopoverTitle className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
                 Keyboard Shortcuts
               </PopoverTitle>
             </PopoverHeader>
@@ -319,8 +287,8 @@ function HeaderBarInner({
                   key={item.keys}
                   className="flex items-center justify-between gap-3 text-xs"
                 >
-                  <span className="text-slate-600">{item.action}</span>
-                  <kbd className="shrink-0 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                  <span className="text-zinc-600">{item.action}</span>
+                  <kbd className="shrink-0 rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-700">
                     {item.keys}
                   </kbd>
                 </div>
@@ -337,43 +305,49 @@ function HeaderBarInner({
                 size="icon"
                 title="Viewer settings"
                 aria-label="Viewer settings"
-                className="h-8 w-8 border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                className="h-7 w-7 rounded-md border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
               />
             }
           >
-            <Settings className="h-4 w-4" />
+            <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-[min(92vw,18rem)] border border-slate-200 bg-white p-3">
-            <PopoverHeader className="border-b border-slate-100 pb-2">
-              <PopoverTitle className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Workspace Settings
+          <PopoverContent
+            align="end"
+            className="w-[min(92vw,18rem)] rounded-lg border border-zinc-200 bg-white p-3 shadow-md"
+          >
+            <PopoverHeader className="border-b border-zinc-100 pb-2">
+              <PopoverTitle className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                Studio Settings
               </PopoverTitle>
             </PopoverHeader>
 
             <div className="space-y-3 py-2">
-              <label className="flex cursor-pointer items-center justify-between gap-3 text-xs text-slate-700">
+              <label className="flex cursor-pointer items-center justify-between gap-3 text-xs text-zinc-700">
                 <span>Autoplay on select</span>
-                <Switch
-                  checked={autoPlay}
-                  onCheckedChange={onToggleAutoPlay}
-                />
+                <Switch checked={autoPlay} onCheckedChange={onToggleAutoPlay} />
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between gap-3 text-xs text-slate-700">
+              <label className="flex cursor-pointer items-center justify-between gap-3 text-xs text-zinc-700">
                 <span>Show deleted episodes</span>
-                <Switch
-                  checked={showDeleted}
-                  onCheckedChange={onToggleShowDeleted}
-                />
+                <Switch checked={showDeleted} onCheckedChange={onToggleShowDeleted} />
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between gap-3 text-xs text-slate-700">
+              <label className="flex cursor-pointer items-center justify-between gap-3 text-xs text-zinc-700">
                 <span>Confirm before deleting</span>
                 <Switch
                   checked={confirmBeforeDelete}
                   onCheckedChange={onToggleConfirmBeforeDelete}
                 />
               </label>
+            </div>
+
+            <div className="border-t border-zinc-100 pt-2">
+              <Link
+                href="/settings"
+                className="block rounded-md px-2 py-1 text-center text-xs font-medium text-blue-600 transition-colors duration-100 hover:bg-zinc-50"
+              >
+                {messages.nav.settings}
+              </Link>
             </div>
           </PopoverContent>
         </Popover>
@@ -386,26 +360,29 @@ function HeaderBarInner({
                 size="sm"
                 title={`Account: ${authSession.user.username}`}
                 aria-label="Account menu"
-                className="h-8 gap-1.5 border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:bg-slate-100 sm:px-2.5"
+                className="h-7 gap-1.5 rounded-md border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
               />
             }
           >
-            <User className="h-3.5 w-3.5 text-slate-600" />
+            <User className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.75} />
             <span className="hidden max-w-[96px] truncate sm:inline">
               {authSession.user.username}
             </span>
             {authSession.auth_mode === "dev" && (
               <Badge
                 variant="outline"
-                className="border-amber-300 bg-amber-50 px-1.5 py-0 text-xs font-semibold text-amber-800"
+                className="rounded-md border-amber-300 bg-amber-50 px-1 py-0 text-[10px] font-semibold text-amber-800"
               >
                 DEV
               </Badge>
             )}
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-[min(92vw,16rem)] border border-slate-200 bg-white p-3">
-            <PopoverHeader className="border-b border-slate-100 pb-2">
-              <PopoverTitle className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <PopoverContent
+            align="end"
+            className="w-[min(92vw,16rem)] rounded-lg border border-zinc-200 bg-white p-3 shadow-md"
+          >
+            <PopoverHeader className="border-b border-zinc-100 pb-2">
+              <PopoverTitle className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
                 {messages.account.menuTitle}
               </PopoverTitle>
             </PopoverHeader>
@@ -413,40 +390,40 @@ function HeaderBarInner({
             <div className="space-y-2.5 py-2.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-slate-900">
+                  <p className="truncate text-xs font-semibold text-zinc-900">
                     {authSession.user.display_name}
                   </p>
-                  <p className="truncate font-mono text-xs text-slate-500">
+                  <p className="truncate font-mono text-xs text-zinc-500">
                     @{authSession.user.username}
                   </p>
                 </div>
                 {authSession.auth_mode === "dev" ? (
                   <Badge
                     variant="outline"
-                    className="shrink-0 border-amber-300 bg-amber-50 text-xs font-semibold text-amber-800"
+                    className="shrink-0 rounded-md border-amber-300 bg-amber-50 text-xs font-semibold text-amber-800"
                   >
                     {messages.account.devModeBadge}
                   </Badge>
                 ) : (
                   <Badge
                     variant="outline"
-                    className="shrink-0 border-slate-200 bg-slate-50 text-xs text-slate-600"
+                    className="shrink-0 rounded-md border-zinc-200 bg-zinc-50 text-xs text-zinc-600"
                   >
                     {authSession.user.role}
                   </Badge>
                 )}
               </div>
 
-              <label className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-xs text-slate-600">
+              <label className="flex items-center justify-between gap-2 border-t border-zinc-100 pt-2 text-xs text-zinc-600">
                 <span className="flex items-center gap-1.5">
-                  <Globe className="h-3.5 w-3.5 text-slate-400" />
+                  <Globe className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
                   <span>{messages.account.languageLabel}</span>
                 </span>
                 <select
                   aria-label={messages.account.languageLabel}
                   value={locale}
                   onChange={(event) => setLocale(event.target.value as Locale)}
-                  className="cursor-pointer rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs text-slate-700 outline-none"
+                  className="cursor-pointer rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-xs text-zinc-700 outline-none"
                 >
                   {SUPPORTED_LOCALES.map((item) => (
                     <option key={item.code} value={item.code}>
@@ -459,7 +436,7 @@ function HeaderBarInner({
               {logoutError && (
                 <p
                   role="alert"
-                  className="rounded border border-rose-200 bg-rose-50 px-2 py-1.5 text-xs text-rose-700"
+                  className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5 text-xs text-rose-700"
                 >
                   {logoutError}
                 </p>
@@ -471,13 +448,11 @@ function HeaderBarInner({
                 size="sm"
                 disabled={isLoggingOut}
                 onClick={onLogout}
-                className="h-8 w-full justify-center gap-1.5 border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-100"
+                className="h-8 w-full justify-center gap-1.5 rounded-md border-zinc-200 bg-white text-xs text-zinc-700 hover:bg-zinc-100"
               >
-                <LogOut className="h-3.5 w-3.5" />
+                <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
                 <span>
-                  {isLoggingOut
-                    ? messages.account.loggingOut
-                    : messages.account.logout}
+                  {isLoggingOut ? messages.account.loggingOut : messages.account.logout}
                 </span>
               </Button>
             </div>
@@ -491,13 +466,13 @@ function HeaderBarInner({
           title={showLeftPane ? "Hide episode sidebar" : "Show episode sidebar"}
           aria-label="Toggle left panel"
           aria-pressed={showLeftPane}
-          className={`hidden h-8 w-8 border-slate-200 lg:inline-flex ${
+          className={`hidden h-7 w-7 rounded-md border-zinc-200 lg:inline-flex ${
             showLeftPane
               ? "bg-blue-50 text-blue-700 hover:bg-blue-100"
-              : "bg-white text-slate-500 hover:bg-slate-100"
+              : "bg-white text-zinc-500 hover:bg-zinc-100"
           }`}
         >
-          <PanelLeft className="h-4 w-4" />
+          <PanelLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
         </Button>
 
         <Button
@@ -507,13 +482,13 @@ function HeaderBarInner({
           title={showRightPane ? "Hide inspector pane" : "Show inspector pane"}
           aria-label="Toggle right panel"
           aria-pressed={showRightPane}
-          className={`hidden h-8 w-8 border-slate-200 lg:inline-flex ${
+          className={`hidden h-7 w-7 rounded-md border-zinc-200 lg:inline-flex ${
             showRightPane
               ? "bg-blue-50 text-blue-700 hover:bg-blue-100"
-              : "bg-white text-slate-500 hover:bg-slate-100"
+              : "bg-white text-zinc-500 hover:bg-zinc-100"
           }`}
         >
-          <PanelRight className="h-4 w-4" />
+          <PanelRight className="h-3.5 w-3.5" strokeWidth={1.75} />
         </Button>
 
         <Button
@@ -523,13 +498,13 @@ function HeaderBarInner({
           title={isRightDrawerOpen ? "Hide inspector drawer" : "Show inspector drawer"}
           aria-label="Toggle inspector drawer"
           aria-pressed={isRightDrawerOpen}
-          className={`inline-flex h-8 w-8 border-slate-200 lg:hidden ${
+          className={`inline-flex h-7 w-7 rounded-md border-zinc-200 lg:hidden ${
             isRightDrawerOpen
               ? "bg-blue-50 text-blue-700 hover:bg-blue-100"
-              : "bg-white text-slate-600 hover:bg-slate-100"
+              : "bg-white text-zinc-600 hover:bg-zinc-100"
           }`}
         >
-          <PanelRight className="h-4 w-4" />
+          <PanelRight className="h-3.5 w-3.5" strokeWidth={1.75} />
         </Button>
       </div>
     </header>

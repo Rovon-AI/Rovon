@@ -6,12 +6,16 @@ export interface TickLabSettings {
   showDeleted: boolean;
   confirmBeforeDelete: boolean;
   autoPlay: boolean;
+  defaultPlaybackRate: number;
 }
+
+export const SUPPORTED_PLAYBACK_RATES = [0.25, 0.5, 1, 1.5, 2] as const;
 
 export const DEFAULT_TICKLAB_SETTINGS: TickLabSettings = Object.freeze({
   showDeleted: true,
   confirmBeforeDelete: true,
   autoPlay: true,
+  defaultPlaybackRate: 1,
 });
 
 const SETTINGS_STORAGE_KEY = "ticklab.workspace.settings.v1";
@@ -39,6 +43,13 @@ function parseStoredSettings(raw: string | null): TickLabSettings {
         typeof parsed.autoPlay === "boolean"
           ? parsed.autoPlay
           : DEFAULT_TICKLAB_SETTINGS.autoPlay,
+      defaultPlaybackRate:
+        typeof parsed.defaultPlaybackRate === "number" &&
+        SUPPORTED_PLAYBACK_RATES.includes(
+          parsed.defaultPlaybackRate as (typeof SUPPORTED_PLAYBACK_RATES)[number],
+        )
+          ? parsed.defaultPlaybackRate
+          : DEFAULT_TICKLAB_SETTINGS.defaultPlaybackRate,
     };
   } catch {
     return DEFAULT_TICKLAB_SETTINGS;
@@ -138,6 +149,10 @@ export function useTickLabSettings() {
     ),
     setAutoPlay: useCallback(
       (checked: boolean) => updateSetting("autoPlay", checked),
+      [updateSetting],
+    ),
+    setDefaultPlaybackRate: useCallback(
+      (rate: number) => updateSetting("defaultPlaybackRate", rate),
       [updateSetting],
     ),
   };
