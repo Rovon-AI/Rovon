@@ -1,0 +1,329 @@
+"use client";
+
+import { AlertCircle, Loader2, Users } from "lucide-react";
+import { useParams, useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { useAppSession } from "@/components/AppSessionProvider";
+import { TeamActivityTab } from "@/components/teams/TeamActivityTab";
+import { TeamDatasetsTab } from "@/components/teams/TeamDatasetsTab";
+import { TeamGeneralTab } from "@/components/teams/TeamGeneralTab";
+import { TeamMembersTab } from "@/components/teams/TeamMembersTab";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  addTeamMember,
+  createTeam,
+  deleteDataset,
+  deleteTeam,
+  fetchDatasets,
+  fetchTeamDetail,
+  moveDatasetToTeam,
+  removeTeamMember,
+  transferTeamOwnership,
+  updateTeam,
+  updateTeamMember,
+} from "@/lib/api";
+import { useLocale } from "@/lib/i18n";
+import type {
+  AssignableTeamRole,
+  DatasetSummary,
+  OverridablePermissionKey,
+  TeamDetailResponse,
+} from "@/types/ticklab";
+
+type TeamTabValue = "members" | "datasets" | "activity" | "general";
+
+export default function TeamDetailPage() {
+  const params = useParams<{ teamId: string }>();
+  const router = useRouter();
+  const { locale, messages } = useLocale();
+  const { authSession, teams, selectTeam, refreshTeams } = useAppSession();
+
+  const rawTeamId = params?.teamId;
+  const teamId =
+    typeof rawTeamId === "string"
+      ? decodeURIComponent(rawTeamId)
+      : Array.isArray(rawTeamId) && rawTeamId[0]
+        ? decodeURIComponent(rawTeamId[0])
+        : "";
+
+  const [activeTab, setActiveTab] = useState<TeamTabValue>("members");
+  const [detail, setDetail] = useState<TeamDetailResponse | null>(null);
+  const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isBusy, setIsBusy] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string>("");
+
+  const loadTeamData = useCallback(async () => {
+    if (!teamId) {
+      setIsLoading(false);
+      return;
+    }
+    setIsLoading(true);
+    setErrorMessage("");
+    try {
+      const [teamDetail, teamDatasets] = await Promise.all([
+        fetchTeamDetail(teamId),
+        fetchDatasets(teamId),
+      ]);
+      setDetail(teamDetail);
+      setDatasets(teamDatasets);
+    } catch (err) {
+      setDetail(null);
+      setDatasets([]);
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }, [teamId]);
+
+  useEffect(() => {
+    void loadTeamData();
+  }, [loadTeamData]);
+
+  const runMutation = async (fn: () => Promise<void>) => {
+    setIsBusy(true);
+    setErrorMessage("");
+    try {
+      await fn();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex h-64 items-center justify-center gap-2 text-xs text-zinc-500">
+        <Loader2 className="h-4 w-4 animate-spin text-zinc-400" strokeWidth={1.75} />
+        <span>Loading...</span>
+      </div>
+    );
+  }
+
+  if (!detail || !authSession) {
+    return (
+      <div className="flex h-64 flex-col items-center justify-center px-6 text-center">
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50">
+          <Users className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
+        </div>
+        <p className="text-sm font-medium text-zinc-900">
+          {locale === "ja" ? "チームが見つかりません" : "Team not found"}
+        </p>
+        {errorMessage && <p className="mt-1 text-xs text-rose-600">{errorMessage}</p>}
+      </div>
+    );
+  }
+
+  const team = detail.team;
+  const members = detail.members;
+  const t = messages.team;
+
+  return (
+    <div className="flex h-full flex-col">
+      {/* Compact team header */}
+      <div className="border-b border-zinc-200 bg-white px-6 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="truncate text-base font-semibold tracking-tight text-zinc-900">
+                {team.name}
+              </h1>
+              {team.is_personal && (
+                <Badge
+                  variant="outline"
+                  className="rounded-md border-zinc-200 bg-zinc-50 px-2 py-0 text-[11px] font-medium text-zinc-600"
+                >
+                  {t.personalTag}
+                </Badge>
+              )}
+              {team.is_default && (
+                <Badge
+                  variant="outline"
+                  className="rounded-md border-zinc-200 bg-zinc-50 px-2 py-0 text-[11px] font-medium text-zinc-600"
+                >
+                  {t.defaultTag}
+                </Badge>
+              )}
+              <Badge
+                variant="outline"
+                className="rounded-md border-blue-200 bg-blue-50 px-2 py-0 font-mono text-[11px] font-medium text-blue-700"
+              >
+                {team.my_role}
+              </Badge>
+            </div>
+            <div className="mt-1 flex items-center gap-3 font-mono text-xs text-zinc-500 tabular-nums">
+              <span>{members.length} members</span>
+              <span>·</span>
+              <span>{datasets.length} datasets</span>
+              <span>·</span>
+              <span className="truncate">{team.id}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {errorMessage && (
+        <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-6 py-2.5 text-xs text-rose-700">
+          <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+          <span>{errorMessage}</span>
+        </div>
+      )}
+
+      {/* 4-tab layout: Members / Datasets / Activity / General */}
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value as TeamTabValue)}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        <div className="border-b border-zinc-200 bg-zinc-50/60 px-6 pt-2">
+          <TabsList className="h-9 gap-1 bg-transparent p-0">
+            <TabsTrigger
+              value="members"
+              className="rounded-md px-3.5 py-1.5 text-[13px] font-medium data-[active]:bg-white data-[active]:text-zinc-900 data-[active]:ring-1 data-[active]:ring-zinc-200"
+            >
+              {locale === "ja" ? `Members（${members.length}）` : `Members (${members.length})`}
+            </TabsTrigger>
+            <TabsTrigger
+              value="datasets"
+              className="rounded-md px-3.5 py-1.5 text-[13px] font-medium data-[active]:bg-white data-[active]:text-zinc-900 data-[active]:ring-1 data-[active]:ring-zinc-200"
+            >
+              {locale === "ja" ? `Datasets（${datasets.length}）` : `Datasets (${datasets.length})`}
+            </TabsTrigger>
+            <TabsTrigger
+              value="activity"
+              className="rounded-md px-3.5 py-1.5 text-[13px] font-medium data-[active]:bg-white data-[active]:text-zinc-900 data-[active]:ring-1 data-[active]:ring-zinc-200"
+            >
+              Activity
+            </TabsTrigger>
+            <TabsTrigger
+              value="general"
+              className="rounded-md px-3.5 py-1.5 text-[13px] font-medium data-[active]:bg-white data-[active]:text-zinc-900 data-[active]:ring-1 data-[active]:ring-zinc-200"
+            >
+              General
+            </TabsTrigger>
+          </TabsList>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          <TabsContent value="members" className="mt-0">
+            <TeamMembersTab
+              team={team}
+              members={members}
+              currentUserId={authSession.user.id}
+              isBusy={isBusy}
+              onAddMember={async (username, role) => {
+                await runMutation(async () => {
+                  await addTeamMember(team.id, { username, role });
+                  await Promise.all([loadTeamData(), refreshTeams(team.id)]);
+                });
+              }}
+              onUpdateMember={async (userId, role: AssignableTeamRole, customPermissions) => {
+                await runMutation(async () => {
+                  await updateTeamMember(team.id, userId, {
+                    role,
+                    custom_permissions: customPermissions,
+                  });
+                  await Promise.all([loadTeamData(), refreshTeams(team.id)]);
+                });
+              }}
+              onRemoveMember={async (userId) => {
+                await runMutation(async () => {
+                  await removeTeamMember(team.id, userId);
+                  await Promise.all([loadTeamData(), refreshTeams(team.id)]);
+                });
+              }}
+            />
+          </TabsContent>
+
+          <TabsContent value="datasets" className="mt-0">
+            <TeamDatasetsTab
+              team={team}
+              allTeams={teams}
+              members={members}
+              datasets={datasets}
+              isBusy={isBusy}
+              onBulkMove={async (datasetIds, targetTeamId) => {
+                await runMutation(async () => {
+                  for (const dsId of datasetIds) {
+                    await moveDatasetToTeam(dsId, targetTeamId);
+                  }
+                  await Promise.all([loadTeamData(), refreshTeams(team.id)]);
+                });
+              }}
+              onBulkDelete={async (datasetIds) => {
+                await runMutation(async () => {
+                  for (const dsId of datasetIds) {
+                    await deleteDataset(dsId, true);
+                  }
+                  await Promise.all([loadTeamData(), refreshTeams(team.id)]);
+                });
+              }}
+            />
+          </TabsContent>
+
+          <TabsContent value="activity" className="mt-0">
+            <TeamActivityTab />
+          </TabsContent>
+
+          <TabsContent value="general" className="mt-0">
+            <TeamGeneralTab
+              team={team}
+              members={members}
+              datasetCount={datasets.length}
+              currentUserId={authSession.user.id}
+              isBusy={isBusy}
+              onRenameTeam={async (newName) => {
+                await runMutation(async () => {
+                  await updateTeam(team.id, newName);
+                  await Promise.all([loadTeamData(), refreshTeams(team.id)]);
+                });
+              }}
+              onCreateTeam={async (name) => {
+                await runMutation(async () => {
+                  const created = await createTeam(name);
+                  await refreshTeams(created.id);
+                  selectTeam(created.id);
+                  router.push(`/teams/${encodeURIComponent(created.id)}`);
+                });
+              }}
+              onTransferOwnership={async (targetUserId) => {
+                await runMutation(async () => {
+                  await transferTeamOwnership(team.id, targetUserId);
+                  await Promise.all([loadTeamData(), refreshTeams(team.id)]);
+                });
+              }}
+              onLeaveTeam={async () => {
+                await runMutation(async () => {
+                  await removeTeamMember(team.id, authSession.user.id);
+                  const nextTeams = await refreshTeams();
+                  const fallback = nextTeams.find((item) => item.is_personal) ?? nextTeams[0];
+                  if (fallback) {
+                    selectTeam(fallback.id);
+                    router.replace(`/teams/${encodeURIComponent(fallback.id)}`);
+                  } else {
+                    router.replace("/home");
+                  }
+                });
+              }}
+              onDeleteTeam={async () => {
+                await runMutation(async () => {
+                  await deleteTeam(team.id);
+                  const nextTeams = await refreshTeams();
+                  const fallback = nextTeams.find((item) => item.is_personal) ?? nextTeams[0];
+                  if (fallback) {
+                    selectTeam(fallback.id);
+                    router.replace(`/teams/${encodeURIComponent(fallback.id)}`);
+                  } else {
+                    router.replace("/home");
+                  }
+                });
+              }}
+            />
+          </TabsContent>
+        </div>
+      </Tabs>
+    </div>
+  );
+}

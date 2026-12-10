@@ -340,15 +340,6 @@ function HeaderBarInner({
                 />
               </label>
             </div>
-
-            <div className="border-t border-zinc-100 pt-2">
-              <Link
-                href="/settings"
-                className="block rounded-md px-2 py-1 text-center text-xs font-medium text-blue-600 transition-colors duration-100 hover:bg-zinc-50"
-              >
-                {messages.nav.settings}
-              </Link>
-            </div>
           </PopoverContent>
         </Popover>
 
