@@ -14,8 +14,8 @@ body {
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background-color: #f8fafc;
-  color: #0f172a;
+  background-color: #fafafa;
+  color: #18181b;
   font-family:
     ui-sans-serif,
     system-ui,
@@ -34,16 +34,16 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #f8fafc;
+  background: #fafafa;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #d4d4d8;
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #a1a1aa;
 }
 
 /* Flat 4px timeline scrubber with 12px circular blue thumb */

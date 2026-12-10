@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { computePinnedTopScrollOffset, computeVirtualWindow } from "@/lib/virtualList";
 import type { EpisodeSummary } from "@/types/ticklab";
 
-const EPISODE_ROW_HEIGHT_PX = 58;
+const EPISODE_ROW_HEIGHT_PX = 50;
 const VIRTUAL_OVERSCAN_ROWS = 8;
 const LOAD_MORE_THRESHOLD_ROWS = 40;
 // Why fixed SSR fallback: ensures deterministic initial render before post-mount ResizeObserver runs.
@@ -78,24 +78,24 @@ function EpisodeRowInner({
   onToggleMergeId,
 }: EpisodeRowProps) {
   const rowStyle = isSelected
-    ? "border-l-blue-600 bg-blue-50 text-blue-700"
+    ? "border-l-blue-600 bg-blue-50/70 text-zinc-900"
     : episode.is_deleted
-      ? "border-l-transparent bg-slate-50 text-slate-400 opacity-65 hover:bg-slate-100"
-      : "border-l-transparent bg-white text-slate-900 hover:bg-slate-100";
+      ? "border-l-transparent bg-zinc-50 text-zinc-400 opacity-65 hover:bg-zinc-100"
+      : "border-l-transparent bg-white text-zinc-900 hover:bg-zinc-50";
 
   return (
     <div
       onClick={() => onSelectEpisode(episode.id)}
-      className={`flex h-[58px] cursor-pointer select-none items-stretch border-b border-l-2 border-b-slate-100 ${rowStyle}`}
+      className={`flex h-[50px] cursor-pointer select-none items-stretch border-b border-l-2 border-b-zinc-100 transition-colors duration-100 ${rowStyle}`}
     >
       {canEdit && (
         <div
           onClick={(event) => event.stopPropagation()}
-          className="flex shrink-0 items-start pt-1.5 pl-1.5"
+          className="flex shrink-0 items-center pl-1.5"
         >
           <label
             title="Select for merge"
-            className="flex cursor-pointer select-none items-center justify-center rounded p-1.5 hover:bg-slate-200/50"
+            className="flex cursor-pointer select-none items-center justify-center rounded p-1.5 hover:bg-zinc-200/50"
           >
             <Checkbox
               checked={isCheckedForMerge}
@@ -113,7 +113,7 @@ function EpisodeRowInner({
           event.stopPropagation();
           onSelectEpisode(episode.id);
         }}
-        className={`flex h-full min-w-0 flex-1 cursor-pointer select-none flex-col justify-center py-2 pr-3 ${
+        className={`flex h-full min-w-0 flex-1 cursor-pointer select-none flex-col justify-center py-1.5 pr-3 ${
           canEdit ? "pl-1" : "pl-3"
         } text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500`}
       >

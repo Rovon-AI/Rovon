@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { AppSessionProvider } from "@/components/AppSessionProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -23,9 +24,9 @@ export default function RootLayout({ children }: RootLayoutProps) {
     <html lang="ja" suppressHydrationWarning>
       <body
         suppressHydrationWarning
-        className="overflow-hidden bg-slate-50 text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900"
+        className="overflow-hidden bg-zinc-50 text-zinc-900 antialiased selection:bg-blue-100 selection:text-blue-900"
       >
-        {children}
+        <AppSessionProvider>{children}</AppSessionProvider>
       </body>
     </html>
   );

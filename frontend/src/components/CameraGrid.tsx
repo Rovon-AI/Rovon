@@ -293,14 +293,14 @@ function CameraVideoTileInner({
       className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white"
       style={hasExplicitTileSize ? { width: `${tileWidth}px`, height: `${tileHeight}px` } : undefined}
     >
-      <div className="flex h-8 shrink-0 items-center justify-between border-b border-slate-100 bg-white px-3">
+      <div className="flex h-7 shrink-0 items-center justify-between border-b border-zinc-200 bg-white px-2.5">
         <span
           title={cameraInfo.key}
-          className="truncate text-xs font-medium text-slate-700"
+          className="truncate text-xs font-medium text-zinc-700"
         >
           {cameraInfo.label || cameraInfo.key}
         </span>
-        <span className="shrink-0 font-mono text-xs tabular-nums text-slate-400">
+        <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-400">
           {formatResolution(cameraInfo.width, cameraInfo.height)}
         </span>
       </div>
@@ -472,10 +472,10 @@ function CameraGridInner({
   return (
     <div
       ref={panelRef}
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-slate-50"
+      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-zinc-50"
     >
       {!isLoadingMetadata && isWaitingForSyncBarrier && (
-        <div className="absolute right-3 top-3 z-20 flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-3 py-1 text-xs font-medium text-slate-700 shadow-sm sm:right-4 sm:top-4">
+        <div className="absolute right-2.5 top-2.5 z-20 flex items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700">
           <Loader2 className="h-3 w-3 animate-spin text-blue-600" />
           <span>Syncing clip...</span>
         </div>
@@ -486,33 +486,33 @@ function CameraGridInner({
           SKELETON_PLACEHOLDER_CAMERAS.map((_, idx) => (
             <div
               key={idx}
-              className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white"
+              className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white"
               style={
                 layout
                   ? { width: `${layout.tileWidth}px`, height: `${layout.tileHeight}px` }
                   : undefined
               }
             >
-              <div className="flex h-8 shrink-0 items-center justify-between border-b border-slate-100 px-3">
-                <div className="h-3 w-24 animate-pulse rounded bg-slate-200" />
-                <div className="h-3 w-14 animate-pulse rounded bg-slate-100" />
+              <div className="flex h-7 shrink-0 items-center justify-between border-b border-zinc-100 px-2.5">
+                <div className="h-3 w-24 animate-pulse rounded bg-zinc-200" />
+                <div className="h-3 w-14 animate-pulse rounded bg-zinc-100" />
               </div>
               <div
                 className={
                   layout
-                    ? "flex min-h-0 flex-1 items-center justify-center bg-slate-100"
-                    : "flex aspect-video items-center justify-center bg-slate-100"
+                    ? "flex min-h-0 flex-1 items-center justify-center bg-zinc-100"
+                    : "flex aspect-video items-center justify-center bg-zinc-100"
                 }
               >
-                <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
+                <Loader2 className="h-5 w-5 animate-spin text-zinc-400" />
               </div>
             </div>
           )),
           getFallbackGridContainerClass(SKELETON_PLACEHOLDER_CAMERAS.length),
         )
       ) : datasetCameras.length === 0 ? (
-        <div className="flex h-full w-full items-center justify-center p-4 sm:p-6">
-          <div className="rounded-lg border border-slate-200 bg-white px-6 py-4 text-xs text-slate-500">
+        <div className="flex h-full w-full items-center justify-center p-4">
+          <div className="rounded-lg border border-zinc-200 bg-white px-6 py-4 text-xs text-zinc-500">
             No camera streams available for this episode
           </div>
         </div>
