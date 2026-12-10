@@ -91,6 +91,7 @@ class ExportSnapshot:
     """Complete DB-free input snapshot required to rebuild and package an exported dataset."""
 
     dataset_id: str
+    dataset_name: str
     dataset_root: Path
     episodes: list[ExportEpisode]
     sources: dict[str, ExportSourceEpisode]
@@ -177,6 +178,7 @@ def validate_exportable_dataset(
         if ds is None:
             raise ExportNotFoundError(f"Dataset '{dataset_id}' not found.")
         root_path = str(ds.root_path)
+        dataset_name = str(ds.name or ds.id)
         active_ids = list(
             db.scalars(
                 select(CuratedEpisode.id)
@@ -206,6 +208,7 @@ def load_export_snapshot(
         if ds is None:
             raise ExportNotFoundError(f"Dataset '{dataset_id}' not found.")
         root_path = str(ds.root_path)
+        dataset_name = str(ds.name or ds.id)
 
         curated_rows = list(
             db.scalars(
@@ -264,6 +267,7 @@ def load_export_snapshot(
 
     return ExportSnapshot(
         dataset_id=dataset_id,
+        dataset_name=dataset_name,
         dataset_root=dataset_root,
         episodes=episodes,
         sources=sources,
@@ -767,7 +771,11 @@ def export_dataset_zip(
 
     temp_dir = Path(tempfile.mkdtemp(prefix="ticklab_export_"))
     try:
-        export_root_name = f"{dataset_id}_exported"
+        safe_stem = "".join(
+            ch if (ch.isalnum() or ch in "._-") else "_"
+            for ch in (snapshot.dataset_name or dataset_id).strip()
+        ).strip(".") or dataset_id
+        export_root_name = f"{safe_stem}_exported"
         dst_root = temp_dir / export_root_name
         dst_root.mkdir(parents=True, exist_ok=True)
 

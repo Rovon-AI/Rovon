@@ -655,6 +655,14 @@ def revoke_session_by_token(db: Session, raw_token: str | None) -> None:
     )
     if session_row is not None:
         session_row.revoked_at = datetime.now(UTC)
+        from .realtime import emit_access_change_in_tx
+
+        emit_access_change_in_tx(
+            db,
+            user_id=session_row.user_id,
+            session_id=session_row.id,
+            reason="session_revoked",
+        )
         db.flush()
 
 

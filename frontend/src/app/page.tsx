@@ -1224,12 +1224,19 @@ function TickLabWorkspace({
       }
     };
 
+    const handleAccessRevoked = () => {
+      source.close();
+      void loadTeamWorkspace(selectedTeamIdRef.current || undefined);
+    };
+
     source.addEventListener("dataset_mutated", handleDatasetMutated as EventListener);
+    source.addEventListener("access_revoked", handleAccessRevoked as EventListener);
     return () => {
       source.removeEventListener("dataset_mutated", handleDatasetMutated as EventListener);
+      source.removeEventListener("access_revoked", handleAccessRevoked as EventListener);
       source.close();
     };
-  }, [authSession.user.id, selectedDatasetId, silentlySyncDatasetWindow]);
+  }, [authSession.user.id, loadTeamWorkspace, selectedDatasetId, silentlySyncDatasetWindow]);
 
   const handleRescan = useCallback(async () => {
     setIsScanning(true);

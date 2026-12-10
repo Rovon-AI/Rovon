@@ -207,7 +207,7 @@ function HeaderBarInner({
           ) : (
             datasets.map((dataset) => (
               <option key={dataset.id} value={dataset.id}>
-                {dataset.id}
+                {dataset.name || dataset.id}
               </option>
             ))
           )}

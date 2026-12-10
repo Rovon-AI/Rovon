@@ -21,6 +21,7 @@ from .auth import (
     get_auth_config,
     get_client_ip,
     get_user_agent,
+    is_dev_auth_mode_enabled,
     login_dev_user,
     register_user,
     require_authenticated_context,
@@ -145,7 +146,14 @@ def post_dev_login(
     response: Response,
     db: Session = Depends(get_db),
 ) -> AuthSessionResponse:
-    """Sign into the development-only account when ``TICKLAB_DEV_AUTH_MODE=true``."""
+    """Sign into the development-only account when ``TICKLAB_DEV_AUTH_MODE=true``.
+
+    Why 404 when disabled: prevents leaking dev-login route presence in production unless
+    ``TICKLAB_DEV_AUTH_MODE`` is explicitly enabled.
+    """
+    if not is_dev_auth_mode_enabled():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+
     verify_same_origin_request(request)
     _apply_no_store(response)
     try:
@@ -156,7 +164,7 @@ def post_dev_login(
             user_agent=get_user_agent(request),
         )
     except AuthDisabledError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found") from exc
 
     set_session_cookie(response, request, raw_token, max_age)
     return session_resp

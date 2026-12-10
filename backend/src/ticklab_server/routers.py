@@ -23,18 +23,20 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
-from .auth import require_authenticated_user
+from .auth import AuthenticatedContext, require_authenticated_context, require_authenticated_user
 from .authorization import (
     AuthorizedDatasetContext,
     AuthorizedEpisodeContext,
     authorize_dataset_access,
     authorize_dataset_access_short_lived,
+    authorize_dataset_access_with_team_short_lived,
     authorize_episode_access,
     authorize_team_access,
     build_scoped_actor_id,
     require_dataset_permission,
     require_episode_permission,
     run_with_short_lived_db,
+    verify_sse_dataset_access_short_lived,
 )
 from .database import Dataset, TeamMember, User, get_db
 from .editor import (
@@ -378,6 +380,7 @@ async def post_import_dataset(
             target_datasets_dir=target_datasets_dir,
             original_filename=original_filename,
             dataset_name=dataset_name,
+            team_id=resolved_team_id,
             unlink_source_zip=True,
         )
         return await _index_staged_dataset(
@@ -411,6 +414,7 @@ async def post_import_local_dataset(
             source_path=payload.source_path,
             mode=payload.mode,
             dataset_name=payload.dataset_name,
+            team_id=resolved_team_id,
         )
         return await _index_staged_dataset(
             request.app,
@@ -553,17 +557,36 @@ async def stream_dataset_events(
     dataset_id: str,
     request: Request,
     max_events: int | None = Query(default=None, ge=1, le=100),
-    current_user: User = Depends(require_authenticated_user),
+    auth_ctx: AuthenticatedContext = Depends(require_authenticated_context),
 ) -> StreamingResponse:
     """Stream real-time dataset mutation notifications over Server-Sent Events (SSE).
 
     Why no Depends(get_db): keeping a DB session open for the lifetime of an SSE stream
-    would exhaust PostgreSQL connection pools under many concurrent clients.
+    would exhaust PostgreSQL connection pools under many concurrent clients. Instead, each
+    stream re-verifies membership and session validity on access-change signals, before
+    emitting mutation payloads, and on every heartbeat interval.
     """
-    await authorize_dataset_access_short_lived(request.app, current_user, dataset_id, "can_view")
+    user_id = auth_ctx.user.id
+    session_id = auth_ctx.session.id
+    team_id, _ = await authorize_dataset_access_with_team_short_lived(
+        request.app, auth_ctx.user, dataset_id, "can_view"
+    )
 
-    entry = dataset_event_hub.register(dataset_id)
+    entry = dataset_event_hub.register(
+        dataset_id,
+        user_id=str(user_id),
+        team_id=str(team_id),
+        session_id=str(session_id),
+    )
     _, queue = entry
+
+    async def _still_authorized() -> bool:
+        return await verify_sse_dataset_access_short_lived(
+            request.app,
+            user_id=user_id,
+            session_id=session_id,
+            dataset_id=dataset_id,
+        )
 
     async def _event_stream() -> AsyncIterator[str]:
         sent_events = 0
@@ -574,10 +597,30 @@ async def stream_dataset_events(
                     break
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=SSE_HEARTBEAT_INTERVAL_S)
+                    if event.get("type") == "access_changed":
+                        if not await _still_authorized():
+                            yield (
+                                "event: access_revoked\n"
+                                f"data: {json.dumps({'type': 'access_revoked', 'dataset_id': dataset_id}, separators=(',', ':'))}\n\n"
+                            )
+                            break
+                        continue
+                    if not await _still_authorized():
+                        yield (
+                            "event: access_revoked\n"
+                            f"data: {json.dumps({'type': 'access_revoked', 'dataset_id': dataset_id}, separators=(',', ':'))}\n\n"
+                        )
+                        break
                     yield f"event: dataset_mutated\ndata: {json.dumps(event, separators=(',', ':'))}\n\n"
                     sent_events += 1
                 except TimeoutError:
                     if await request.is_disconnected():
+                        break
+                    if not await _still_authorized():
+                        yield (
+                            "event: access_revoked\n"
+                            f"data: {json.dumps({'type': 'access_revoked', 'dataset_id': dataset_id}, separators=(',', ':'))}\n\n"
+                        )
                         break
                     yield ": ping\n\n"
         finally:

@@ -113,6 +113,9 @@ def resolve_dataset_root(stored_root_path: str, datasets_dir: Path | None = None
     if not lexical.is_relative_to(base_dir):
         raise ValueError(f"Dataset path escapes datasets directory: {stored_root_path}")
     if lexical.is_symlink():
+        # Ensure parent directory (e.g. data/datasets/<team_id>) itself is not an escaping symlink.
+        if not lexical.parent.resolve().is_relative_to(base_dir):
+            raise ValueError(f"Dataset parent path escapes datasets directory: {stored_root_path}")
         return lexical.resolve()
 
     candidate = lexical.resolve()
@@ -159,9 +162,13 @@ class Dataset(Base):
     """Indexed LeRobot v3.0+ dataset metadata."""
 
     __tablename__ = "datasets"
-    __table_args__ = (Index("idx_datasets_team_id", "team_id"),)
+    __table_args__ = (
+        Index("idx_datasets_team_id", "team_id"),
+        UniqueConstraint("team_id", "name", name="uq_datasets_team_name"),
+    )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
     team_id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("teams.id", ondelete="RESTRICT"),
@@ -666,6 +673,15 @@ def _ensure_team_schema_migrations(conn: Any, inspector: Any) -> None:
                     "REFERENCES users(id) ON DELETE SET NULL"
                 )
             )
+
+        if "name" not in ds_columns:
+            conn.execute(text("ALTER TABLE datasets ADD COLUMN name TEXT"))
+            conn.execute(text("UPDATE datasets SET name = id WHERE name IS NULL"))
+            conn.execute(text("ALTER TABLE datasets ALTER COLUMN name SET NOT NULL"))
+
+        conn.execute(
+            text("CREATE UNIQUE INDEX IF NOT EXISTS uq_datasets_team_name ON datasets (team_id, name)")
+        )
 
     if inspector.has_table("users"):
         auto_join_raw = os.getenv("TICKLAB_DEFAULT_TEAM_AUTO_JOIN", "")

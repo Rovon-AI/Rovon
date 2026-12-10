@@ -186,7 +186,7 @@ def list_datasets(
             stmt = stmt.join(TeamMember, TeamMember.team_id == Team.id).where(
                 TeamMember.user_id == user_id
             )
-        dataset_rows = list(db.execute(stmt.order_by(Dataset.id.asc())).all())
+        dataset_rows = list(db.execute(stmt.order_by(Dataset.name.asc(), Dataset.id.asc())).all())
         agg_rows = list(db.execute(_DATASET_STATS_SQL).all())
 
     stats_by_ds: dict[str, dict[str, int]] = {
@@ -218,6 +218,7 @@ def list_datasets(
         summaries.append(
             DatasetSummary(
                 id=ds.id,
+                name=ds.name,
                 team_id=str(ds.team_id),
                 team_name=str(team_name),
                 created_by=str(ds.created_by) if ds.created_by else None,

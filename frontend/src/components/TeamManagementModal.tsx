@@ -818,7 +818,9 @@ export function TeamManagementModal({
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3"
                 >
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-slate-900">{ds.id}</div>
+                    <div className="truncate text-sm font-medium text-slate-900">
+                      {ds.name || ds.id}
+                    </div>
                     <div className="text-xs text-slate-500">
                       {ds.active_episodes} episodes · {ds.total_frames} frames · {ds.fps} fps
                     </div>
@@ -828,7 +830,7 @@ export function TeamManagementModal({
                     {canMoveDataset && importableDestinationTeams.length > 0 && (
                       <div className="flex items-center gap-1">
                         <select
-                          aria-label={`${t.moveDatasetLabel} (${ds.id})`}
+                          aria-label={`${t.moveDatasetLabel} (${ds.name || ds.id})`}
                           value={moveTargets[ds.id] ?? ""}
                           onChange={(e) =>
                             setMoveTargets((prev) => ({ ...prev, [ds.id]: e.target.value }))
@@ -874,7 +876,7 @@ export function TeamManagementModal({
                           <AlertDialogHeader>
                             <AlertDialogTitle>{t.deleteDatasetConfirmTitle}</AlertDialogTitle>
                             <AlertDialogDescription>
-                              {formatMessage(t.deleteDatasetConfirmBody, { id: ds.id })}
+                              {formatMessage(t.deleteDatasetConfirmBody, { id: ds.name || ds.id })}
                             </AlertDialogDescription>
                           </AlertDialogHeader>
                           <AlertDialogFooter>
