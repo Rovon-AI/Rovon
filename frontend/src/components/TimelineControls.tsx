@@ -24,7 +24,7 @@ import { clampNumber, DEFAULT_FPS } from "@/lib/clipPlayback";
 import type { PlaybackStore } from "@/lib/playbackStore";
 import type { PlaybackRate } from "@/types/ticklab";
 
-const PLAYBACK_RATES: readonly PlaybackRate[] = [0.5, 1, 2];
+const PLAYBACK_RATES: readonly PlaybackRate[] = [0.5, 1, 1.5, 2];
 const TOOLTIP_DELAY_MS = 200;
 
 interface TimelineControlsProps {

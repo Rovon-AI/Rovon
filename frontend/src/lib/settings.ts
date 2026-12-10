@@ -2,16 +2,31 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
+import type { PlaybackRate } from "@/types/ticklab";
+
+export type ThemeMode = "system" | "light" | "dark";
+
 export interface TickLabSettings {
   showDeleted: boolean;
   confirmBeforeDelete: boolean;
   autoPlay: boolean;
+  defaultPlaybackRate: PlaybackRate;
+  frameSkipStep: number;
+  defaultTelemetryExpanded: boolean;
+  themeMode: ThemeMode;
 }
+
+export const SUPPORTED_PLAYBACK_RATES: readonly PlaybackRate[] = [0.5, 1, 1.5, 2] as const;
+export const SUPPORTED_FRAME_SKIP_STEPS = [5, 10, 15, 30] as const;
 
 export const DEFAULT_TICKLAB_SETTINGS: TickLabSettings = Object.freeze({
   showDeleted: true,
   confirmBeforeDelete: true,
   autoPlay: true,
+  defaultPlaybackRate: 1,
+  frameSkipStep: 10,
+  defaultTelemetryExpanded: true,
+  themeMode: "light",
 });
 
 const SETTINGS_STORAGE_KEY = "ticklab.workspace.settings.v1";
@@ -19,6 +34,10 @@ const SETTINGS_STORAGE_KEY = "ticklab.workspace.settings.v1";
 const settingsListeners = new Set<() => void>();
 let cachedRawSettings: string | null | undefined;
 let cachedSettingsSnapshot: TickLabSettings = DEFAULT_TICKLAB_SETTINGS;
+
+function isValidThemeMode(value: unknown): value is ThemeMode {
+  return value === "system" || value === "light" || value === "dark";
+}
 
 function parseStoredSettings(raw: string | null): TickLabSettings {
   if (!raw) {
@@ -39,6 +58,25 @@ function parseStoredSettings(raw: string | null): TickLabSettings {
         typeof parsed.autoPlay === "boolean"
           ? parsed.autoPlay
           : DEFAULT_TICKLAB_SETTINGS.autoPlay,
+      defaultPlaybackRate:
+        typeof parsed.defaultPlaybackRate === "number" &&
+        SUPPORTED_PLAYBACK_RATES.includes(parsed.defaultPlaybackRate as PlaybackRate)
+          ? (parsed.defaultPlaybackRate as PlaybackRate)
+          : DEFAULT_TICKLAB_SETTINGS.defaultPlaybackRate,
+      frameSkipStep:
+        typeof parsed.frameSkipStep === "number" &&
+        SUPPORTED_FRAME_SKIP_STEPS.includes(
+          parsed.frameSkipStep as (typeof SUPPORTED_FRAME_SKIP_STEPS)[number],
+        )
+          ? parsed.frameSkipStep
+          : DEFAULT_TICKLAB_SETTINGS.frameSkipStep,
+      defaultTelemetryExpanded:
+        typeof parsed.defaultTelemetryExpanded === "boolean"
+          ? parsed.defaultTelemetryExpanded
+          : DEFAULT_TICKLAB_SETTINGS.defaultTelemetryExpanded,
+      themeMode: isValidThemeMode(parsed.themeMode)
+        ? parsed.themeMode
+        : DEFAULT_TICKLAB_SETTINGS.themeMode,
     };
   } catch {
     return DEFAULT_TICKLAB_SETTINGS;
@@ -138,6 +176,22 @@ export function useTickLabSettings() {
     ),
     setAutoPlay: useCallback(
       (checked: boolean) => updateSetting("autoPlay", checked),
+      [updateSetting],
+    ),
+    setDefaultPlaybackRate: useCallback(
+      (rate: PlaybackRate) => updateSetting("defaultPlaybackRate", rate),
+      [updateSetting],
+    ),
+    setFrameSkipStep: useCallback(
+      (frames: number) => updateSetting("frameSkipStep", frames),
+      [updateSetting],
+    ),
+    setDefaultTelemetryExpanded: useCallback(
+      (expanded: boolean) => updateSetting("defaultTelemetryExpanded", expanded),
+      [updateSetting],
+    ),
+    setThemeMode: useCallback(
+      (mode: ThemeMode) => updateSetting("themeMode", mode),
       [updateSetting],
     ),
   };
