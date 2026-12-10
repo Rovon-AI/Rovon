@@ -110,10 +110,61 @@ class EditHistoryState(BaseModel):
     redo_label: str | None = None
 
 
+TeamRole = Literal["owner", "admin", "editor", "viewer", "custom"]
+AssignableTeamRole = Literal["admin", "editor", "viewer", "custom"]
+TEAM_NAME_MAX_LENGTH = 80
+
+
+def validate_team_name(value: str) -> str:
+    """Validate and normalize a workspace/team display name."""
+    if not isinstance(value, str):
+        raise ValueError("Team name must be a string.")
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("Team name is required.")
+    if len(cleaned) > TEAM_NAME_MAX_LENGTH:
+        raise ValueError(f"Team name must be at most {TEAM_NAME_MAX_LENGTH} characters.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError("Team name contains invalid control characters.")
+    return cleaned
+
+
+class TeamPermissions(BaseModel):
+    """Effective capability flags computed for a member within a team."""
+
+    can_view: bool = True
+    can_edit: bool = False
+    can_import: bool = False
+    can_export: bool = False
+    can_delete_dataset: bool = False
+    can_move_dataset: bool = False
+    can_manage_members: bool = False
+    can_manage_team: bool = False
+
+
+class TeamSummary(BaseModel):
+    """Summary of a team workspace visible to the authenticated user."""
+
+    id: str
+    slug: str
+    name: str
+    is_personal: bool
+    is_default: bool
+    my_role: TeamRole
+    my_permissions: TeamPermissions
+    member_count: int
+    dataset_count: int
+    created_at: str
+    updated_at: str
+
+
 class DatasetSummary(BaseModel):
     """Summary representation of an indexed LeRobot v3.0+ dataset."""
 
     id: str
+    team_id: str
+    team_name: str | None = None
+    created_by: str | None = None
     codebase_version: str
     robot_type: str | None = None
     fps: int
@@ -246,8 +297,12 @@ class PaginatedDatasetEpisodesResponse(BaseModel):
 
 
 class WorkspaceBootstrapResponse(BaseModel):
-    """Single-roundtrip initial workspace payload combining datasets and first episode page."""
+    """Single-roundtrip initial workspace payload combining teams, datasets, and first episode page."""
 
+    teams: list[TeamSummary] = Field(default_factory=list)
+    selected_team_id: str | None = None
+    selected_team_role: TeamRole | None = None
+    selected_team_permissions: TeamPermissions | None = None
     datasets: list[DatasetSummary] = Field(default_factory=list)
     selected_dataset_id: str | None = None
     initial_page: PaginatedDatasetEpisodesResponse | None = None
@@ -376,12 +431,14 @@ class LocalImportRequest(BaseModel):
     source_path: str = Field(min_length=1)
     mode: LocalImportMode = "link"
     dataset_name: str | None = None
+    team_id: str | None = None
 
 
 class ImportDatasetResult(BaseModel):
     """Summary returned after validating, unpacking, and indexing a ZIP dataset."""
 
     dataset_id: str
+    team_id: str | None = None
     episodes_indexed: int
     total_frames: int
     robot_type: str | None = None
@@ -537,3 +594,102 @@ class LogoutResponse(BaseModel):
     """Confirmation returned after session revocation."""
 
     ok: bool = True
+
+
+class TeamMemberSummary(BaseModel):
+    """Team member record with explicit overrides and resolved effective permissions."""
+
+    user_id: str
+    username: str
+    display_name: str
+    role: TeamRole
+    custom_permissions: dict[str, bool] = Field(default_factory=dict)
+    effective_permissions: TeamPermissions
+    joined_at: str
+
+
+class TeamDetailResponse(BaseModel):
+    """Full team workspace details including member roster."""
+
+    team: TeamSummary
+    members: list[TeamMemberSummary] = Field(default_factory=list)
+
+
+class CreateTeamRequest(BaseModel):
+    """Payload for creating a new shared team workspace."""
+
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, value: str) -> str:
+        return validate_team_name(value)
+
+
+class UpdateTeamRequest(BaseModel):
+    """Payload for renaming an existing shared team workspace."""
+
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, value: str) -> str:
+        return validate_team_name(value)
+
+
+class AddTeamMemberRequest(BaseModel):
+    """Payload for adding an existing TickLab user to a team by username."""
+
+    username: str = Field(min_length=1, max_length=64)
+    role: AssignableTeamRole = "viewer"
+    custom_permissions: dict[str, bool] | None = None
+
+    @field_validator("username")
+    @classmethod
+    def _strip_username(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Username is required.")
+        return cleaned
+
+
+class UpdateTeamMemberRequest(BaseModel):
+    """Payload for updating a team member's role and/or partial permission overrides."""
+
+    role: AssignableTeamRole
+    custom_permissions: dict[str, bool] | None = None
+
+
+class TransferOwnershipRequest(BaseModel):
+    """Payload for transferring team ownership to another existing team member."""
+
+    target_user_id: str = Field(min_length=1)
+
+
+class DeleteTeamResponse(BaseModel):
+    """Confirmation returned after deleting an empty team."""
+
+    ok: bool = True
+    deleted_team_id: str
+
+
+class RemoveTeamMemberResponse(BaseModel):
+    """Confirmation returned after removing a member or leaving a team."""
+
+    ok: bool = True
+    team_id: str
+    user_id: str
+
+
+class MoveDatasetRequest(BaseModel):
+    """Payload for moving a dataset to another team."""
+
+    target_team_id: str = Field(min_length=1)
+
+
+class DeleteDatasetResponse(BaseModel):
+    """Confirmation returned after deleting a dataset from a team."""
+
+    ok: bool = True
+    dataset_id: str
+    deleted_files: bool

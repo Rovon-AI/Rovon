@@ -8,6 +8,7 @@ import { EpisodeSidebar } from "@/components/EpisodeSidebar";
 import { HeaderBar } from "@/components/HeaderBar";
 import { ImportDatasetModal } from "@/components/ImportDatasetModal";
 import { InspectorPane } from "@/components/InspectorPane";
+import { TeamManagementModal } from "@/components/TeamManagementModal";
 import { TelemetryGraph } from "@/components/TelemetryGraph";
 import { TimelineControls } from "@/components/TimelineControls";
 import {
@@ -63,10 +64,13 @@ import type {
   EpisodeSummary,
   ImportDatasetResult,
   PaginatedDatasetEpisodesResponse,
+  TeamPermissions,
+  TeamSummary,
 } from "@/types/ticklab";
 
 type MobileDrawer = "none" | "episodes" | "inspector";
 
+const SELECTED_TEAM_STORAGE_KEY = "ticklab.selected_team_id";
 const EPISODE_PAGE_SIZE = 200;
 const EPISODE_DETAIL_CACHE_CAPACITY = 256;
 const SEARCH_DEBOUNCE_MS = 200;
@@ -88,6 +92,7 @@ interface KeyboardShortcutHandlers {
   visibleEpisodesRef: React.RefObject<EpisodeSummary[]>;
   selectedEpisodeIdRef: React.RefObject<string>;
   modalOpen: boolean;
+  canEdit: boolean;
   onSelectEpisode: (episodeId: string, options?: { debounceMedia?: boolean }) => void;
   onTogglePlay: () => void;
   onStepFrame: (delta: number) => void;
@@ -114,6 +119,9 @@ function useKeyboardNavigation(handlers: KeyboardShortcutHandlers): void {
 
       const lowerKey = event.key.toLowerCase();
       if (event.metaKey || event.ctrlKey) {
+        if (!h.canEdit) {
+          return;
+        }
         if (lowerKey === "z") {
           event.preventDefault();
           if (event.shiftKey) {
@@ -171,15 +179,19 @@ function useKeyboardNavigation(handlers: KeyboardShortcutHandlers): void {
           latest.onSelectEpisode(nextId, { debounceMedia: true });
         });
       } else if (lowerKey === "i") {
+        if (!h.canEdit) return;
         event.preventDefault();
         h.onTrimIn();
       } else if (lowerKey === "o") {
+        if (!h.canEdit) return;
         event.preventDefault();
         h.onTrimOut();
       } else if (lowerKey === "s") {
+        if (!h.canEdit) return;
         event.preventDefault();
         h.onSplitCurrent();
       } else if (event.key === "Delete" || event.key === "Backspace") {
+        if (!h.canEdit) return;
         event.preventDefault();
         h.onDeleteSelected();
       }
@@ -220,6 +232,11 @@ function TickLabWorkspace({
   onLogout,
 }: TickLabWorkspaceProps) {
   const { settings, setShowDeleted, setConfirmBeforeDelete, setAutoPlay } = useTickLabSettings();
+
+  const [teams, setTeams] = useState<TeamSummary[]>([]);
+  const [selectedTeamId, setSelectedTeamId] = useState<string>("");
+  const [selectedTeamPermissions, setSelectedTeamPermissions] = useState<TeamPermissions | null>(null);
+  const [isTeamModalOpen, setIsTeamModalOpen] = useState<boolean>(false);
 
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
   const [selectedDatasetId, setSelectedDatasetId] = useState<string>("");
@@ -264,6 +281,9 @@ function TickLabWorkspace({
 
   const selectedDatasetIdRef = useRef<string>("");
   selectedDatasetIdRef.current = selectedDatasetId;
+  const selectedTeamIdRef = useRef<string>("");
+  selectedTeamIdRef.current = selectedTeamId;
+  const teamBootstrapAbortRef = useRef<AbortController | null>(null);
   const datasetCamerasRef = useRef<CameraInfo[]>([]);
   datasetCamerasRef.current = datasetCameras;
 
@@ -317,6 +337,7 @@ function TickLabWorkspace({
     return () => {
       clearPendingNavigation();
       loadMoreAbortRef.current?.abort();
+      teamBootstrapAbortRef.current?.abort();
       spritePreviewStore.destroy();
       telemetryBlockStore.destroy();
       playbackStore.destroy();
@@ -428,10 +449,19 @@ function TickLabWorkspace({
     selectedEpisodeSummary?.is_deleted ??
     (episodeDetail?.id === selectedEpisodeId ? episodeDetail.is_deleted : false);
 
+  const selectedTeamSummary = useMemo(
+    () => teams.find((team) => team.id === selectedTeamId) ?? null,
+    [teams, selectedTeamId],
+  );
+  const activePermissions = selectedTeamPermissions ?? selectedTeamSummary?.my_permissions ?? null;
+  const canEdit = Boolean(activePermissions?.can_edit);
+  const canImport = Boolean(activePermissions?.can_import);
+  const canExport = Boolean(activePermissions?.can_export);
+
   const refreshDatasets = useCallback(async (preferredId?: string) => {
     try {
       setErrorMessage("");
-      const list = await fetchDatasets();
+      const list = await fetchDatasets(selectedTeamIdRef.current || undefined);
       setDatasets(list);
       setSelectedDatasetId((prev) => {
         if (preferredId && list.some((item) => item.id === preferredId)) {
@@ -681,41 +711,179 @@ function TickLabWorkspace({
     return () => window.clearTimeout(timer);
   }, [searchQuery, debouncedSearchQuery]);
 
-  // Single-roundtrip startup bootstrap: fetches datasets + page 0 + initial episode playback metadata.
+  const applyBootstrapPayload = useCallback(
+    (
+      bootstrap: {
+        teams: TeamSummary[];
+        selected_team_id: string | null;
+        selected_team_permissions: TeamPermissions | null;
+        datasets: DatasetSummary[];
+        selected_dataset_id: string | null;
+        initial_page: PaginatedDatasetEpisodesResponse | null;
+      },
+      includeDeletedFlag: boolean,
+      cacheVersion: number,
+    ) => {
+      setTeams(bootstrap.teams);
+      const nextTeamId = bootstrap.selected_team_id ?? "";
+      selectedTeamIdRef.current = nextTeamId;
+      setSelectedTeamId(nextTeamId);
+      setSelectedTeamPermissions(bootstrap.selected_team_permissions);
+      if (typeof window !== "undefined") {
+        try {
+          if (nextTeamId) {
+            window.localStorage.setItem(SELECTED_TEAM_STORAGE_KEY, nextTeamId);
+          } else {
+            window.localStorage.removeItem(SELECTED_TEAM_STORAGE_KEY);
+          }
+        } catch {
+          // Ignore storage errors in restricted environments.
+        }
+      }
+
+      setDatasets(bootstrap.datasets);
+      const chosenId = bootstrap.selected_dataset_id ?? "";
+      if (chosenId && bootstrap.initial_page) {
+        skipNextPageFetchKeyRef.current = `${chosenId}|${includeDeletedFlag}|${debouncedSearchQuery}|${cacheVersion}`;
+        setSelectedDatasetId(chosenId);
+        applyPagePayload(bootstrap.initial_page, { cacheVersion });
+      } else {
+        setSelectedDatasetId(chosenId);
+        selectedEpisodeIdRef.current = "";
+        episodeDetailRef.current = null;
+        setSelectedEpisodeId("");
+        setEpisodeDetail(null);
+        setCommittedMediaDetail(null);
+        setHistoryState(null);
+        setDatasetCameras([]);
+        setAllEpisodes([]);
+        setTotalMatchingCount(0);
+        setActiveEpisodeCount(0);
+        setDeletedEpisodeCount(0);
+        setHasMoreEpisodes(false);
+        playbackStoreRef.current.setEpisode(null);
+      }
+    },
+    [applyPagePayload, debouncedSearchQuery],
+  );
+
+  const loadTeamWorkspace = useCallback(
+    async (nextTeamId?: string, preferredDatasetId?: string) => {
+      teamBootstrapAbortRef.current?.abort();
+      const controller = new AbortController();
+      teamBootstrapAbortRef.current = controller;
+
+      clearPendingNavigation();
+      loadMoreAbortRef.current?.abort();
+      episodeDetailCacheRef.current.clear();
+      spritePreviewStore.reset();
+      telemetryBlockStore.reset();
+      setSelectedMergeIds([]);
+      setIsLoadingDataset(true);
+      setErrorMessage("");
+
+      try {
+        let bootstrap;
+        try {
+          bootstrap = await fetchWorkspaceBootstrap({
+            teamId: nextTeamId || undefined,
+            datasetId: preferredDatasetId,
+            limit: EPISODE_PAGE_SIZE,
+            includeDeleted: settings.showDeleted,
+            signal: controller.signal,
+          });
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404 && nextTeamId) {
+            if (typeof window !== "undefined") {
+              try {
+                window.localStorage.removeItem(SELECTED_TEAM_STORAGE_KEY);
+              } catch {
+                // Ignore storage errors.
+              }
+            }
+            bootstrap = await fetchWorkspaceBootstrap({
+              limit: EPISODE_PAGE_SIZE,
+              includeDeleted: settings.showDeleted,
+              signal: controller.signal,
+            });
+          } else {
+            throw err;
+          }
+        }
+        if (controller.signal.aborted) {
+          return;
+        }
+        applyBootstrapPayload(bootstrap, settings.showDeleted, scanRevisionRef.current);
+      } catch (err) {
+        if (!controller.signal.aborted && !isAbortError(err)) {
+          setErrorMessage(err instanceof Error ? err.message : "Failed to switch team workspace");
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoadingDataset(false);
+        }
+      }
+    },
+    [
+      applyBootstrapPayload,
+      clearPendingNavigation,
+      settings.showDeleted,
+      spritePreviewStore,
+      telemetryBlockStore,
+    ],
+  );
+
+  // Single-roundtrip startup bootstrap: fetches teams, datasets, page 0, and initial episode metadata.
   useEffect(() => {
     const controller = new AbortController();
     const initialIncludeDeleted = settings.showDeleted;
     setIsLoadingDataset(true);
     setErrorMessage("");
 
-    fetchWorkspaceBootstrap({
-      limit: EPISODE_PAGE_SIZE,
-      includeDeleted: initialIncludeDeleted,
-      signal: controller.signal,
-    })
-      .then((bootstrap) => {
+    let storedTeamId: string | undefined;
+    if (typeof window !== "undefined") {
+      try {
+        storedTeamId = window.localStorage.getItem(SELECTED_TEAM_STORAGE_KEY) || undefined;
+      } catch {
+        storedTeamId = undefined;
+      }
+    }
+
+    const runBootstrap = async () => {
+      try {
+        let bootstrap;
+        try {
+          bootstrap = await fetchWorkspaceBootstrap({
+            teamId: storedTeamId,
+            limit: EPISODE_PAGE_SIZE,
+            includeDeleted: initialIncludeDeleted,
+            signal: controller.signal,
+          });
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404 && storedTeamId) {
+            if (typeof window !== "undefined") {
+              try {
+                window.localStorage.removeItem(SELECTED_TEAM_STORAGE_KEY);
+              } catch {
+                // Ignore storage errors.
+              }
+            }
+            bootstrap = await fetchWorkspaceBootstrap({
+              limit: EPISODE_PAGE_SIZE,
+              includeDeleted: initialIncludeDeleted,
+              signal: controller.signal,
+            });
+          } else {
+            throw err;
+          }
+        }
         if (controller.signal.aborted) {
           return;
         }
-        setDatasets(bootstrap.datasets);
-        const chosenId = bootstrap.selected_dataset_id ?? "";
-        if (chosenId && bootstrap.initial_page) {
-          skipNextPageFetchKeyRef.current = `${chosenId}|${initialIncludeDeleted}||0`;
-          setSelectedDatasetId(chosenId);
-          applyPagePayload(bootstrap.initial_page, { cacheVersion: 0 });
-        } else {
-          setSelectedDatasetId(chosenId);
-          setDatasetCameras([]);
-          setAllEpisodes([]);
-          setTotalMatchingCount(0);
-          setActiveEpisodeCount(0);
-          setDeletedEpisodeCount(0);
-          setHasMoreEpisodes(false);
-        }
+        applyBootstrapPayload(bootstrap, initialIncludeDeleted, 0);
         bootstrapCompletedRef.current = true;
         setIsLoadingDataset(false);
-      })
-      .catch((err) => {
+      } catch (err) {
         if (controller.signal.aborted) {
           return;
         }
@@ -724,7 +892,10 @@ function TickLabWorkspace({
         }
         bootstrapCompletedRef.current = true;
         setIsLoadingDataset(false);
-      });
+      }
+    };
+
+    void runBootstrap();
 
     return () => {
       controller.abort();
@@ -980,7 +1151,13 @@ function TickLabWorkspace({
         return;
       }
       const localActorId = getClientActorId();
-      if (localActorId && parsed.actor_id === localActorId) {
+      const scopedLocalActorId = localActorId
+        ? `${authSession.user.id}:${localActorId}`
+        : null;
+      if (
+        localActorId &&
+        (parsed.actor_id === localActorId || parsed.actor_id === scopedLocalActorId)
+      ) {
         return;
       }
 
@@ -1049,25 +1226,25 @@ function TickLabWorkspace({
       source.removeEventListener("dataset_mutated", handleDatasetMutated as EventListener);
       source.close();
     };
-  }, [selectedDatasetId, silentlySyncDatasetWindow]);
+  }, [authSession.user.id, selectedDatasetId, silentlySyncDatasetWindow]);
 
   const handleRescan = useCallback(async () => {
     setIsScanning(true);
     setErrorMessage("");
     try {
-      const scanRes = await triggerScan();
+      const scanRes = await triggerScan(selectedTeamIdRef.current || undefined);
       if (scanRes.errors.length > 0) {
         setErrorMessage(scanRes.errors[0]);
       }
       episodeDetailCacheRef.current.clear();
-      await refreshDatasets();
+      await loadTeamWorkspace(selectedTeamIdRef.current || undefined, selectedDatasetIdRef.current || undefined);
       setScanRevision((prev) => prev + 1);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Rescan failed");
     } finally {
       setIsScanning(false);
     }
-  }, [refreshDatasets]);
+  }, [loadTeamWorkspace]);
 
   const applyInPlaceEditResult = useCallback(
     async (
@@ -1607,12 +1784,13 @@ function TickLabWorkspace({
     async (result: ImportDatasetResult) => {
       clearPendingNavigation();
       episodeDetailCacheRef.current.clear();
-      await refreshDatasets(result.dataset_id);
-      selectedEpisodeIdRef.current = "";
-      setSelectedEpisodeId("");
+      await loadTeamWorkspace(
+        result.team_id ?? (selectedTeamIdRef.current || undefined),
+        result.dataset_id,
+      );
       setScanRevision((prev) => prev + 1);
     },
-    [clearPendingNavigation, refreshDatasets],
+    [clearPendingNavigation, loadTeamWorkspace],
   );
 
   const handleExportZip = useCallback(async () => {
@@ -1651,6 +1829,31 @@ function TickLabWorkspace({
   const handleToggleTelemetryGraph = useCallback(
     () => setShowTelemetryGraph((prev) => !prev),
     [],
+  );
+
+  const handleSelectTeam = useCallback(
+    (teamId: string) => {
+      if (!teamId || teamId === selectedTeamIdRef.current) {
+        return;
+      }
+      setMobileDrawer("none");
+      void loadTeamWorkspace(teamId);
+    },
+    [loadTeamWorkspace],
+  );
+
+  const handleOpenTeamModal = useCallback(() => {
+    setIsTeamModalOpen(true);
+  }, []);
+
+  const handleWorkspaceRefresh = useCallback(
+    async (nextTeamId?: string) => {
+      await loadTeamWorkspace(
+        nextTeamId ?? (selectedTeamIdRef.current || undefined),
+        selectedDatasetIdRef.current || undefined,
+      );
+    },
+    [loadTeamWorkspace],
   );
 
   const handleSelectDataset = useCallback((datasetId: string) => {
@@ -1733,7 +1936,8 @@ function TickLabWorkspace({
   useKeyboardNavigation({
     visibleEpisodesRef,
     selectedEpisodeIdRef,
-    modalOpen: isImportModalOpen,
+    modalOpen: isImportModalOpen || isTeamModalOpen,
+    canEdit,
     onSelectEpisode: selectEpisodeImmediate,
     onTogglePlay: playbackStore.togglePlay,
     onStepFrame: playbackStore.stepFrame,
@@ -1770,6 +1974,9 @@ function TickLabWorkspace({
     isExporting,
     exportProgress,
     isMutating: isMutatingEpisode,
+    canEdit,
+    canImport,
+    canExport,
     onSearchChange: setSearchQuery,
     onToggleMergeId: handleToggleMergeId,
     onClearMergeSelection: handleClearMergeSelection,
@@ -1784,6 +1991,7 @@ function TickLabWorkspace({
     playbackStore,
     isLoading: isLoadingDataset,
     isMutating: isMutatingEpisode,
+    canEdit,
     confirmBeforeDelete: settings.confirmBeforeDelete,
     onDeleteEpisode: handleDeleteEpisode,
     onRestoreEpisode: handleRestoreEpisode,
@@ -1798,6 +2006,10 @@ function TickLabWorkspace({
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-slate-50 text-slate-900">
       <HeaderBar
+        teams={teams}
+        selectedTeamId={selectedTeamId}
+        canEdit={canEdit}
+        canImport={canImport}
         datasets={datasets}
         selectedDatasetId={selectedDatasetId}
         selectedEpisodeIndex={selectedEpisodeIndex}
@@ -1816,6 +2028,8 @@ function TickLabWorkspace({
         authSession={authSession}
         isLoggingOut={isLoggingOut}
         logoutError={logoutError}
+        onSelectTeam={handleSelectTeam}
+        onOpenTeamModal={handleOpenTeamModal}
         onSelectDataset={handleSelectDataset}
         onRescan={handleRescan}
         onUndo={handleUndoClick}
@@ -1875,6 +2089,7 @@ function TickLabWorkspace({
             fps={episodeDetail?.fps ?? DEFAULT_FPS}
             disabled={!episodeDetail}
             isMutating={isMutatingEpisode}
+            canEdit={canEdit}
             clipBoundaries={episodeDetail?.clip_boundaries ?? []}
             isTrimmed={episodeDetail?.is_trimmed ?? false}
             showTelemetryGraph={showTelemetryGraph}
@@ -1933,9 +2148,21 @@ function TickLabWorkspace({
 
       <ImportDatasetModal
         open={isImportModalOpen}
+        teamId={selectedTeamId || undefined}
+        teamName={selectedTeamSummary?.name}
         onOpenChange={setIsImportModalOpen}
         onImportStart={playbackStore.pause}
         onImported={handleImported}
+      />
+
+      <TeamManagementModal
+        open={isTeamModalOpen}
+        onOpenChange={setIsTeamModalOpen}
+        teams={teams}
+        selectedTeamId={selectedTeamId}
+        datasets={datasets}
+        currentUserId={authSession.user.id}
+        onWorkspaceRefresh={handleWorkspaceRefresh}
       />
     </div>
   );

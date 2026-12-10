@@ -374,6 +374,9 @@ def prepare_staged_zip_import(
 def index_staged_dataset_import(
     staged: StagedDatasetImport,
     session: Session | None = None,
+    *,
+    team_id: uuid.UUID | None = None,
+    created_by: uuid.UUID | None = None,
 ) -> ImportDatasetResult:
     """Register an atomically promoted dataset in PostgreSQL without full rescan."""
     try:
@@ -383,6 +386,8 @@ def index_staged_dataset_import(
             session=session,
             preloaded_info=staged.info,
             preloaded_episode_rows=staged.episode_rows,
+            team_id=team_id,
+            created_by=created_by,
         )
     except Exception as exc:
         _rollback_destination(staged.destination)
@@ -392,6 +397,7 @@ def index_staged_dataset_import(
 
     return ImportDatasetResult(
         dataset_id=staged.dataset_id,
+        team_id=str(team_id) if team_id else None,
         episodes_indexed=int(staged.info.get("total_episodes", indexed_episodes)),
         total_frames=int(staged.info.get("total_frames", 0)),
         robot_type=str(staged.info["robot_type"]) if staged.info.get("robot_type") else None,
@@ -405,6 +411,9 @@ def import_dataset_zip(
     dataset_name: str | None = None,
     datasets_dir: Path | None = None,
     session: Session | None = None,
+    *,
+    team_id: uuid.UUID | None = None,
+    created_by: uuid.UUID | None = None,
 ) -> ImportDatasetResult:
     """Validate an on-disk LeRobot v3.0+ ZIP via same-volume staging and index PostgreSQL."""
     target_datasets_dir, staging_dir = create_import_staging_dir(datasets_dir)
@@ -416,7 +425,9 @@ def import_dataset_zip(
         dataset_name=dataset_name,
         unlink_source_zip=False,
     )
-    return index_staged_dataset_import(staged, session=session)
+    return index_staged_dataset_import(
+        staged, session=session, team_id=team_id, created_by=created_by
+    )
 
 
 def import_dataset_zip_stream(
@@ -425,6 +436,9 @@ def import_dataset_zip_stream(
     dataset_name: str | None = None,
     datasets_dir: Path | None = None,
     session: Session | None = None,
+    *,
+    team_id: uuid.UUID | None = None,
+    created_by: uuid.UUID | None = None,
 ) -> ImportDatasetResult:
     """Stream a ZIP BinaryIO onto the target volume, unpack, validate, and index."""
     target_datasets_dir, staging_dir = create_import_staging_dir(datasets_dir)
@@ -445,7 +459,9 @@ def import_dataset_zip_stream(
         dataset_name=dataset_name,
         unlink_source_zip=True,
     )
-    return index_staged_dataset_import(staged, session=session)
+    return index_staged_dataset_import(
+        staged, session=session, team_id=team_id, created_by=created_by
+    )
 
 
 def prepare_local_dataset_import(
@@ -535,6 +551,9 @@ def import_local_dataset(
     dataset_name: str | None = None,
     datasets_dir: Path | None = None,
     session: Session | None = None,
+    *,
+    team_id: uuid.UUID | None = None,
+    created_by: uuid.UUID | None = None,
 ) -> ImportDatasetResult:
     """Import an existing local LeRobot v3.0+ folder via symlink (``link``) or copy (``copy``)."""
     staged = prepare_local_dataset_import(
@@ -543,4 +562,6 @@ def import_local_dataset(
         dataset_name=dataset_name,
         datasets_dir=datasets_dir,
     )
-    return index_staged_dataset_import(staged, session=session)
+    return index_staged_dataset_import(
+        staged, session=session, team_id=team_id, created_by=created_by
+    )

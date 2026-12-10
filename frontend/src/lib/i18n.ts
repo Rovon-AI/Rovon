@@ -101,6 +101,63 @@ export interface AppMessages {
     displayNameTooLong: string;
     displayNameControlChars: string;
   };
+  team: {
+    personalTag: string;
+    defaultTag: string;
+    readOnlyBadge: string;
+    manageButton: string;
+    modalTitle: string;
+    modalDescription: string;
+    tabMembers: string;
+    tabDatasets: string;
+    tabSettings: string;
+    createTeamTitle: string;
+    createTeamPlaceholder: string;
+    createTeamButton: string;
+    creatingTeam: string;
+    renameTeamTitle: string;
+    renameTeamButton: string;
+    deleteTeamTitle: string;
+    deleteTeamDescription: string;
+    deleteTeamButton: string;
+    deleteTeamConfirmTitle: string;
+    deleteTeamConfirmBody: string;
+    personalReadonlyNotice: string;
+    addMemberTitle: string;
+    usernamePlaceholder: string;
+    addMemberButton: string;
+    addingMember: string;
+    customPermissionsLabel: string;
+    savePermissions: string;
+    cancelEdit: string;
+    editMember: string;
+    removeMember: string;
+    leaveTeam: string;
+    leaveTeamConfirmTitle: string;
+    leaveTeamConfirmBody: string;
+    transferOwnership: string;
+    transferConfirmTitle: string;
+    transferConfirmBody: string;
+    noDatasets: string;
+    moveDatasetLabel: string;
+    moveButton: string;
+    deleteDatasetButton: string;
+    deleteDatasetConfirmTitle: string;
+    deleteDatasetConfirmBody: string;
+    roleOwner: string;
+    roleAdmin: string;
+    roleEditor: string;
+    roleViewer: string;
+    roleCustom: string;
+    permEdit: string;
+    permImport: string;
+    permExport: string;
+    permDeleteDataset: string;
+    permMoveDataset: string;
+    permManageMembers: string;
+    cancel: string;
+    confirm: string;
+  };
 }
 
 const MESSAGES: Record<Locale, AppMessages> = {
@@ -202,6 +259,64 @@ const MESSAGES: Record<Locale, AppMessages> = {
       displayNameTooLong: "表示名は 64 文字以内で入力してください。",
       displayNameControlChars: "表示名に使用できない制御文字が含まれています。",
     },
+    team: {
+      personalTag: "個人",
+      defaultTag: "共有",
+      readOnlyBadge: "閲覧専用",
+      manageButton: "チーム設定",
+      modalTitle: "チーム・ワークスペース管理",
+      modalDescription: "メンバーの追加・ロール・個別権限、データセットの移動や削除、チーム作成を管理します。",
+      tabMembers: "メンバー",
+      tabDatasets: "データセット",
+      tabSettings: "チーム設定 / 新規作成",
+      createTeamTitle: "新しいチームを作成",
+      createTeamPlaceholder: "例: Robotics Lab",
+      createTeamButton: "チームを作成",
+      creatingTeam: "作成中...",
+      renameTeamTitle: "チーム名を変更",
+      renameTeamButton: "名前を保存",
+      deleteTeamTitle: "チームを削除",
+      deleteTeamDescription: "データセットが空の共有チームのみ削除できます（Personal / Default チームは削除不可）。",
+      deleteTeamButton: "このチームを削除",
+      deleteTeamConfirmTitle: "チームを削除しますか？",
+      deleteTeamConfirmBody: "チーム「{name}」を削除します。この操作は元に戻せません。",
+      personalReadonlyNotice: "Personal チームはあなた専用のワークスペースのため、メンバーの追加や削除はできません。",
+      addMemberTitle: "メンバーを追加（ユーザー名指定）",
+      usernamePlaceholder: "既存ユーザー名を入力",
+      addMemberButton: "追加",
+      addingMember: "追加中...",
+      customPermissionsLabel: "個別権限オーバーライド（任意）",
+      savePermissions: "保存",
+      cancelEdit: "キャンセル",
+      editMember: "権限編集",
+      removeMember: "削除",
+      leaveTeam: "チームから退出",
+      leaveTeamConfirmTitle: "チームから退出しますか？",
+      leaveTeamConfirmBody: "「{name}」から退出すると、このチームのデータセットにアクセスできなくなります。",
+      transferOwnership: "オーナー移譲",
+      transferConfirmTitle: "オーナー権限を移譲しますか？",
+      transferConfirmBody: "「{username}」にオーナー権限を移譲します。あなたは Admin ロールになります。",
+      noDatasets: "このチームにはデータセットがありません。",
+      moveDatasetLabel: "移動先チーム",
+      moveButton: "移動",
+      deleteDatasetButton: "削除",
+      deleteDatasetConfirmTitle: "データセットを削除しますか？",
+      deleteDatasetConfirmBody:
+        "データセット「{id}」を削除します。ローカルリンク（シンボリックリンク）の場合はリンクのみ解除され、元のディレクトリは保持されます。",
+      roleOwner: "Owner",
+      roleAdmin: "Admin",
+      roleEditor: "Editor",
+      roleViewer: "Viewer",
+      roleCustom: "Custom",
+      permEdit: "キュレーション編集",
+      permImport: "インポート / スキャン",
+      permExport: "ZIP エクスポート",
+      permDeleteDataset: "データセット削除",
+      permMoveDataset: "チーム間移動",
+      permManageMembers: "メンバー管理",
+      cancel: "キャンセル",
+      confirm: "実行",
+    },
   },
   en: {
     auth: {
@@ -300,6 +415,64 @@ const MESSAGES: Record<Locale, AppMessages> = {
         "Username must be 3 to 32 half-width alphanumeric characters (A-Z, a-z, 0-9; symbols are not allowed).",
       displayNameTooLong: "Display name must be at most 64 characters.",
       displayNameControlChars: "Display name contains invalid control characters.",
+    },
+    team: {
+      personalTag: "Personal",
+      defaultTag: "Shared",
+      readOnlyBadge: "Read-only",
+      manageButton: "Team Settings",
+      modalTitle: "Team & Workspace Management",
+      modalDescription: "Manage team members, roles, custom permissions, dataset transfers, and new teams.",
+      tabMembers: "Members",
+      tabDatasets: "Datasets",
+      tabSettings: "Settings / New Team",
+      createTeamTitle: "Create New Team",
+      createTeamPlaceholder: "e.g. Robotics Lab",
+      createTeamButton: "Create Team",
+      creatingTeam: "Creating...",
+      renameTeamTitle: "Rename Team",
+      renameTeamButton: "Save Name",
+      deleteTeamTitle: "Delete Team",
+      deleteTeamDescription: "Only empty shared teams can be deleted (Personal and Default teams cannot be deleted).",
+      deleteTeamButton: "Delete Team",
+      deleteTeamConfirmTitle: "Delete this team?",
+      deleteTeamConfirmBody: "Delete team \"{name}\"? This action cannot be undone.",
+      personalReadonlyNotice: "Personal workspaces are private to your account and cannot have additional members.",
+      addMemberTitle: "Add Member by Username",
+      usernamePlaceholder: "Existing username",
+      addMemberButton: "Add",
+      addingMember: "Adding...",
+      customPermissionsLabel: "Granular Permission Overrides (optional)",
+      savePermissions: "Save",
+      cancelEdit: "Cancel",
+      editMember: "Edit Role",
+      removeMember: "Remove",
+      leaveTeam: "Leave Team",
+      leaveTeamConfirmTitle: "Leave this team?",
+      leaveTeamConfirmBody: "Leaving \"{name}\" removes your access to its datasets.",
+      transferOwnership: "Transfer Ownership",
+      transferConfirmTitle: "Transfer team ownership?",
+      transferConfirmBody: "Transfer ownership to \"{username}\"? Your role will become Admin.",
+      noDatasets: "No datasets in this team.",
+      moveDatasetLabel: "Target team",
+      moveButton: "Move",
+      deleteDatasetButton: "Delete",
+      deleteDatasetConfirmTitle: "Delete this dataset?",
+      deleteDatasetConfirmBody:
+        "Delete dataset \"{id}\"? Linked local directories only unlink the symlink without deleting original source files.",
+      roleOwner: "Owner",
+      roleAdmin: "Admin",
+      roleEditor: "Editor",
+      roleViewer: "Viewer",
+      roleCustom: "Custom",
+      permEdit: "Curation Edit",
+      permImport: "Import / Scan",
+      permExport: "ZIP Export",
+      permDeleteDataset: "Delete Dataset",
+      permMoveDataset: "Move Dataset",
+      permManageMembers: "Manage Members",
+      cancel: "Cancel",
+      confirm: "Confirm",
     },
   },
 };

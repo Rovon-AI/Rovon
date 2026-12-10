@@ -53,6 +53,7 @@ class _StreamingMultipartState:
     saw_file_part: bool = False
     original_filename: str = "dataset.zip"
     dataset_name: str | None = None
+    team_id: str | None = None
     zip_bytes_written: int = 0
 
     def reset_part(self) -> None:
@@ -123,8 +124,12 @@ class _StreamingMultipartState:
         self.field_buffer.extend(data[start:end])
 
     def on_part_end(self) -> None:
-        if not self.is_file_part and self.field_name == "dataset_name":
-            self.dataset_name = _decode_bytes(bytes(self.field_buffer), self.charset)
+        if not self.is_file_part:
+            if self.field_name == "dataset_name":
+                self.dataset_name = _decode_bytes(bytes(self.field_buffer), self.charset)
+            elif self.field_name == "team_id":
+                decoded_team_id = _decode_bytes(bytes(self.field_buffer), self.charset).strip()
+                self.team_id = decoded_team_id or None
         self.reset_part()
 
     def on_end(self) -> None:
@@ -166,10 +171,10 @@ def _parse_multipart_header(content_type_header: str) -> tuple[bytes, str]:
 async def stream_multipart_zip_to_staging(
     request: Request,
     zip_path: Path,
-) -> tuple[str, str | None]:
+) -> tuple[str, str | None, str | None]:
     """Stream an incoming ``multipart/form-data`` ZIP directly to ``zip_path`` on disk.
 
-    Returns ``(original_filename, dataset_name)`` while keeping RAM usage bounded to a
+    Returns ``(original_filename, dataset_name, team_id)`` while keeping RAM usage bounded to a
     4 MiB write buffer and avoiding any temporary copy in ``/tmp``.
     """
     boundary, charset = _parse_multipart_header(request.headers.get("content-type", ""))
@@ -210,4 +215,4 @@ async def stream_multipart_zip_to_staging(
     if not state.saw_file_part or state.zip_bytes_written == 0:
         raise ImportValidationError("Uploaded 'file' part is missing or empty.")
 
-    return state.original_filename, state.dataset_name
+    return state.original_filename, state.dataset_name, state.team_id
