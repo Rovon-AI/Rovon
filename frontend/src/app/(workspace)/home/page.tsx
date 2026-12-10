@@ -1,78 +1,52 @@
 "use client";
 
 import {
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
+  ArrowRight,
+  BookOpen,
   Camera,
+  Clock,
   Database,
-  ExternalLink,
+  EyeOff,
+  Film,
   FolderInput,
   Loader2,
-  RefreshCw,
-  Search,
-  Trash2,
+  Settings,
+  Users,
 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAppSession } from "@/components/AppSessionProvider";
 import { ImportDatasetModal } from "@/components/ImportDatasetModal";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { deleteDataset, fetchDatasets, triggerScan } from "@/lib/api";
-import { formatMessage, useLocale } from "@/lib/i18n";
+import { fetchDatasets } from "@/lib/api";
+import { useLocale } from "@/lib/i18n";
+import {
+  getRecentDatasetIdsForTeam,
+  recordRecentDataset,
+  useHomeTutorialVisibility,
+} from "@/lib/workspacePreferences";
 import type { DatasetSummary, ImportDatasetResult } from "@/types/ticklab";
 
-type SortColumn = "name" | "robot_type" | "active_episodes" | "total_frames" | "fps" | "updated_at";
-type SortDirection = "asc" | "desc";
+const MAX_HOME_RECENT_DATASETS = 3;
 
-function formatShortTimestamp(iso: string): string {
-  if (!iso) {
-    return "—";
-  }
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso.slice(0, 16);
-  }
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mm = String(date.getMinutes()).padStart(2, "0");
-  return `${y}-${m}-${d} ${hh}:${mm}`;
-}
-
-export default function HomeDatasetsPage() {
+export default function HomePage() {
   const router = useRouter();
-  const { messages } = useLocale();
-  const { selectedTeamId, activeTeam, refreshTeams } = useAppSession();
+  const { locale, messages } = useLocale();
+  const { authSession, selectedTeamId, activeTeam, refreshTeams } = useAppSession();
+  const { showTutorial, dismissForever, showAgain } = useHomeTutorialVisibility();
 
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isScanning, setIsScanning] = useState<boolean>(false);
-  const [deletingDatasetId, setDeletingDatasetId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>("");
-
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [sortCol, setSortCol] = useState<SortColumn>("name");
-  const [sortDir, setSortDir] = useState<SortDirection>("asc");
   const [importModalOpen, setImportModalOpen] = useState<boolean>(false);
+  const [recentIds, setRecentIds] = useState<string[]>([]);
 
   const canImport = activeTeam ? activeTeam.my_permissions.can_import : false;
-  const canDelete = activeTeam ? activeTeam.my_permissions.can_delete_dataset : false;
+  const userId = authSession?.user.id ?? "";
 
-  const loadDatasets = useCallback(async (teamId: string) => {
+  const loadTeamDatasets = useCallback(async (teamId: string) => {
     if (!teamId) {
       setDatasets([]);
       setIsLoading(false);
@@ -91,149 +65,156 @@ export default function HomeDatasetsPage() {
   }, []);
 
   useEffect(() => {
-    void loadDatasets(selectedTeamId);
-  }, [loadDatasets, selectedTeamId]);
+    void loadTeamDatasets(selectedTeamId);
+  }, [loadTeamDatasets, selectedTeamId]);
 
-  const handleSort = (column: SortColumn) => {
-    if (sortCol === column) {
-      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
-    } else {
-      setSortCol(column);
-      setSortDir(column === "name" || column === "robot_type" ? "asc" : "desc");
-    }
-  };
-
-  const filteredAndSorted = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = q
-      ? datasets.filter((ds) => {
-          const name = (ds.name || ds.id).toLowerCase();
-          const robot = (ds.robot_type || "").toLowerCase();
-          const cams = ds.cameras.map((c) => c.label.toLowerCase()).join(" ");
-          return name.includes(q) || robot.includes(q) || cams.includes(q);
-        })
-      : datasets;
-
-    return [...filtered].sort((a, b) => {
-      let cmp = 0;
-      switch (sortCol) {
-        case "name":
-          cmp = (a.name || a.id).localeCompare(b.name || b.id);
-          break;
-        case "robot_type":
-          cmp = (a.robot_type || "").localeCompare(b.robot_type || "");
-          break;
-        case "active_episodes":
-          cmp = a.active_episodes - b.active_episodes;
-          break;
-        case "total_frames":
-          cmp = a.total_frames - b.total_frames;
-          break;
-        case "fps":
-          cmp = a.fps - b.fps;
-          break;
-        case "updated_at":
-          cmp = a.updated_at.localeCompare(b.updated_at);
-          break;
-      }
-      return sortDir === "asc" ? cmp : -cmp;
-    });
-  }, [datasets, searchQuery, sortCol, sortDir]);
-
-  const handleRescan = async () => {
-    if (!selectedTeamId || !canImport || isScanning) {
+  useEffect(() => {
+    if (!userId || !selectedTeamId) {
+      setRecentIds([]);
       return;
     }
-    setIsScanning(true);
-    setErrorMessage("");
-    try {
-      await triggerScan(selectedTeamId);
-      await Promise.all([loadDatasets(selectedTeamId), refreshTeams(selectedTeamId)]);
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsScanning(false);
+    setRecentIds(getRecentDatasetIdsForTeam(userId, selectedTeamId));
+  }, [selectedTeamId, userId]);
+
+  // Prioritize recently opened datasets in the current team, then fill up to 3 by latest updated_at.
+  const quickOpenDatasets = useMemo(() => {
+    if (datasets.length === 0) {
+      return [];
     }
-  };
+    const byId = new Map(datasets.map((ds) => [ds.id, ds]));
+    const ordered: DatasetSummary[] = [];
+    const seen = new Set<string>();
+
+    for (const id of recentIds) {
+      const ds = byId.get(id);
+      if (ds && !seen.has(ds.id)) {
+        ordered.push(ds);
+        seen.add(ds.id);
+        if (ordered.length >= MAX_HOME_RECENT_DATASETS) {
+          return ordered;
+        }
+      }
+    }
+
+    const remaining = [...datasets]
+      .filter((ds) => !seen.has(ds.id))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    for (const ds of remaining) {
+      ordered.push(ds);
+      if (ordered.length >= MAX_HOME_RECENT_DATASETS) {
+        break;
+      }
+    }
+    return ordered;
+  }, [datasets, recentIds]);
+
+  const openDataset = useCallback(
+    (datasetId: string, teamId?: string) => {
+      const tid = teamId || selectedTeamId;
+      if (userId && tid && datasetId) {
+        recordRecentDataset(userId, tid, datasetId);
+      }
+      router.push(`/datasets/${encodeURIComponent(datasetId)}`);
+    },
+    [router, selectedTeamId, userId],
+  );
 
   const handleImported = async (result: ImportDatasetResult) => {
-    await Promise.all([loadDatasets(selectedTeamId), refreshTeams(selectedTeamId)]);
+    await Promise.all([loadTeamDatasets(selectedTeamId), refreshTeams(selectedTeamId)]);
     if (result.dataset_id) {
-      router.push(`/datasets/${encodeURIComponent(result.dataset_id)}`);
+      openDataset(result.dataset_id, result.team_id ?? selectedTeamId);
     }
   };
 
-  const handleDelete = async (datasetId: string) => {
-    setDeletingDatasetId(datasetId);
-    setErrorMessage("");
-    try {
-      await deleteDataset(datasetId, true);
-      await Promise.all([loadDatasets(selectedTeamId), refreshTeams(selectedTeamId)]);
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : String(err));
-    } finally {
-      setDeletingDatasetId(null);
-    }
-  };
+  const teamHref = selectedTeamId ? `/teams/${encodeURIComponent(selectedTeamId)}` : "/teams";
+  const isJa = locale === "ja";
 
-  const renderSortIcon = (column: SortColumn) => {
-    if (sortCol !== column) {
-      return <ArrowUpDown className="h-3 w-3 text-zinc-300" strokeWidth={1.75} />;
-    }
-    return sortDir === "asc" ? (
-      <ArrowUp className="h-3 w-3 text-blue-600" strokeWidth={1.75} />
-    ) : (
-      <ArrowDown className="h-3 w-3 text-blue-600" strokeWidth={1.75} />
-    );
-  };
-
-  const h = messages.home;
+  const tutorialSteps = isJa
+    ? [
+        {
+          step: "01",
+          title: "チームを選ぶ・作る",
+          desc: "上部のチーム切替や Teams ページから、個人作業用（Personal）とチーム共有ワークスペースを使い分けます。",
+          actionLabel: "Teams を開く",
+          onAction: () => router.push(teamHref),
+        },
+        {
+          step: "02",
+          title: "データセットを取り込む",
+          desc: "LeRobot v3.0+ 形式の ZIP アップロード、またはローカルフォルダのリンク／コピーで即座にインデックス化します。",
+          actionLabel: "インポートを開く",
+          onAction: canImport ? () => setImportModalOpen(true) : undefined,
+        },
+        {
+          step: "03",
+          title: "スタジオでキュレーション",
+          desc: "マルチカメラ動画と波形を同期再生しながら、Trim・Split・Merge・Task 編集と ZIP エクスポートを行います。",
+          actionLabel: "データセット一覧へ",
+          onAction: () => router.push("/datasets"),
+        },
+      ]
+    : [
+        {
+          step: "01",
+          title: "Select or create a team",
+          desc: "Switch between your Personal workspace and shared team workspaces using the header selector or Teams page.",
+          actionLabel: "Open Teams",
+          onAction: () => router.push(teamHref),
+        },
+        {
+          step: "02",
+          title: "Import a dataset",
+          desc: "Upload a LeRobot v3.0+ ZIP archive or link/copy a local folder directly into the selected team.",
+          actionLabel: "Open Import",
+          onAction: canImport ? () => setImportModalOpen(true) : undefined,
+        },
+        {
+          step: "03",
+          title: "Curate in Studio",
+          desc: "Inspect synchronized multi-camera video and telemetry, apply Trim/Split/Merge edits, and export clean ZIPs.",
+          actionLabel: "Browse Datasets",
+          onAction: () => router.push("/datasets"),
+        },
+      ];
 
   return (
-    <div className="flex h-full flex-col">
-      {/* Compact page header & action toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 bg-white px-5 py-3.5">
-        <div className="min-w-0">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-7 px-6 py-6 sm:px-8 sm:py-7">
+      {/* Compact greeting header */}
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-zinc-200 pb-4">
+        <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-sm font-semibold tracking-tight text-zinc-900">{h.title}</h1>
-            <span className="rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600 tabular-nums">
-              {formatMessage(h.datasetCount, { count: datasets.length })}
-            </span>
+            <h1 className="text-lg font-semibold tracking-tight text-zinc-900">
+              {isJa ? "ホーム" : "Home"}
+            </h1>
+            {activeTeam && (
+              <Badge
+                variant="outline"
+                className="rounded-md border-zinc-200 bg-zinc-50 px-2 py-0.5 text-xs font-medium text-zinc-700"
+              >
+                {activeTeam.name}
+              </Badge>
+            )}
           </div>
-          <p className="mt-0.5 text-xs text-zinc-500">{h.subtitle}</p>
+          <p className="mt-1 text-[13px] text-zinc-500">
+            {isJa
+              ? "直近で開いたチームのデータセットへすぐアクセスできます。"
+              : "Jump straight into recent datasets for your active team workspace."}
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-56 sm:w-64">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400"
-              strokeWidth={1.75}
-            />
-            <Input
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder={h.searchPlaceholder}
-              className="h-8 rounded-md border-zinc-200 bg-zinc-50 pl-8 text-xs text-zinc-900 placeholder:text-zinc-400 focus-visible:bg-white"
-            />
-          </div>
-
-          {canImport && (
+        <div className="flex items-center gap-2">
+          {!showTutorial && (
             <Button
               type="button"
               variant="outline"
               size="sm"
-              disabled={isScanning || !selectedTeamId}
-              onClick={() => void handleRescan()}
-              className="h-8 gap-1.5 rounded-md border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+              onClick={showAgain}
+              className="h-8 gap-1.5 rounded-md border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
             >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${isScanning ? "animate-spin" : ""}`}
-                strokeWidth={1.75}
-              />
-              <span>{isScanning ? h.rescanningButton : h.rescanButton}</span>
+              <BookOpen className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.75} />
+              <span>{messages.nav.showTutorial}</span>
             </Button>
           )}
-
           {canImport && (
             <Button
               type="button"
@@ -243,243 +224,293 @@ export default function HomeDatasetsPage() {
               className="h-8 gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-medium text-white hover:bg-blue-700"
             >
               <FolderInput className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>{h.importButton}</span>
+              <span>{messages.home.importButton}</span>
             </Button>
           )}
         </div>
       </div>
 
       {errorMessage && (
-        <div className="border-b border-rose-200 bg-rose-50 px-5 py-2 text-xs text-rose-700">
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700">
           {errorMessage}
         </div>
       )}
 
-      {/* High-density dataset table */}
-      <div className="min-h-0 flex-1 overflow-auto">
+      {/* Section 1: Recent datasets in active team (up to 3) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
+            <h2 className="text-sm font-semibold text-zinc-900">
+              {isJa
+                ? `直近のデータセット（${activeTeam?.name ?? "チーム"}）`
+                : `Recent Datasets (${activeTeam?.name ?? "Team"})`}
+            </h2>
+            <span className="font-mono text-xs text-zinc-400 tabular-nums">
+              {quickOpenDatasets.length}/{Math.min(datasets.length, MAX_HOME_RECENT_DATASETS)}
+            </span>
+          </div>
+
+          <Link
+            href="/datasets"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-blue-600 transition-colors duration-100 hover:bg-zinc-100"
+          >
+            <span>{isJa ? "すべて表示" : "View all"}</span>
+            <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </Link>
+        </div>
+
         {isLoading ? (
-          <div className="flex h-48 items-center justify-center gap-2 text-xs text-zinc-500">
+          <div className="flex h-32 items-center justify-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50/50 text-xs text-zinc-500">
             <Loader2 className="h-4 w-4 animate-spin text-zinc-400" strokeWidth={1.75} />
             <span>Loading...</span>
           </div>
-        ) : datasets.length === 0 ? (
-          <div className="flex h-64 flex-col items-center justify-center px-6 text-center">
-            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50">
-              <Database className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
+        ) : quickOpenDatasets.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-zinc-200 bg-zinc-50/50 px-6 py-10 text-center">
+            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-zinc-200 bg-white">
+              <Database className="h-5 w-5 text-zinc-400" strokeWidth={1.75} />
             </div>
-            <p className="text-sm font-medium text-zinc-900">{h.emptyTitle}</p>
-            <p className="mt-1 max-w-md text-xs text-zinc-500">{h.emptyDescription}</p>
+            <p className="text-sm font-medium text-zinc-900">{messages.home.emptyTitle}</p>
+            <p className="mt-1 max-w-md text-xs text-zinc-500">{messages.home.emptyDescription}</p>
             {canImport && (
               <Button
                 type="button"
                 size="sm"
                 onClick={() => setImportModalOpen(true)}
-                className="mt-4 h-8 gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-medium text-white hover:bg-blue-700"
+                className="mt-4 h-8 gap-1.5 rounded-md bg-blue-600 px-3.5 text-xs font-medium text-white hover:bg-blue-700"
               >
                 <FolderInput className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>{h.importButton}</span>
+                <span>{messages.home.importButton}</span>
               </Button>
             )}
           </div>
-        ) : filteredAndSorted.length === 0 ? (
-          <div className="flex h-48 flex-col items-center justify-center px-6 text-center">
-            <p className="text-sm font-medium text-zinc-900">{h.noMatchTitle}</p>
-            <p className="mt-1 text-xs text-zinc-500">{h.noMatchDescription}</p>
-          </div>
         ) : (
-          <table className="w-full border-collapse text-left text-[13px]">
-            <thead className="sticky top-0 z-10 border-b border-zinc-200 bg-zinc-50 text-[11px] font-medium tracking-wide text-zinc-500 uppercase">
-              <tr>
-                <th className="px-5 py-2">
-                  <button
-                    type="button"
-                    onClick={() => handleSort("name")}
-                    className="inline-flex items-center gap-1 hover:text-zinc-900"
-                  >
-                    <span>{h.colName}</span>
-                    {renderSortIcon("name")}
-                  </button>
-                </th>
-                <th className="px-3 py-2">
-                  <button
-                    type="button"
-                    onClick={() => handleSort("robot_type")}
-                    className="inline-flex items-center gap-1 hover:text-zinc-900"
-                  >
-                    <span>{h.colRobot}</span>
-                    {renderSortIcon("robot_type")}
-                  </button>
-                </th>
-                <th className="px-3 py-2 text-right">
-                  <button
-                    type="button"
-                    onClick={() => handleSort("active_episodes")}
-                    className="inline-flex items-center justify-end gap-1 hover:text-zinc-900"
-                  >
-                    <span>{h.colEpisodes}</span>
-                    {renderSortIcon("active_episodes")}
-                  </button>
-                </th>
-                <th className="px-3 py-2 text-right">
-                  <button
-                    type="button"
-                    onClick={() => handleSort("total_frames")}
-                    className="inline-flex items-center justify-end gap-1 hover:text-zinc-900"
-                  >
-                    <span>{h.colFrames}</span>
-                    {renderSortIcon("total_frames")}
-                  </button>
-                </th>
-                <th className="px-3 py-2 text-right">
-                  <button
-                    type="button"
-                    onClick={() => handleSort("fps")}
-                    className="inline-flex items-center justify-end gap-1 hover:text-zinc-900"
-                  >
-                    <span>{h.colFps}</span>
-                    {renderSortIcon("fps")}
-                  </button>
-                </th>
-                <th className="hidden px-3 py-2 lg:table-cell">{h.colCameras}</th>
-                <th className="hidden px-3 py-2 xl:table-cell">
-                  <button
-                    type="button"
-                    onClick={() => handleSort("updated_at")}
-                    className="inline-flex items-center gap-1 hover:text-zinc-900"
-                  >
-                    <span>{h.colUpdated}</span>
-                    {renderSortIcon("updated_at")}
-                  </button>
-                </th>
-                <th className="px-5 py-2 text-right">{h.colActions}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-100 bg-white">
-              {filteredAndSorted.map((ds) => {
-                const displayName = ds.name || ds.id;
-                const isDeleting = deletingDatasetId === ds.id;
-                return (
-                  <tr
-                    key={ds.id}
-                    onClick={() => router.push(`/datasets/${encodeURIComponent(ds.id)}`)}
-                    className="group cursor-pointer transition-colors duration-100 hover:bg-zinc-50"
-                  >
-                    <td className="px-5 py-2.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-zinc-900 group-hover:text-blue-600">
-                          {displayName}
-                        </span>
-                        <span className="rounded-sm border border-zinc-200 bg-zinc-50 px-1 py-0 font-mono text-[10px] text-zinc-500">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {quickOpenDatasets.map((ds) => {
+              const displayName = ds.name || ds.id;
+              const isVisited = recentIds.includes(ds.id);
+              return (
+                <button
+                  key={ds.id}
+                  type="button"
+                  onClick={() => openDataset(ds.id, ds.team_id)}
+                  className="group flex flex-col justify-between rounded-lg border border-zinc-200 bg-white p-4 text-left transition-colors duration-100 hover:border-blue-600 hover:bg-zinc-50/50"
+                >
+                  <div className="w-full">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-700 transition-colors duration-100 group-hover:border-blue-200 group-hover:bg-blue-50 group-hover:text-blue-600">
+                        <Film className="h-5 w-5" strokeWidth={1.75} />
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {isVisited && (
+                          <span className="rounded-sm border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700">
+                            {isJa ? "最近開いた" : "Recent"}
+                          </span>
+                        )}
+                        <span className="rounded-sm border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
                           {ds.codebase_version}
                         </span>
                       </div>
-                    </td>
-                    <td className="px-3 py-2.5 font-mono text-xs text-zinc-600">
-                      {ds.robot_type || "—"}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono text-xs text-zinc-800 tabular-nums">
-                      <span>{ds.active_episodes.toLocaleString()}</span>
-                      {ds.deleted_episodes > 0 && (
-                        <span className="ml-1.5 text-[11px] text-zinc-400">
-                          ({formatMessage(h.deletedTag, { count: ds.deleted_episodes })})
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono text-xs text-zinc-700 tabular-nums">
-                      {ds.total_frames.toLocaleString()}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono text-xs text-zinc-700 tabular-nums">
-                      {ds.fps}
-                    </td>
-                    <td className="hidden px-3 py-2.5 lg:table-cell">
-                      <div className="flex flex-wrap items-center gap-1">
-                        {ds.cameras.length === 0 ? (
-                          <span className="text-xs text-zinc-400">—</span>
-                        ) : (
-                          ds.cameras.slice(0, 3).map((cam) => (
-                            <span
-                              key={cam.key}
-                              className="inline-flex items-center gap-1 rounded-sm border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600"
-                            >
-                              <Camera className="h-3 w-3 text-zinc-400" strokeWidth={1.75} />
-                              <span>{cam.label}</span>
-                            </span>
-                          ))
-                        )}
-                        {ds.cameras.length > 3 && (
-                          <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
-                            +{ds.cameras.length - 3}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="hidden px-3 py-2.5 font-mono text-xs text-zinc-500 tabular-nums xl:table-cell">
-                      {formatShortTimestamp(ds.updated_at)}
-                    </td>
-                    <td
-                      className="px-5 py-2.5 text-right"
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      <div className="inline-flex items-center justify-end gap-1">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => router.push(`/datasets/${encodeURIComponent(ds.id)}`)}
-                          className="h-7 gap-1 rounded-md border-zinc-200 bg-white px-2 text-xs text-zinc-700 hover:bg-zinc-100"
-                        >
-                          <span>{h.openStudio}</span>
-                          <ExternalLink className="h-3 w-3 text-zinc-400" strokeWidth={1.75} />
-                        </Button>
+                    </div>
 
-                        {canDelete && (
-                          <AlertDialog>
-                            <AlertDialogTrigger
-                              render={
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  disabled={isDeleting}
-                                  aria-label={messages.team.deleteDatasetButton}
-                                  className="h-7 w-7 rounded-md text-zinc-400 hover:bg-rose-50 hover:text-rose-600"
-                                />
-                              }
-                            >
-                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            </AlertDialogTrigger>
-                            <AlertDialogContent>
-                              <AlertDialogHeader>
-                                <AlertDialogTitle>
-                                  {messages.team.deleteDatasetConfirmTitle}
-                                </AlertDialogTitle>
-                                <AlertDialogDescription>
-                                  {formatMessage(messages.team.deleteDatasetConfirmBody, {
-                                    id: displayName,
-                                  })}
-                                </AlertDialogDescription>
-                              </AlertDialogHeader>
-                              <AlertDialogFooter>
-                                <AlertDialogCancel>{messages.team.cancel}</AlertDialogCancel>
-                                <AlertDialogAction
-                                  onClick={() => void handleDelete(ds.id)}
-                                  className="bg-rose-600 text-white hover:bg-rose-700"
-                                >
-                                  {messages.team.deleteDatasetButton}
-                                </AlertDialogAction>
-                              </AlertDialogFooter>
-                            </AlertDialogContent>
-                          </AlertDialog>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                    <div className="mt-3 truncate text-sm font-semibold text-zinc-900 group-hover:text-blue-600">
+                      {displayName}
+                    </div>
+                    <div className="mt-0.5 truncate font-mono text-xs text-zinc-500">
+                      {ds.robot_type || (isJa ? "ロボット種別未設定" : "Unspecified robot")}
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex w-full items-center justify-between border-t border-zinc-100 pt-2.5 font-mono text-xs text-zinc-500 tabular-nums">
+                    <span>
+                      {ds.active_episodes.toLocaleString()} ep · {ds.fps} fps
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-zinc-400">
+                      <Camera className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>{ds.cameras.length}</span>
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         )}
-      </div>
+      </section>
+
+      {/* Section 2: Quick Navigation with clear large icons */}
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold text-zinc-900">
+          {isJa ? "クイックアクセス" : "Quick Access"}
+        </h2>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {/* Datasets tile */}
+          <Link
+            href="/datasets"
+            className="group flex flex-col justify-between rounded-lg border border-zinc-200 bg-white p-5 transition-colors duration-100 hover:border-blue-600 hover:bg-zinc-50/50"
+          >
+            <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-700 transition-colors duration-100 group-hover:border-blue-200 group-hover:bg-blue-50 group-hover:text-blue-600">
+              <Database className="h-6 w-6" strokeWidth={1.75} />
+            </div>
+            <div className="mt-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[15px] font-semibold text-zinc-900 group-hover:text-blue-600">
+                  {messages.nav.datasets}
+                </span>
+                <span className="font-mono text-xs text-zinc-500 tabular-nums">
+                  {datasets.length}
+                </span>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                {isJa
+                  ? "検索・ソート可能な一覧からデータセットを管理"
+                  : "Browse, search, and sort all datasets in this team"}
+              </p>
+            </div>
+          </Link>
+
+          {/* Import tile */}
+          <button
+            type="button"
+            disabled={!canImport || !selectedTeamId}
+            onClick={() => setImportModalOpen(true)}
+            className="group flex flex-col justify-between rounded-lg border border-zinc-200 bg-white p-5 text-left transition-colors duration-100 hover:border-blue-600 hover:bg-zinc-50/50 disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:border-zinc-200 disabled:hover:bg-white"
+          >
+            <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-700 transition-colors duration-100 group-hover:border-blue-200 group-hover:bg-blue-50 group-hover:text-blue-600">
+              <FolderInput className="h-6 w-6" strokeWidth={1.75} />
+            </div>
+            <div className="mt-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[15px] font-semibold text-zinc-900 group-hover:text-blue-600">
+                  {messages.home.importButton}
+                </span>
+                {!canImport && (
+                  <span className="rounded-sm border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
+                    {messages.team.readOnlyBadge}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                {isJa
+                  ? "ZIP またはローカルフォルダからデータセットを追加"
+                  : "Upload a ZIP archive or link a local dataset directory"}
+              </p>
+            </div>
+          </button>
+
+          {/* Teams tile */}
+          <Link
+            href={teamHref}
+            className="group flex flex-col justify-between rounded-lg border border-zinc-200 bg-white p-5 transition-colors duration-100 hover:border-blue-600 hover:bg-zinc-50/50"
+          >
+            <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-700 transition-colors duration-100 group-hover:border-blue-200 group-hover:bg-blue-50 group-hover:text-blue-600">
+              <Users className="h-6 w-6" strokeWidth={1.75} />
+            </div>
+            <div className="mt-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[15px] font-semibold text-zinc-900 group-hover:text-blue-600">
+                  {messages.nav.team}
+                </span>
+                {activeTeam && (
+                  <span className="font-mono text-xs text-zinc-500 tabular-nums">
+                    {activeTeam.member_count} mem
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                {isJa
+                  ? "メンバー権限・データセット一括整理・一般設定"
+                  : "Manage members, permissions, bulk datasets, and team settings"}
+              </p>
+            </div>
+          </Link>
+
+          {/* Settings tile (planned) */}
+          <div
+            aria-disabled="true"
+            className="flex flex-col justify-between rounded-lg border border-zinc-200 bg-zinc-50/70 p-5 text-zinc-400"
+          >
+            <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-400">
+              <Settings className="h-6 w-6" strokeWidth={1.75} />
+            </div>
+            <div className="mt-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[15px] font-semibold text-zinc-600">
+                  {messages.nav.settings}
+                </span>
+                <span className="rounded-sm border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
+                  {messages.settingsPage.plannedBadge}
+                </span>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                {isJa
+                  ? "再生設定・アカウント管理ページは次期アップデートで追加予定"
+                  : "Playback preferences and account settings coming in a follow-up update"}
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 3: Dismissible Tutorial (can be re-opened anytime from account menu or Home header) */}
+      {showTutorial && (
+        <section className="overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50/70">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              <BookOpen className="h-4 w-4 text-blue-600" strokeWidth={1.75} />
+              <h2 className="text-sm font-semibold text-zinc-900">
+                {isJa ? "はじめての TickLab ガイド" : "Getting Started with TickLab"}
+              </h2>
+            </div>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={dismissForever}
+              className="h-7 gap-1.5 rounded-md px-2.5 text-xs font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+            >
+              <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>{isJa ? "二度と表示しない" : "Don't show again"}</span>
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-1 divide-y divide-zinc-200 md:grid-cols-3 md:divide-x md:divide-y-0">
+            {tutorialSteps.map((item) => (
+              <div key={item.step} className="flex flex-col justify-between p-5">
+                <div>
+                  <span className="font-mono text-xs font-semibold text-blue-600 tabular-nums">
+                    STEP {item.step}
+                  </span>
+                  <h3 className="mt-1.5 text-[14px] font-semibold text-zinc-900">{item.title}</h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-zinc-600">{item.desc}</p>
+                </div>
+
+                {item.onAction && (
+                  <div className="mt-4">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={item.onAction}
+                      className="h-7 gap-1 rounded-md border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
+                    >
+                      <span>{item.actionLabel}</span>
+                      <ArrowRight className="h-3 w-3 text-zinc-400" strokeWidth={1.75} />
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="border-t border-zinc-200 bg-white/70 px-5 py-2 text-[11px] text-zinc-500">
+            {isJa
+              ? "※ 非表示にしても、右上のアカウントメニューまたはホーム画面右上の「チュートリアルを表示」からいつでも再表示できます。"
+              : "You can reopen this guide anytime from the top-right account menu or the Home header."}
+          </div>
+        </section>
+      )}
 
       <ImportDatasetModal
         open={importModalOpen}

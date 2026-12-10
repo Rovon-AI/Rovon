@@ -1,9 +1,11 @@
 "use client";
 
 import {
+  BookOpen,
   ChevronDown,
   Database,
   Globe,
+  Home,
   Loader2,
   LogOut,
   Menu,
@@ -22,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SUPPORTED_LOCALES, useLocale } from "@/lib/i18n";
+import { setHomeTutorialDismissed } from "@/lib/workspacePreferences";
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "ticklab.workspace.sidebar_collapsed.v1";
 
@@ -105,11 +108,18 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     badge?: string;
   }> = [
     {
-      id: "datasets",
+      id: "home",
       href: "/home",
+      label: messages.nav.home,
+      icon: Home,
+      isActive: pathname === "/home",
+    },
+    {
+      id: "datasets",
+      href: "/datasets",
       label: messages.nav.datasets,
       icon: Database,
-      isActive: pathname === "/home" || pathname.startsWith("/datasets/"),
+      isActive: pathname === "/datasets" || pathname.startsWith("/datasets/"),
     },
     {
       id: "teams",
@@ -127,6 +137,13 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       badge: messages.settingsPage.plannedBadge,
     },
   ];
+
+  const handleShowTutorial = () => {
+    setHomeTutorialDismissed(false);
+    if (pathname !== "/home") {
+      router.push("/home");
+    }
+  };
 
   const handleTeamChange = (nextTeamId: string) => {
     selectTeam(nextTeamId);
@@ -310,17 +327,28 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={isLoggingOut}
-                  onClick={() => void logout()}
-                  className="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] font-medium text-rose-700 transition-colors duration-100 hover:bg-rose-50 disabled:opacity-50"
-                >
-                  <LogOut className="h-4 w-4" strokeWidth={1.75} />
-                  <span>
-                    {isLoggingOut ? messages.account.loggingOut : messages.account.logout}
-                  </span>
-                </button>
+                <div className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    onClick={handleShowTutorial}
+                    className="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] font-medium text-zinc-700 transition-colors duration-100 hover:bg-zinc-100"
+                  >
+                    <BookOpen className="h-4 w-4 text-zinc-500" strokeWidth={1.75} />
+                    <span>{messages.nav.showTutorial}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isLoggingOut}
+                    onClick={() => void logout()}
+                    className="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] font-medium text-rose-700 transition-colors duration-100 hover:bg-rose-50 disabled:opacity-50"
+                  >
+                    <LogOut className="h-4 w-4" strokeWidth={1.75} />
+                    <span>
+                      {isLoggingOut ? messages.account.loggingOut : messages.account.logout}
+                    </span>
+                  </button>
+                </div>
               </div>
             </PopoverContent>
           </Popover>
