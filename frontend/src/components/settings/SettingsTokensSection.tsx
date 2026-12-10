@@ -2,6 +2,7 @@
 
 import { KeyRound, Plus } from "lucide-react";
 import { useState } from "react";
+import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
 import { useLocale } from "@/lib/i18n";
 
@@ -14,9 +15,12 @@ export function SettingsTokensSection() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-neutral-200 pb-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight text-neutral-950">
-            Personal access tokens
-          </h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-xl font-bold tracking-tight text-neutral-950">
+              Personal access tokens
+            </h2>
+            <UnimplementedBadge />
+          </div>
           <p className="mt-1 text-sm text-neutral-600">
             {isJa
               ? "CLI や Python スクリプト、自動化パイプラインから TickLab API へアクセスするための個人用トークンです。"
