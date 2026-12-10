@@ -180,7 +180,7 @@ The frontend listens on `0.0.0.0:3000` by default and proxies `/api/*` requests 
 | **Backend Health Check** | `http://localhost:8000/health` | `http://<server-ip>:8000/health` | Returns `{"status": "ok"}` |
 
 - **Live Dataset Updates**: Adding, removing, or updating datasets under `./data/datasets/` **does not require a server restart**. Click **Rescan** in the top-right header (or call `POST /api/scan?team_id=...`) to refresh immediately (newly discovered datasets are assigned to the selected team while existing datasets retain their team ownership).
-- **Schema Auto-Migration**: Existing PostgreSQL databases automatically migrate on server startup—creating `teams` and `team_members`, creating the shared `Default` team, assigning existing `datasets` to `Default`, and provisioning `Personal` + `Default` memberships for existing users.
+- **Schema Auto-Migration & Default Team Governance**: Existing PostgreSQL databases automatically migrate on server startup—creating `teams` and `team_members`, creating the shared `Default` team, assigning existing `datasets` to `Default`, and provisioning a `Personal` workspace for existing users. Newly registered users start on their `Personal` team and do **not** auto-join `Default` unless `TICKLAB_DEFAULT_TEAM_AUTO_JOIN=true` (which grants `viewer` access only). Designate the `Default` team owner explicitly via `TICKLAB_INITIAL_OWNER_USERNAME` or `uv run --project backend python -m ticklab_server.team_cli set-default-owner <username>`.
 - **Fetching Hugging Face Datasets (Git LFS)**: If you `git clone` a dataset from Hugging Face Hub, run `git lfs pull` inside the dataset directory (or use `hf download`) so `.parquet` and `.mp4` files are not left as Git LFS pointers.
 
 ---
@@ -200,6 +200,9 @@ The frontend listens on `0.0.0.0:3000` by default and proxies `/api/*` requests 
 | `TICKLAB_SESSION_TTL_HOURS` | `168` | Password session lifetime in hours (`1`–`720`) |
 | `TICKLAB_DEV_SESSION_TTL_HOURS` | `24` | Dev Mode session lifetime in hours (`1`–`168`) |
 | `TICKLAB_COOKIE_SECURE` | `auto` | Sets cookie `Secure` flag (`auto` uses `true` on HTTPS / `X-Forwarded-Proto: https`, `false` on plain HTTP) |
+| `TICKLAB_DEFAULT_TEAM_AUTO_JOIN` | `false` | When `true`, automatically adds new users to the shared `Default` team with the read-only `viewer` role |
+| `TICKLAB_INITIAL_OWNER_USERNAME` | `""` | Explicitly assigns the specified username (case-insensitive) as `owner` of the shared `Default` team when no owner is set |
+| `TICKLAB_ALLOWED_DEV_ORIGINS` | `""` | Additional comma-separated hostnames/IPs allowed by `next dev` (host LAN IPs are auto-detected) |
 
 ---
 

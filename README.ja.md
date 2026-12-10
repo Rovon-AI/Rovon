@@ -180,7 +180,7 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 | **Backend ヘルスチェック** | `http://localhost:8000/health` | `http://<サーバIP>:8000/health` | `{"status": "ok"}` を返却 |
 
 - **運用中のデータセット更新**: `./data/datasets/` 配下のデータセットを追加・削除・更新しても **サーバー再起動は不要** です。ヘッダー右上の **Rescan** ボタン（または `POST /api/scan?team_id=...`）を押すと即時リフレッシュされます（新規フォルダは選択中チームに紐付き、既存データセットのチーム所属は保持されます）。
-- **既存 DB への自動マイグレーション**: 既存の PostgreSQL DB を使用している場合でも、サーバー起動時に `teams` / `team_members` テーブル作成、共有 `Default` チーム作成、既存データセットの移行、および既存ユーザーの `Personal` / `Default` 所属付与が自動実行されます。
+- **既存 DB への自動マイグレーションと Default チーム運用**: 既存の PostgreSQL DB を使用している場合でも、サーバー起動時に `teams` / `team_members` テーブル作成、共有 `Default` チーム作成、既存データセットの移行、および既存ユーザーの `Personal` チーム作成が自動実行されます。新規登録ユーザーは原則 `Personal` チームから開始し、`Default` チームには自動参加しません（`TICKLAB_DEFAULT_TEAM_AUTO_JOIN=true` 指定時のみ `viewer` 権限で自動参加）。`Default` チームのオーナーは環境変数 `TICKLAB_INITIAL_OWNER_USERNAME` または CLI（`uv run --project backend python -m ticklab_server.team_cli set-default-owner <username>`）で明示指定します。
 - **Hugging Face データセットの取得（Git LFS）**: Hugging Face Hub から `git clone` した場合は `git lfs pull` を実行するか `hf download` で取得し、`.parquet` / `.mp4` がポインタファイルのままにならないようにしてください。
 
 ---
@@ -200,6 +200,9 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 | `TICKLAB_SESSION_TTL_HOURS` | `168` | 通常ログインセッションの有効期限（時間、`1`〜`720`） |
 | `TICKLAB_DEV_SESSION_TTL_HOURS` | `24` | 開発モードセッションの有効期限（時間、`1`〜`168`） |
 | `TICKLAB_COOKIE_SECURE` | `auto` | セッション Cookie の `Secure` 属性制御（`auto` は HTTPS / `X-Forwarded-Proto: https` で `true`、HTTP では `false`） |
+| `TICKLAB_DEFAULT_TEAM_AUTO_JOIN` | `false` | `true` の場合のみ、新規ユーザーを共有 `Default` チームへ `viewer` ロールで自動参加させる |
+| `TICKLAB_INITIAL_OWNER_USERNAME` | `""` | 共有 `Default` チームのオーナー未設定時に `owner` を付与するユーザー名（大文字・小文字無視）を明示指定 |
+| `TICKLAB_ALLOWED_DEV_ORIGINS` | `""` | `next dev` で追加許可するホスト名／IP のカンマ区切りリスト（ホストの LAN IP は自動検出） |
 
 ---
 

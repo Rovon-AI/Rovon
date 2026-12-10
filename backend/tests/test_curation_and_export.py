@@ -263,6 +263,7 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
         self.env_patch.start()
         scan_datasets(datasets_dir=self.datasets_dir, session=self.db)
         self.authenticate_test_user()
+        self.assign_default_team_owner()
 
     def tearDown(self) -> None:
         self.env_patch.stop()

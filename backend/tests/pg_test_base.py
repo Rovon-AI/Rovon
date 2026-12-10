@@ -101,6 +101,7 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
         super().setUp()
         self._auth_cookie_header: dict[str, str] | None = None
         self._authenticated_user_id: str | None = None
+        self._authenticated_username: str | None = None
         self.connection = get_engine().connect()
         self.outer_tx = self.connection.begin()
         self.db = Session(
@@ -123,6 +124,7 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
     def tearDown(self) -> None:
         self._auth_cookie_header = None
         self._authenticated_user_id = None
+        self._authenticated_username = None
         app.dependency_overrides.pop(get_db, None)
         try:
             try:
@@ -145,6 +147,20 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
         """Return the active authenticated user's UUID string."""
         assert self._authenticated_user_id is not None
         return self._authenticated_user_id
+
+    @property
+    def authenticated_username(self) -> str:
+        """Return the active authenticated user's username."""
+        assert self._authenticated_username is not None
+        return self._authenticated_username
+
+    def assign_default_team_owner(self, username: str | None = None) -> None:
+        """Explicitly assign ``username`` (or active test user) as owner of the shared Default team."""
+        from ticklab_server.teams import assign_default_team_owner as _assign_default_owner
+
+        target = username or self.authenticated_username
+        _assign_default_owner(self.db, target)
+        self.db.flush()
 
     def scoped_actor_id(self, raw_actor_id: str) -> str:
         """Return the server-scoped actor ID matching ``get_actor_id``."""
@@ -196,6 +212,7 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
         self.assertEqual(status_code, 201)
         payload = json_mod.loads(body)
         self._authenticated_user_id = str(payload["user"]["id"])
+        self._authenticated_username = str(payload["user"]["username"])
         jar = SimpleCookie()
         jar.load(hdrs.get("set-cookie", ""))
         morsel = jar.get(SESSION_COOKIE_NAME)

@@ -711,6 +711,8 @@ function TickLabWorkspace({
     return () => window.clearTimeout(timer);
   }, [searchQuery, debouncedSearchQuery]);
 
+  const teamStorageKey = `${SELECTED_TEAM_STORAGE_KEY}.${authSession.user.id}`;
+
   const applyBootstrapPayload = useCallback(
     (
       bootstrap: {
@@ -732,9 +734,9 @@ function TickLabWorkspace({
       if (typeof window !== "undefined") {
         try {
           if (nextTeamId) {
-            window.localStorage.setItem(SELECTED_TEAM_STORAGE_KEY, nextTeamId);
+            window.localStorage.setItem(teamStorageKey, nextTeamId);
           } else {
-            window.localStorage.removeItem(SELECTED_TEAM_STORAGE_KEY);
+            window.localStorage.removeItem(teamStorageKey);
           }
         } catch {
           // Ignore storage errors in restricted environments.
@@ -764,7 +766,7 @@ function TickLabWorkspace({
         playbackStoreRef.current.setEpisode(null);
       }
     },
-    [applyPagePayload, debouncedSearchQuery],
+    [applyPagePayload, debouncedSearchQuery, teamStorageKey],
   );
 
   const loadTeamWorkspace = useCallback(
@@ -796,7 +798,7 @@ function TickLabWorkspace({
           if (err instanceof ApiError && err.status === 404 && nextTeamId) {
             if (typeof window !== "undefined") {
               try {
-                window.localStorage.removeItem(SELECTED_TEAM_STORAGE_KEY);
+                window.localStorage.removeItem(teamStorageKey);
               } catch {
                 // Ignore storage errors.
               }
@@ -829,6 +831,7 @@ function TickLabWorkspace({
       clearPendingNavigation,
       settings.showDeleted,
       spritePreviewStore,
+      teamStorageKey,
       telemetryBlockStore,
     ],
   );
@@ -843,7 +846,7 @@ function TickLabWorkspace({
     let storedTeamId: string | undefined;
     if (typeof window !== "undefined") {
       try {
-        storedTeamId = window.localStorage.getItem(SELECTED_TEAM_STORAGE_KEY) || undefined;
+        storedTeamId = window.localStorage.getItem(teamStorageKey) || undefined;
       } catch {
         storedTeamId = undefined;
       }
@@ -863,7 +866,7 @@ function TickLabWorkspace({
           if (err instanceof ApiError && err.status === 404 && storedTeamId) {
             if (typeof window !== "undefined") {
               try {
-                window.localStorage.removeItem(SELECTED_TEAM_STORAGE_KEY);
+                window.localStorage.removeItem(teamStorageKey);
               } catch {
                 // Ignore storage errors.
               }
