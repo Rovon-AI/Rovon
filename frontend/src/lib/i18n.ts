@@ -158,6 +158,108 @@ export interface AppMessages {
     cancel: string;
     confirm: string;
   };
+  nav: {
+    home: string;
+    datasets: string;
+    team: string;
+    ingest: string;
+    settings: string;
+    workspaceLabel: string;
+    noTeams: string;
+    manageTeamLink: string;
+    showTutorial: string;
+  };
+  home: {
+    title: string;
+    subtitle: string;
+    searchPlaceholder: string;
+    importButton: string;
+    rescanButton: string;
+    rescanningButton: string;
+    colName: string;
+    colRobot: string;
+    colEpisodes: string;
+    colFrames: string;
+    colFps: string;
+    colCameras: string;
+    colUpdated: string;
+    colActions: string;
+    openStudio: string;
+    emptyTitle: string;
+    emptyDescription: string;
+    noMatchTitle: string;
+    noMatchDescription: string;
+    deletedTag: string;
+    datasetCount: string;
+  };
+  studio: {
+    backToDatasets: string;
+    datasetNotFoundTitle: string;
+    datasetNotFoundDescription: string;
+    returnHome: string;
+    loadingDataset: string;
+  };
+  settingsPage: {
+    title: string;
+    subtitle: string;
+    sectionGeneral: string;
+    sectionAccount: string;
+    sectionTokens: string;
+    generalTitle: string;
+    generalDescription: string;
+    autoPlayLabel: string;
+    autoPlayDescription: string;
+    showDeletedLabel: string;
+    showDeletedDescription: string;
+    confirmDeleteLabel: string;
+    confirmDeleteDescription: string;
+    playbackRateLabel: string;
+    playbackRateDescription: string;
+    languageLabel: string;
+    languageDescription: string;
+    accountTitle: string;
+    accountDescription: string;
+    usernameField: string;
+    displayNameField: string;
+    authModeField: string;
+    sessionExpiresField: string;
+    passwordChangeTitle: string;
+    passwordChangePlanned: string;
+    tokensTitle: string;
+    tokensDescription: string;
+    plannedBadge: string;
+    tokensPlannedNotice: string;
+  };
+  ingest: {
+    title: string;
+    subtitle: string;
+    previewBadge: string;
+    previewBanner: string;
+    keysTitle: string;
+    keysDescription: string;
+    issueKeyButton: string;
+    colKeyName: string;
+    colTargetTeam: string;
+    colScope: string;
+    colLastUsed: string;
+    colStatus: string;
+    keysEmpty: string;
+    rulesTitle: string;
+    rulesDescription: string;
+    targetTeamLabel: string;
+    ingestModeLabel: string;
+    modeCreateNew: string;
+    modeAppendExisting: string;
+    logsTitle: string;
+    logsDescription: string;
+    colReceivedAt: string;
+    colSourceKey: string;
+    colDataset: string;
+    colEpisodeCount: string;
+    colLogStatus: string;
+    colDetail: string;
+    logsEmpty: string;
+  };
 }
 
 const MESSAGES: Record<Locale, AppMessages> = {
@@ -317,6 +419,108 @@ const MESSAGES: Record<Locale, AppMessages> = {
       cancel: "キャンセル",
       confirm: "実行",
     },
+    nav: {
+      home: "ホーム",
+      datasets: "データセット",
+      team: "チーム",
+      ingest: "ロボット連携",
+      settings: "設定",
+      workspaceLabel: "ワークスペース",
+      noTeams: "チームなし",
+      manageTeamLink: "チーム管理",
+      showTutorial: "チュートリアルを表示",
+    },
+    home: {
+      title: "データセット",
+      subtitle: "選択中チームのデータセット一覧です。行をクリックしてキュレーションスタジオを開きます。",
+      searchPlaceholder: "データセット名・ロボット種別で検索...",
+      importButton: "インポート",
+      rescanButton: "再スキャン",
+      rescanningButton: "スキャン中...",
+      colName: "データセット名",
+      colRobot: "ロボット",
+      colEpisodes: "エピソード",
+      colFrames: "総フレーム",
+      colFps: "FPS",
+      colCameras: "カメラ",
+      colUpdated: "更新日時",
+      colActions: "操作",
+      openStudio: "開く",
+      emptyTitle: "このチームにデータセットがありません",
+      emptyDescription: "ZIP アップロードまたはローカルフォルダから LeRobot v3.0+ データセットをインポートしてください。",
+      noMatchTitle: "一致するデータセットが見つかりません",
+      noMatchDescription: "検索条件を変更するかクリアしてください。",
+      deletedTag: "削除済み {count}",
+      datasetCount: "{count} 件",
+    },
+    studio: {
+      backToDatasets: "Datasets",
+      datasetNotFoundTitle: "データセットが見つかりません",
+      datasetNotFoundDescription: "削除されたか、このデータセットへのアクセス権限がありません。",
+      returnHome: "データセット一覧に戻る",
+      loadingDataset: "データセットを読み込み中...",
+    },
+    settingsPage: {
+      title: "設定",
+      subtitle: "キュレーションスタジオの再生動作・表示言語・アカウント設定を管理します。",
+      sectionGeneral: "一般・再生設定",
+      sectionAccount: "アカウント",
+      sectionTokens: "個人用 API トークン",
+      generalTitle: "再生・表示設定",
+      generalDescription: "変更内容はブラウザに自動保存され、キュレーションスタジオに即時反映されます。",
+      autoPlayLabel: "エピソード選択時に自動再生",
+      autoPlayDescription: "エピソードを切り替えたときに先頭から自動的に再生を開始します。",
+      showDeletedLabel: "削除済みエピソードを表示",
+      showDeletedDescription: "論理削除されたエピソードをサイドバーの一覧に表示します。",
+      confirmDeleteLabel: "削除前に確認ダイアログを表示",
+      confirmDeleteDescription: "エピソード削除操作の前に確認モーダルを表示します。",
+      playbackRateLabel: "デフォルト再生速度",
+      playbackRateDescription: "スタジオ起動時および初期再生時の基準再生速度を設定します。",
+      languageLabel: "表示言語",
+      languageDescription: "UI 全体の表示言語（日本語 / English）を切り替えます。",
+      accountTitle: "アカウント情報",
+      accountDescription: "現在サインインしているアカウントとセッション情報です。",
+      usernameField: "ユーザー名",
+      displayNameField: "表示名",
+      authModeField: "認証方式",
+      sessionExpiresField: "セッション有効期限",
+      passwordChangeTitle: "パスワード変更",
+      passwordChangePlanned: "パスワード変更 API は今後のアップデートで実装予定です。",
+      tokensTitle: "個人用 API トークン",
+      tokensDescription: "CLI や外部スクリプトから TickLab API へアクセスするためのトークン管理領域です。",
+      plannedBadge: "今後対応予定",
+      tokensPlannedNotice: "トークン発行・失効のバックエンド API は次期フェーズで実装予定です。",
+    },
+    ingest: {
+      title: "ロボット連携・自動インポート",
+      subtitle: "実機ロボットやエッジノードからの LeRobot データセット自動受信設定を管理します。",
+      previewBadge: "UI プレビュー",
+      previewBanner: "自動インポート用バックエンド API および Ingest キー認証は次期フェーズで実装予定です。現在は画面構成プレビューとして表示しています。",
+      keysTitle: "Ingest API キー",
+      keysDescription: "チームに紐づく送信専用キーの発行・失効を管理します。",
+      issueKeyButton: "新規キー発行",
+      colKeyName: "キー名",
+      colTargetTeam: "対象チーム",
+      colScope: "権限スコープ",
+      colLastUsed: "最終使用日時",
+      colStatus: "ステータス",
+      keysEmpty: "発行済みの Ingest API キーはありません。",
+      rulesTitle: "送信先ルール",
+      rulesDescription: "受信データの格納先チームと追記ポリシーを定義します。",
+      targetTeamLabel: "受け入れ先チーム",
+      ingestModeLabel: "取り込みモード",
+      modeCreateNew: "新規データセットとして作成",
+      modeAppendExisting: "既存データセットへエピソードを追記",
+      logsTitle: "自動受信ログ",
+      logsDescription: "ロボットからの送信・バリデーション・登録履歴を確認します。",
+      colReceivedAt: "受信時刻",
+      colSourceKey: "送信元キー",
+      colDataset: "データセット",
+      colEpisodeCount: "エピソード数",
+      colLogStatus: "ステータス",
+      colDetail: "詳細",
+      logsEmpty: "自動受信履歴はまだありません。",
+    },
   },
   en: {
     auth: {
@@ -473,6 +677,108 @@ const MESSAGES: Record<Locale, AppMessages> = {
       permManageMembers: "Manage Members",
       cancel: "Cancel",
       confirm: "Confirm",
+    },
+    nav: {
+      home: "Home",
+      datasets: "Datasets",
+      team: "Team",
+      ingest: "Ingest",
+      settings: "Settings",
+      workspaceLabel: "Workspace",
+      noTeams: "No teams",
+      manageTeamLink: "Manage team",
+      showTutorial: "Show Tutorial",
+    },
+    home: {
+      title: "Datasets",
+      subtitle: "Datasets in the selected team workspace. Click a row to open Curation Studio.",
+      searchPlaceholder: "Filter by dataset name or robot type...",
+      importButton: "Import",
+      rescanButton: "Rescan",
+      rescanningButton: "Scanning...",
+      colName: "Dataset",
+      colRobot: "Robot",
+      colEpisodes: "Episodes",
+      colFrames: "Frames",
+      colFps: "FPS",
+      colCameras: "Cameras",
+      colUpdated: "Updated",
+      colActions: "Actions",
+      openStudio: "Open",
+      emptyTitle: "No datasets in this team",
+      emptyDescription: "Import a LeRobot v3.0+ dataset via ZIP upload or local directory link/copy.",
+      noMatchTitle: "No matching datasets",
+      noMatchDescription: "Adjust or clear the search filter.",
+      deletedTag: "{count} deleted",
+      datasetCount: "{count} datasets",
+    },
+    studio: {
+      backToDatasets: "Datasets",
+      datasetNotFoundTitle: "Dataset not found",
+      datasetNotFoundDescription: "The dataset may have been deleted or you no longer have access.",
+      returnHome: "Back to Datasets",
+      loadingDataset: "Loading dataset...",
+    },
+    settingsPage: {
+      title: "Settings",
+      subtitle: "Configure studio playback defaults, interface language, and account preferences.",
+      sectionGeneral: "General & Playback",
+      sectionAccount: "Account",
+      sectionTokens: "Personal API Tokens",
+      generalTitle: "Playback & Display",
+      generalDescription: "Preferences are saved locally and applied immediately in Curation Studio.",
+      autoPlayLabel: "Auto-play on episode selection",
+      autoPlayDescription: "Automatically start playback when selecting a different episode.",
+      showDeletedLabel: "Show deleted episodes",
+      showDeletedDescription: "Include soft-deleted episodes in the studio episode sidebar.",
+      confirmDeleteLabel: "Confirm before delete",
+      confirmDeleteDescription: "Prompt with a confirmation dialog before soft-deleting an episode.",
+      playbackRateLabel: "Default playback speed",
+      playbackRateDescription: "Initial playback rate used when opening Curation Studio.",
+      languageLabel: "Interface language",
+      languageDescription: "Switch the application language between Japanese and English.",
+      accountTitle: "Account Information",
+      accountDescription: "Current signed-in user profile and session status.",
+      usernameField: "Username",
+      displayNameField: "Display Name",
+      authModeField: "Auth Mode",
+      sessionExpiresField: "Session Expires",
+      passwordChangeTitle: "Password Change",
+      passwordChangePlanned: "Password update API is scheduled for a future release.",
+      tokensTitle: "Personal API Tokens",
+      tokensDescription: "Scoped tokens for accessing TickLab APIs from CLI tools or scripts.",
+      plannedBadge: "Planned",
+      tokensPlannedNotice: "Backend APIs for issuing and revoking personal tokens will be added in a follow-up phase.",
+    },
+    ingest: {
+      title: "Robot Ingest & Auto-Import",
+      subtitle: "Configure automated dataset ingestion from robot controllers and edge nodes.",
+      previewBadge: "UI Preview",
+      previewBanner: "Backend ingest APIs and scoped ingest key authentication are planned for the next phase. This page currently previews the management layout.",
+      keysTitle: "Ingest API Keys",
+      keysDescription: "Issue and revoke team-scoped ingestion keys for automated uploads.",
+      issueKeyButton: "New Key",
+      colKeyName: "Key Name",
+      colTargetTeam: "Target Team",
+      colScope: "Scope",
+      colLastUsed: "Last Used",
+      colStatus: "Status",
+      keysEmpty: "No ingest API keys issued yet.",
+      rulesTitle: "Destination Rules",
+      rulesDescription: "Define the target team and append behavior for incoming robot sessions.",
+      targetTeamLabel: "Destination Team",
+      ingestModeLabel: "Ingest Mode",
+      modeCreateNew: "Create new dataset",
+      modeAppendExisting: "Append episodes to existing dataset",
+      logsTitle: "Ingest Activity Log",
+      logsDescription: "Inspect recent automated uploads, validation results, and errors.",
+      colReceivedAt: "Received At",
+      colSourceKey: "Source Key",
+      colDataset: "Dataset",
+      colEpisodeCount: "Episodes",
+      colLogStatus: "Status",
+      colDetail: "Detail",
+      logsEmpty: "No automated ingest events recorded yet.",
     },
   },
 };
