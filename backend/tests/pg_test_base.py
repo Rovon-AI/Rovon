@@ -100,6 +100,7 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
     def setUp(self) -> None:
         super().setUp()
         self._auth_cookie_header: dict[str, str] | None = None
+        self._authenticated_user_id: str | None = None
         self.connection = get_engine().connect()
         self.outer_tx = self.connection.begin()
         self.db = Session(
@@ -121,6 +122,7 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
 
     def tearDown(self) -> None:
         self._auth_cookie_header = None
+        self._authenticated_user_id = None
         app.dependency_overrides.pop(get_db, None)
         try:
             try:
@@ -138,20 +140,62 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
         """Return the active session cookie header for raw ``asgi_request`` calls."""
         return dict(self._auth_cookie_header or {})
 
+    @property
+    def authenticated_user_id(self) -> str:
+        """Return the active authenticated user's UUID string."""
+        assert self._authenticated_user_id is not None
+        return self._authenticated_user_id
+
+    def scoped_actor_id(self, raw_actor_id: str) -> str:
+        """Return the server-scoped actor ID matching ``get_actor_id``."""
+        return f"{self.authenticated_user_id}:{raw_actor_id}"[:128]
+
+    def register_extra_user(
+        self,
+        username: str | None = None,
+        password: str = "TestPass123",
+    ) -> tuple[str, dict[str, str]]:
+        """Register an additional isolated user and return ``(user_id, cookie_headers)`` without overwriting active session."""
+        import json as json_mod
+
+        reset_rate_limiters()
+        chosen_username = username or f"TestUser{uuid.uuid4().hex[:8]}"
+        status_code, hdrs, body = asyncio.run(
+            asgi_request(
+                "POST",
+                "/api/auth/register",
+                headers={"content-type": "application/json"},
+                body=json_mod.dumps({"username": chosen_username, "password": password}).encode("utf-8"),
+            )
+        )
+        self.assertEqual(status_code, 201)
+        payload = json_mod.loads(body)
+        user_id = str(payload["user"]["id"])
+        jar = SimpleCookie()
+        jar.load(hdrs.get("set-cookie", ""))
+        morsel = jar.get(SESSION_COOKIE_NAME)
+        self.assertIsNotNone(morsel)
+        assert morsel is not None
+        return user_id, {"cookie": f"{SESSION_COOKIE_NAME}={morsel.value}"}
+
     def authenticate_test_user(
         self,
         username: str | None = None,
         password: str = "TestPass123",
     ) -> dict[str, str]:
         """Register an isolated test user inside the transaction and attach its cookie to ``request()``."""
+        import json as json_mod
+
         reset_rate_limiters()
         chosen_username = username or f"TestUser{uuid.uuid4().hex[:8]}"
-        status_code, hdrs, _ = self.request(
+        status_code, hdrs, body = self.request(
             "POST",
             "/api/auth/register",
             json_body={"username": chosen_username, "password": password},
         )
         self.assertEqual(status_code, 201)
+        payload = json_mod.loads(body)
+        self._authenticated_user_id = str(payload["user"]["id"])
         jar = SimpleCookie()
         jar.load(hdrs.get("set-cookie", ""))
         morsel = jar.get(SESSION_COOKIE_NAME)

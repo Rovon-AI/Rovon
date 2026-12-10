@@ -172,7 +172,10 @@ class TestConcurrentEditing(PostgreSQLTransactionTestCase):
 
         alice_latest = self.db.scalar(
             select(EditOperation)
-            .where(EditOperation.dataset_id == self.dataset_id, EditOperation.actor_id == ACTOR_ALICE)
+            .where(
+                EditOperation.dataset_id == self.dataset_id,
+                EditOperation.actor_id == self.scoped_actor_id(ACTOR_ALICE),
+            )
             .order_by(EditOperation.actor_seq.desc())
             .limit(1)
         )
@@ -354,7 +357,7 @@ class TestConcurrentEditing(PostgreSQLTransactionTestCase):
             self.db.scalars(
                 select(EditOperation).where(
                     EditOperation.dataset_id == self.dataset_id,
-                    EditOperation.actor_id == ACTOR_ALICE,
+                    EditOperation.actor_id == self.scoped_actor_id(ACTOR_ALICE),
                 )
             ).all()
         )
@@ -362,7 +365,7 @@ class TestConcurrentEditing(PostgreSQLTransactionTestCase):
             self.db.scalars(
                 select(EditOperation).where(
                     EditOperation.dataset_id == self.dataset_id,
-                    EditOperation.actor_id == ACTOR_BOB,
+                    EditOperation.actor_id == self.scoped_actor_id(ACTOR_BOB),
                 )
             ).all()
         )

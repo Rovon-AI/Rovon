@@ -48,6 +48,8 @@ const INITIAL_PROGRESS: ImportUploadProgress = {
 
 interface ImportDatasetModalProps {
   open: boolean;
+  teamId?: string;
+  teamName?: string;
   onOpenChange: (open: boolean) => void;
   onImportStart?: () => void;
   onImported: (result: ImportDatasetResult) => void;
@@ -75,6 +77,8 @@ function deriveDatasetIdFromPath(pathValue: string): string {
 
 export function ImportDatasetModal({
   open,
+  teamId,
+  teamName,
   onOpenChange,
   onImportStart,
   onImported,
@@ -239,6 +243,7 @@ export function ImportDatasetModal({
 
       const task = importDatasetZip(selectedFile, {
         datasetName: zipDatasetName,
+        teamId,
         onProgress: (nextProgress) => {
           setUploadProgress(nextProgress);
         },
@@ -280,6 +285,7 @@ export function ImportDatasetModal({
           source_path: trimmedSource,
           mode: localMode,
           dataset_name: localDatasetName.trim() || undefined,
+          team_id: teamId,
         },
         controller.signal,
       );
@@ -305,8 +311,13 @@ export function ImportDatasetModal({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="border border-slate-200 bg-white sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-sm font-semibold text-slate-900">
-            データセットのインポート
+          <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+            <span>データセットのインポート</span>
+            {teamName && (
+              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+                {teamName}
+              </span>
+            )}
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500">
             <span className="font-mono text-slate-700">meta/info.json</span>・
