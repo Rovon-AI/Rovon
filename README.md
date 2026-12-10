@@ -179,7 +179,7 @@ The frontend listens on `0.0.0.0:3000` by default and proxies `/api/*` requests 
 | **Backend API Docs (Swagger UI)** | `http://localhost:8000/docs` | `http://<server-ip>:8000/docs` | Full REST API reference (start backend with `--host 0.0.0.0` for LAN access) |
 | **Backend Health Check** | `http://localhost:8000/health` | `http://<server-ip>:8000/health` | Returns `{"status": "ok"}` |
 
-- **Live Dataset Updates**: Adding, removing, or updating datasets under `./data/datasets/` **does not require a server restart**. Click **Rescan** in the top-right header (or call `POST /api/scan?team_id=...`) to refresh immediately (newly discovered datasets are assigned to the selected team while existing datasets retain their team ownership).
+- **Live Dataset Updates & Team-Scoped Storage**: Imported datasets are stored in isolated per-team UUID paths (`./data/datasets/<team_id>/<dataset_id>`), so Personal, shared, and Default teams can independently import datasets with the same name without conflicts or cross-team existence leaks. Adding, removing, or updating datasets under `./data/datasets/` **does not require a server restart**—click **Rescan** in the top-right header (or call `POST /api/scan?team_id=...`) to refresh immediately.
 - **Schema Auto-Migration & Default Team Governance**: Existing PostgreSQL databases automatically migrate on server startup—creating `teams` and `team_members`, creating the shared `Default` team, assigning existing `datasets` to `Default`, and provisioning a `Personal` workspace for existing users. Newly registered users start on their `Personal` team and do **not** auto-join `Default` unless `TICKLAB_DEFAULT_TEAM_AUTO_JOIN=true` (which grants `viewer` access only). Designate the `Default` team owner explicitly via `TICKLAB_INITIAL_OWNER_USERNAME` or `uv run --project backend python -m ticklab_server.team_cli set-default-owner <username>`.
 - **Fetching Hugging Face Datasets (Git LFS)**: If you `git clone` a dataset from Hugging Face Hub, run `git lfs pull` inside the dataset directory (or use `hf download`) so `.parquet` and `.mp4` files are not left as Git LFS pointers.
 
@@ -195,7 +195,7 @@ The frontend listens on `0.0.0.0:3000` by default and proxies `/api/*` requests 
 | `TICKLAB_BACKEND_URL` | `http://127.0.0.1:8000` | Backend URL targeted by the Next.js `/api/*` proxy |
 | `TICKLAB_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed CORS origins (used only when connecting directly to the backend) |
 | `NEXT_PUBLIC_API_URL` | `""` (same-origin `/api/*` proxy) | Set only when connecting the frontend directly to a separate backend origin |
-| `TICKLAB_DEV_AUTH_MODE` | `false` | Enables local development-only one-click login (`POST /api/auth/dev-login`). Keep `false` in shared/production environments |
+| `TICKLAB_DEV_AUTH_MODE` | `false` | Enables local development-only one-click login (`POST /api/auth/dev-login`; returns `404` when disabled). Keep `false` in shared/production environments |
 | `TICKLAB_ALLOW_REGISTRATION` | `true` | Enables or disables self-service account creation on the login screen |
 | `TICKLAB_SESSION_TTL_HOURS` | `168` | Password session lifetime in hours (`1`–`720`) |
 | `TICKLAB_DEV_SESSION_TTL_HOURS` | `24` | Dev Mode session lifetime in hours (`1`–`168`) |

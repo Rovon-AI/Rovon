@@ -87,42 +87,43 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         self.db.execute(delete(User).where(User.username_normalized == "dev"))
         self.db.flush()
 
-        self.authenticate_test_user("Alice01")
-        st_teams, _, body_teams = self.request("GET", "/api/teams")
-        self.assertEqual(st_teams, 200)
-        teams = json.loads(body_teams)
-        personal = [t for t in teams if t["is_personal"]]
-        default = [t for t in teams if t["is_default"]]
-        self.assertEqual(len(personal), 1)
-        self.assertEqual(personal[0]["my_role"], "owner")
-        # Default auto-join is disabled by default so newly registered users start only on Personal
-        self.assertEqual(len(default), 0)
+        with patch.dict(os.environ, {"TICKLAB_DEFAULT_TEAM_AUTO_JOIN": "false"}):
+            self.authenticate_test_user("Alice01")
+            st_teams, _, body_teams = self.request("GET", "/api/teams")
+            self.assertEqual(st_teams, 200)
+            teams = json.loads(body_teams)
+            personal = [t for t in teams if t["is_personal"]]
+            default = [t for t in teams if t["is_default"]]
+            self.assertEqual(len(personal), 1)
+            self.assertEqual(personal[0]["my_role"], "owner")
+            # Default auto-join is disabled by default so newly registered users start only on Personal
+            self.assertEqual(len(default), 0)
 
-        st_boot, _, body_boot = self.request("GET", "/api/workspace/bootstrap")
-        self.assertEqual(st_boot, 200)
-        boot = json.loads(body_boot)
-        self.assertEqual(boot["selected_team_id"], personal[0]["id"])
+            st_boot, _, body_boot = self.request("GET", "/api/workspace/bootstrap")
+            self.assertEqual(st_boot, 200)
+            boot = json.loads(body_boot)
+            self.assertEqual(boot["selected_team_id"], personal[0]["id"])
 
-        # Second user gets own Personal team only
-        _, bob_headers = self.register_extra_user("Bob02")
-        st_bob, _, body_bob = self._req_as(bob_headers, "GET", "/api/teams")
-        self.assertEqual(st_bob, 200)
-        bob_teams = json.loads(body_bob)
-        self.assertEqual(len(bob_teams), 1)
-        self.assertTrue(bob_teams[0]["is_personal"])
-        self.assertNotEqual(bob_teams[0]["id"], personal[0]["id"])
+            # Second user gets own Personal team only
+            _, bob_headers = self.register_extra_user("Bob02")
+            st_bob, _, body_bob = self._req_as(bob_headers, "GET", "/api/teams")
+            self.assertEqual(st_bob, 200)
+            bob_teams = json.loads(body_bob)
+            self.assertEqual(len(bob_teams), 1)
+            self.assertTrue(bob_teams[0]["is_personal"])
+            self.assertNotEqual(bob_teams[0]["id"], personal[0]["id"])
 
-        # Dev login also provisions only a Personal team by default
-        reset_rate_limiters()
-        st_dev, hdrs_dev, _ = self.request("POST", "/api/auth/dev-login")
-        self.assertEqual(st_dev, 200)
-        dev_cookie = {"cookie": hdrs_dev["set-cookie"].split(";", 1)[0]}
-        st_dev_teams, _, body_dev_teams = self._req_as(dev_cookie, "GET", "/api/teams")
-        self.assertEqual(st_dev_teams, 200)
-        dev_teams = json.loads(body_dev_teams)
-        self.assertEqual(len(dev_teams), 1)
-        self.assertTrue(dev_teams[0]["is_personal"])
-        self.assertEqual(dev_teams[0]["my_role"], "owner")
+            # Dev login also provisions only a Personal team by default
+            reset_rate_limiters()
+            st_dev, hdrs_dev, _ = self.request("POST", "/api/auth/dev-login")
+            self.assertEqual(st_dev, 200)
+            dev_cookie = {"cookie": hdrs_dev["set-cookie"].split(";", 1)[0]}
+            st_dev_teams, _, body_dev_teams = self._req_as(dev_cookie, "GET", "/api/teams")
+            self.assertEqual(st_dev_teams, 200)
+            dev_teams = json.loads(body_dev_teams)
+            self.assertEqual(len(dev_teams), 1)
+            self.assertTrue(dev_teams[0]["is_personal"])
+            self.assertEqual(dev_teams[0]["my_role"], "owner")
 
     def test_default_team_auto_join_opt_in_grants_viewer_only_and_starts_on_personal(self) -> None:
         default_team = ensure_default_team(self.db)
@@ -163,7 +164,13 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         self.db.execute(delete(TeamMember).where(TeamMember.team_id == default_team.id))
         self.db.flush()
         # First-come user NOT matching TICKLAB_INITIAL_OWNER_USERNAME does NOT become Default owner
-        with patch.dict(os.environ, {"TICKLAB_INITIAL_OWNER_USERNAME": "DesignatedAdmin"}):
+        with patch.dict(
+            os.environ,
+            {
+                "TICKLAB_INITIAL_OWNER_USERNAME": "DesignatedAdmin",
+                "TICKLAB_DEFAULT_TEAM_AUTO_JOIN": "false",
+            },
+        ):
             _, other_headers = self.register_extra_user("FirstArriver")
             other_teams = json.loads(self._req_as(other_headers, "GET", "/api/teams")[2])
             self.assertFalse(any(t["is_default"] for t in other_teams))
@@ -593,32 +600,40 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
             },
         )
         self.assertEqual(st_imp, 200)
-        self.assertEqual(json.loads(body_imp)["team_id"], team_a)
-        self.assertTrue((self.datasets_dir / ds_name).is_symlink())
+        imp_payload = json.loads(body_imp)
+        ds_id = imp_payload["dataset_id"]
+        uuid.UUID(ds_id)
+        self.assertEqual(imp_payload["dataset_name"], ds_name)
+        self.assertEqual(imp_payload["team_id"], team_a)
+        self.assertTrue((self.datasets_dir / team_a / ds_id).is_symlink())
 
         # Cannot move into a team where Alice is not a member
         self.assertEqual(
             self._req_as(
                 alice_headers,
                 "POST",
-                f"/api/datasets/{ds_name}/move",
+                f"/api/datasets/{ds_id}/move",
                 json_body={"target_team_id": bob_personal},
             )[0],
             404,
         )
 
-        # Move TeamA -> TeamB succeeds
+        # Move TeamA -> TeamB succeeds and relocates symlink to data/datasets/<team_b>/<ds_id>
         st_move, _, body_move = self._req_as(
             alice_headers,
             "POST",
-            f"/api/datasets/{ds_name}/move",
+            f"/api/datasets/{ds_id}/move",
             json_body={"target_team_id": team_b},
         )
         self.assertEqual(st_move, 200)
-        self.assertEqual(json.loads(body_move)["team_id"], team_b)
+        move_payload = json.loads(body_move)
+        self.assertEqual(move_payload["team_id"], team_b)
+        self.assertEqual(move_payload["name"], ds_name)
+        self.assertFalse((self.datasets_dir / team_a / ds_id).is_symlink())
+        self.assertTrue((self.datasets_dir / team_b / ds_id).is_symlink())
 
         # Drop another dataset manually and scan with ?team_id=team_a:
-        # new dataset goes to team_a, existing ds_name stays in team_b!
+        # new dataset goes to team_a, existing ds_id stays in team_b!
         manual_ds = f"manual_ds_{uuid.uuid4().hex[:6]}"
         _create_real_lerobot_dataset(self.datasets_dir, manual_ds, (6,), TEST_FPS)
         st_scan, _, body_scan = self._req_as(
@@ -627,8 +642,9 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         self.assertEqual(st_scan, 200)
         scan_payload = json.loads(body_scan)
         self.assertIn(manual_ds, scan_payload["dataset_ids"])
+        self.assertIn(ds_id, scan_payload["dataset_ids"])
         self.assertEqual(
-            str(self.db.get(Dataset, ds_name).team_id), team_b  # type: ignore[union-attr]
+            str(self.db.get(Dataset, ds_id).team_id), team_b  # type: ignore[union-attr]
         )
         self.assertEqual(
             str(self.db.get(Dataset, manual_ds).team_id), team_a  # type: ignore[union-attr]
@@ -638,16 +654,207 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         st_bob_scan, _, body_bob_scan = self._req_as(bob_headers, "POST", "/api/scan")
         self.assertEqual(st_bob_scan, 200)
         bob_scan_ids = json.loads(body_bob_scan)["dataset_ids"]
-        self.assertNotIn(ds_name, bob_scan_ids)
+        self.assertNotIn(ds_id, bob_scan_ids)
         self.assertNotIn(manual_ds, bob_scan_ids)
 
         # Delete symlinked dataset: unlinks symlink without deleting external source directory!
-        st_del, _, body_del = self._req_as(alice_headers, "DELETE", f"/api/datasets/{ds_name}")
+        st_del, _, body_del = self._req_as(alice_headers, "DELETE", f"/api/datasets/{ds_id}")
         self.assertEqual(st_del, 200)
         self.assertTrue(json.loads(body_del)["deleted_files"])
-        self.assertFalse((self.datasets_dir / ds_name).exists())
-        self.assertFalse((self.datasets_dir / ds_name).is_symlink())
+        self.assertFalse((self.datasets_dir / team_b / ds_id).exists())
+        self.assertFalse((self.datasets_dir / team_b / ds_id).is_symlink())
         self.assertTrue((self.external_dir / "meta" / "info.json").is_file())
+
+    def test_cross_team_same_dataset_name_isolation_and_no_409_leak(self) -> None:
+        _, alice_headers = self.register_extra_user("IsoAlice")
+        _, bob_headers = self.register_extra_user("IsoBob")
+        default_team = ensure_default_team(self.db)
+        alice_teams = json.loads(self._req_as(alice_headers, "GET", "/api/teams")[2])
+        alice_personal = next(t["id"] for t in alice_teams if t["is_personal"])
+        bob_teams = json.loads(self._req_as(bob_headers, "GET", "/api/teams")[2])
+        bob_personal = next(t["id"] for t in bob_teams if t["is_personal"])
+
+        # Create a shared team owned by Alice and make Alice owner of Default as well
+        shared_team = json.loads(
+            self._req_as(alice_headers, "POST", "/api/teams", json_body={"name": "SharedLab"})[2]
+        )["id"]
+        from ticklab_server.teams import assign_default_team_owner
+
+        assign_default_team_owner(self.db, "IsoAlice")
+        self.db.flush()
+
+        _create_real_lerobot_dataset(self.external_dir.parent, self.external_dir.name, (6,), TEST_FPS)
+        shared_name = "so101_same_task"
+
+        # Personal, Shared team, Default team, AND another user's Personal team can all import
+        # the exact same dataset name without 409 conflict or existence leak!
+        imported_ids: dict[str, str] = {}
+        for label, hdrs, tid in (
+            ("alice_personal", alice_headers, alice_personal),
+            ("shared_team", alice_headers, shared_team),
+            ("default_team", alice_headers, str(default_team.id)),
+            ("bob_personal", bob_headers, bob_personal),
+        ):
+            st, _, body = self._req_as(
+                hdrs,
+                "POST",
+                "/api/datasets/import-local",
+                json_body={
+                    "source_path": str(self.external_dir),
+                    "mode": "link",
+                    "dataset_name": shared_name,
+                    "team_id": tid,
+                },
+            )
+            self.assertEqual(st, 200, f"Failed for {label}: {body!r}")
+            payload = json.loads(body)
+            ds_id = payload["dataset_id"]
+            self.assertEqual(payload["dataset_name"], shared_name)
+            self.assertEqual(payload["team_id"], tid)
+            self.assertTrue((self.datasets_dir / tid / ds_id).is_symlink())
+            imported_ids[label] = ds_id
+
+        self.assertEqual(len(set(imported_ids.values())), 4)
+
+        # Duplicate name within the SAME team still returns 409 Conflict
+        st_same_dup, _, _ = self._req_as(
+            alice_headers,
+            "POST",
+            "/api/datasets/import-local",
+            json_body={
+                "source_path": str(self.external_dir),
+                "mode": "link",
+                "dataset_name": shared_name,
+                "team_id": shared_team,
+            },
+        )
+        self.assertEqual(st_same_dup, 409)
+
+        # Moving a dataset into a team that already has the same name returns 409 Conflict
+        st_move_dup, _, _ = self._req_as(
+            alice_headers,
+            "POST",
+            f"/api/datasets/{imported_ids['alice_personal']}/move",
+            json_body={"target_team_id": shared_team},
+        )
+        self.assertEqual(st_move_dup, 409)
+
+    def test_strict_boolean_permissions_json_rejects_string_coercion(self) -> None:
+        from ticklab_server.authorization import resolve_member_permissions
+
+        _, alice_headers = self.register_extra_user("PermAlice")
+        bob_id, _ = self.register_extra_user("PermBob")
+        team_id = json.loads(
+            self._req_as(alice_headers, "POST", "/api/teams", json_body={"name": "StrictTeam"})[2]
+        )["id"]
+
+        # String "false" / "true" or integer 1 must be rejected at Pydantic boundary (422)
+        for bad_val in ("false", "true", 1, 0):
+            st_add, _, _ = self._req_as(
+                alice_headers,
+                "POST",
+                f"/api/teams/{team_id}/members",
+                json_body={
+                    "username": "PermBob",
+                    "role": "viewer",
+                    "custom_permissions": {"can_edit": bad_val},
+                },
+            )
+            self.assertEqual(st_add, 422, f"Expected 422 for add with can_edit={bad_val!r}")
+
+        # Add cleanly as viewer, then attempt PATCH with string "false"
+        self.assertEqual(
+            self._req_as(
+                alice_headers,
+                "POST",
+                f"/api/teams/{team_id}/members",
+                json_body={"username": "PermBob", "role": "viewer"},
+            )[0],
+            201,
+        )
+        for bad_val in ("false", "true", 1):
+            st_patch, _, _ = self._req_as(
+                alice_headers,
+                "PATCH",
+                f"/api/teams/{team_id}/members/{bob_id}",
+                json_body={"role": "custom", "custom_permissions": {"can_edit": bad_val}},
+            )
+            self.assertEqual(st_patch, 422, f"Expected 422 for patch with can_edit={bad_val!r}")
+
+        # Read-side defense-in-depth: even if corrupted JSONB string exists in DB, it is ignored
+        resolved = resolve_member_permissions("viewer", {"can_edit": "false"})  # type: ignore[dict-item]
+        self.assertFalse(resolved.can_edit)
+
+    def test_sse_stream_disconnects_immediately_after_member_removal(self) -> None:
+        from ticklab_server.realtime import dataset_event_hub
+
+        _, alice_headers = self.register_extra_user("SseAlice")
+        bob_id, bob_headers = self.register_extra_user("SseBob")
+        team_id = json.loads(
+            self._req_as(alice_headers, "POST", "/api/teams", json_body={"name": "SseTeam"})[2]
+        )["id"]
+        self.assertEqual(
+            self._req_as(
+                alice_headers,
+                "POST",
+                f"/api/teams/{team_id}/members",
+                json_body={"username": "SseBob", "role": "viewer"},
+            )[0],
+            201,
+        )
+        ds_id = self._seed_dataset_in_team(f"sse_ds_{uuid.uuid4().hex[:6]}", team_id)
+
+        async def _run_sse_revocation() -> tuple[int, str]:
+            stream_task = asyncio.create_task(
+                asgi_request(
+                    "GET",
+                    f"/api/datasets/{ds_id}/events",
+                    headers=bob_headers,
+                )
+            )
+            for _ in range(50):
+                if dataset_event_hub.subscriber_count(ds_id) >= 1:
+                    break
+                await asyncio.sleep(0.02)
+            self.assertGreaterEqual(dataset_event_hub.subscriber_count(ds_id), 1)
+
+            # Remove Bob from the team and trigger access-change fan-out (simulating post-commit notify)
+            st_rm, _, _ = await asgi_request(
+                "DELETE",
+                f"/api/teams/{team_id}/members/{bob_id}",
+                headers=alice_headers,
+            )
+            self.assertEqual(st_rm, 200)
+            dataset_event_hub.publish_local(
+                {
+                    "type": "access_changed",
+                    "team_id": team_id,
+                    "user_id": bob_id,
+                    "dataset_id": None,
+                    "session_id": None,
+                    "reason": "member_removed",
+                }
+            )
+            # Also publish a subsequent mutation event to ensure Bob NEVER receives it
+            dataset_event_hub.publish_local(
+                {
+                    "type": "dataset_mutated",
+                    "dataset_id": ds_id,
+                    "actor_id": "alice-actor",
+                    "op_type": "task",
+                    "action_label": "Update task",
+                    "affected_episode_ids": [],
+                    "requires_window_sync": True,
+                }
+            )
+            status_code, _, body = await asyncio.wait_for(stream_task, timeout=5.0)
+            return status_code, body.decode("utf-8")
+
+        st_sse, sse_text = asyncio.run(_run_sse_revocation())
+        self.assertEqual(st_sse, 200)
+        self.assertIn("event: access_revoked", sse_text)
+        self.assertNotIn("event: dataset_mutated", sse_text)
+        self.assertEqual(dataset_event_hub.subscriber_count(ds_id), 0)
 
 
 if __name__ == "__main__":

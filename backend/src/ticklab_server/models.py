@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator
 
 LocalImportMode = Literal["link", "copy"]
 
@@ -162,6 +162,7 @@ class DatasetSummary(BaseModel):
     """Summary representation of an indexed LeRobot v3.0+ dataset."""
 
     id: str
+    name: str
     team_id: str
     team_name: str | None = None
     created_by: str | None = None
@@ -438,6 +439,7 @@ class ImportDatasetResult(BaseModel):
     """Summary returned after validating, unpacking, and indexing a ZIP dataset."""
 
     dataset_id: str
+    dataset_name: str
     team_id: str | None = None
     episodes_indexed: int
     total_frames: int
@@ -637,12 +639,26 @@ class UpdateTeamRequest(BaseModel):
         return validate_team_name(value)
 
 
+def _validate_strict_custom_permissions_input(value: object) -> object:
+    """Reject non-boolean override values (such as 'false' or 1) before Pydantic coercion."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("custom_permissions must be a JSON object.")
+    for key, raw_val in value.items():
+        if not isinstance(key, str):
+            raise ValueError("custom_permissions keys must be strings.")
+        if not isinstance(raw_val, bool):
+            raise ValueError(f"Permission '{key}' must be a strict boolean (true or false).")
+    return value
+
+
 class AddTeamMemberRequest(BaseModel):
     """Payload for adding an existing TickLab user to a team by username."""
 
     username: str = Field(min_length=1, max_length=64)
     role: AssignableTeamRole = "viewer"
-    custom_permissions: dict[str, bool] | None = None
+    custom_permissions: dict[str, StrictBool] | None = None
 
     @field_validator("username")
     @classmethod
@@ -652,12 +668,22 @@ class AddTeamMemberRequest(BaseModel):
             raise ValueError("Username is required.")
         return cleaned
 
+    @field_validator("custom_permissions", mode="before")
+    @classmethod
+    def _strict_custom_permissions(cls, value: object) -> object:
+        return _validate_strict_custom_permissions_input(value)
+
 
 class UpdateTeamMemberRequest(BaseModel):
     """Payload for updating a team member's role and/or partial permission overrides."""
 
     role: AssignableTeamRole
-    custom_permissions: dict[str, bool] | None = None
+    custom_permissions: dict[str, StrictBool] | None = None
+
+    @field_validator("custom_permissions", mode="before")
+    @classmethod
+    def _strict_custom_permissions(cls, value: object) -> object:
+        return _validate_strict_custom_permissions_input(value)
 
 
 class TransferOwnershipRequest(BaseModel):

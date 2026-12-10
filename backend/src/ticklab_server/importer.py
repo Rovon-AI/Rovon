@@ -11,14 +11,17 @@ import threading
 import uuid
 import zipfile
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
 import pyarrow.parquet as pq
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .database import get_datasets_dir
+from .database import Dataset, get_datasets_dir, get_session, init_db
 from .models import ImportDatasetResult, LocalImportMode
 from .scanner import (
     DEFAULT_DATA_PATH,
@@ -27,6 +30,7 @@ from .scanner import (
     INFO_REL_PATH,
     index_single_dataset,
 )
+from .teams import ensure_default_team
 
 SUPPORTED_VERSION_PREFIX = "v3"
 MACOS_METADATA_DIR = "__MACOSX"
@@ -68,6 +72,7 @@ class StagedDatasetImport:
     target_datasets_dir: Path
     destination: Path
     dataset_id: str
+    dataset_name: str
     info: dict[str, Any]
     episode_rows: list[dict[str, Any]]
 
@@ -293,14 +298,34 @@ def create_import_staging_dir(datasets_dir: Path | None = None) -> tuple[Path, P
     return target_datasets_dir, staging_dir
 
 
-def _check_destination_available(target_datasets_dir: Path, final_id: str) -> Path:
-    """Resolve and verify the destination path does not collide with an existing dataset."""
-    lexical_dest = Path(os.path.normpath(target_datasets_dir / final_id))
-    if not lexical_dest.is_relative_to(target_datasets_dir):
+def _resolve_team_storage_dir(target_datasets_dir: Path, team_id: uuid.UUID | None) -> Path:
+    """Resolve the per-team storage directory ``data/datasets/<team_id>`` safely."""
+    if team_id is None:
+        target_datasets_dir.mkdir(parents=True, exist_ok=True)
+        return target_datasets_dir
+    team_dir = Path(os.path.normpath(target_datasets_dir / str(team_id)))
+    if not team_dir.is_relative_to(target_datasets_dir) or team_dir == target_datasets_dir:
+        raise ImportValidationError("Invalid target team directory.")
+    team_dir.mkdir(parents=True, exist_ok=True)
+    if not team_dir.resolve().is_relative_to(target_datasets_dir):
+        raise ImportValidationError("Target team directory escapes datasets directory.")
+    return team_dir
+
+
+def _check_destination_available(
+    target_datasets_dir: Path,
+    final_id: str,
+    *,
+    team_id: uuid.UUID | None = None,
+) -> Path:
+    """Resolve and verify ``data/datasets/<team_id>/<dataset_id>`` does not collide."""
+    parent_dir = _resolve_team_storage_dir(target_datasets_dir, team_id)
+    lexical_dest = Path(os.path.normpath(parent_dir / final_id))
+    if not lexical_dest.is_relative_to(parent_dir) or lexical_dest == parent_dir:
         raise ImportValidationError("Invalid target dataset directory.")
     if lexical_dest.exists() or lexical_dest.is_symlink():
         raise DatasetConflictError(
-            f"Dataset '{final_id}' already exists. Provide a different dataset name."
+            f"Dataset target '{final_id}' already exists. Please retry the import."
         )
     return lexical_dest
 
@@ -333,12 +358,15 @@ def prepare_staged_zip_import(
     dataset_name: str | None = None,
     cancel_event: threading.Event | None = None,
     *,
+    team_id: uuid.UUID | None = None,
+    name_exists_checker: Callable[[str], bool] | None = None,
     unlink_source_zip: bool = True,
 ) -> StagedDatasetImport:
     """Extract a staged ZIP archive, validate its schema, and promote it atomically.
 
-    Guarantees ``staging_dir`` removal on success, validation error, or cancellation, and
-    holds zero database connections while filesystem I/O runs.
+    Why UUID directory IDs under ``data/datasets/<team_id>/<dataset_id>``: isolates
+    each team on disk so different teams can import identically named datasets without
+    409 cross-team existence leaks or rename breakage.
     """
     try:
         extract_dir = staging_dir / EXTRACT_SUBDIR_NAME
@@ -348,13 +376,18 @@ def prepare_staged_zip_import(
             zip_path.unlink(missing_ok=True)
 
         _check_cancelled(cancel_event)
-        fallback_id = Path(original_filename or "imported_dataset").stem
-        source_root, detected_name = _locate_dataset_root(extract_dir, fallback_id)
-        final_id = _sanitize_dataset_name(
+        fallback_name = Path(original_filename or "imported_dataset").stem
+        source_root, detected_name = _locate_dataset_root(extract_dir, fallback_name)
+        final_name = _sanitize_dataset_name(
             dataset_name if dataset_name and dataset_name.strip() else detected_name
         )
+        if name_exists_checker is not None and name_exists_checker(final_name):
+            raise DatasetConflictError(
+                f"Dataset '{final_name}' already exists in this team. Provide a different dataset name."
+            )
 
-        destination = _check_destination_available(target_datasets_dir, final_id)
+        final_id = str(uuid.uuid4())
+        destination = _check_destination_available(target_datasets_dir, final_id, team_id=team_id)
         info = _validate_info_json(source_root)
         episode_rows = _validate_episodes_and_media(source_root, info, cancel_event=cancel_event)
 
@@ -364,11 +397,41 @@ def prepare_staged_zip_import(
             target_datasets_dir=target_datasets_dir,
             destination=destination,
             dataset_id=final_id,
+            dataset_name=final_name,
             info=info,
             episode_rows=episode_rows,
         )
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
+
+
+def _resolve_effective_team_id(
+    session: Session | None,
+    team_id: uuid.UUID | None,
+) -> uuid.UUID:
+    """Return ``team_id`` or fall back to the shared Default team UUID."""
+    if team_id is not None:
+        return team_id
+    if session is not None:
+        return ensure_default_team(session).id
+    init_db()
+    with get_session() as db:
+        return ensure_default_team(db).id
+
+
+def _assert_team_dataset_name_available(
+    db: Session,
+    team_id: uuid.UUID,
+    dataset_name: str,
+) -> None:
+    """Reject duplicate dataset names within the same team without inspecting other teams."""
+    existing = db.scalar(
+        select(Dataset.id).where(Dataset.team_id == team_id, Dataset.name == dataset_name)
+    )
+    if existing is not None:
+        raise DatasetConflictError(
+            f"Dataset '{dataset_name}' already exists in this team. Provide a different dataset name."
+        )
 
 
 def index_staged_dataset_import(
@@ -379,16 +442,43 @@ def index_staged_dataset_import(
     created_by: uuid.UUID | None = None,
 ) -> ImportDatasetResult:
     """Register an atomically promoted dataset in PostgreSQL without full rescan."""
+    resolved_team_id: uuid.UUID | None = team_id
     try:
-        _, indexed_episodes = index_single_dataset(
-            dataset_root=staged.destination,
-            datasets_dir=staged.target_datasets_dir,
-            session=session,
-            preloaded_info=staged.info,
-            preloaded_episode_rows=staged.episode_rows,
-            team_id=team_id,
-            created_by=created_by,
-        )
+        if session is not None:
+            resolved_team_id = resolved_team_id or ensure_default_team(session).id
+            _assert_team_dataset_name_available(session, resolved_team_id, staged.dataset_name)
+            _, indexed_episodes = index_single_dataset(
+                dataset_root=staged.destination,
+                datasets_dir=staged.target_datasets_dir,
+                session=session,
+                preloaded_info=staged.info,
+                preloaded_episode_rows=staged.episode_rows,
+                team_id=resolved_team_id,
+                created_by=created_by,
+                dataset_id=staged.dataset_id,
+                dataset_name=staged.dataset_name,
+            )
+        else:
+            init_db()
+            with get_session() as db:
+                resolved_team_id = resolved_team_id or ensure_default_team(db).id
+                _assert_team_dataset_name_available(db, resolved_team_id, staged.dataset_name)
+                _, indexed_episodes = index_single_dataset(
+                    dataset_root=staged.destination,
+                    datasets_dir=staged.target_datasets_dir,
+                    session=db,
+                    preloaded_info=staged.info,
+                    preloaded_episode_rows=staged.episode_rows,
+                    team_id=resolved_team_id,
+                    created_by=created_by,
+                    dataset_id=staged.dataset_id,
+                    dataset_name=staged.dataset_name,
+                )
+    except IntegrityError as exc:
+        _rollback_destination(staged.destination)
+        raise DatasetConflictError(
+            f"Dataset '{staged.dataset_name}' already exists in this team. Provide a different dataset name."
+        ) from exc
     except Exception as exc:
         _rollback_destination(staged.destination)
         if isinstance(exc, (ImportValidationError, DatasetConflictError)):
@@ -397,11 +487,12 @@ def index_staged_dataset_import(
 
     return ImportDatasetResult(
         dataset_id=staged.dataset_id,
-        team_id=str(team_id) if team_id else None,
+        dataset_name=staged.dataset_name,
+        team_id=str(resolved_team_id) if resolved_team_id else None,
         episodes_indexed=int(staged.info.get("total_episodes", indexed_episodes)),
         total_frames=int(staged.info.get("total_frames", 0)),
         robot_type=str(staged.info["robot_type"]) if staged.info.get("robot_type") else None,
-        message=f"Successfully imported '{staged.dataset_id}'.",
+        message=f"Successfully imported '{staged.dataset_name}'.",
     )
 
 
@@ -416,6 +507,7 @@ def import_dataset_zip(
     created_by: uuid.UUID | None = None,
 ) -> ImportDatasetResult:
     """Validate an on-disk LeRobot v3.0+ ZIP via same-volume staging and index PostgreSQL."""
+    effective_team_id = _resolve_effective_team_id(session, team_id)
     target_datasets_dir, staging_dir = create_import_staging_dir(datasets_dir)
     staged = prepare_staged_zip_import(
         zip_path=zip_path,
@@ -423,10 +515,11 @@ def import_dataset_zip(
         target_datasets_dir=target_datasets_dir,
         original_filename=original_filename,
         dataset_name=dataset_name,
+        team_id=effective_team_id,
         unlink_source_zip=False,
     )
     return index_staged_dataset_import(
-        staged, session=session, team_id=team_id, created_by=created_by
+        staged, session=session, team_id=effective_team_id, created_by=created_by
     )
 
 
@@ -441,6 +534,7 @@ def import_dataset_zip_stream(
     created_by: uuid.UUID | None = None,
 ) -> ImportDatasetResult:
     """Stream a ZIP BinaryIO onto the target volume, unpack, validate, and index."""
+    effective_team_id = _resolve_effective_team_id(session, team_id)
     target_datasets_dir, staging_dir = create_import_staging_dir(datasets_dir)
     zip_path = staging_dir / ZIP_UPLOAD_FILENAME
     try:
@@ -457,10 +551,11 @@ def import_dataset_zip_stream(
         target_datasets_dir=target_datasets_dir,
         original_filename=original_filename,
         dataset_name=dataset_name,
+        team_id=effective_team_id,
         unlink_source_zip=True,
     )
     return index_staged_dataset_import(
-        staged, session=session, team_id=team_id, created_by=created_by
+        staged, session=session, team_id=effective_team_id, created_by=created_by
     )
 
 
@@ -470,8 +565,11 @@ def prepare_local_dataset_import(
     dataset_name: str | None = None,
     datasets_dir: Path | None = None,
     cancel_event: threading.Event | None = None,
+    *,
+    team_id: uuid.UUID | None = None,
+    name_exists_checker: Callable[[str], bool] | None = None,
 ) -> StagedDatasetImport:
-    """Validate an existing local folder and place it into ``datasets_dir`` via link or copy."""
+    """Validate an existing local folder and place it under ``data/datasets/<team_id>/<dataset_id>``."""
     _check_cancelled(cancel_event)
     raw_source = source_path.strip()
     if not raw_source:
@@ -496,15 +594,21 @@ def prepare_local_dataset_import(
             "Source directory cannot be inside or an ancestor of the TickLab datasets directory."
         )
 
+    final_name = _sanitize_dataset_name(
+        dataset_name if dataset_name and dataset_name.strip() else resolved_source.name
+    )
+    if name_exists_checker is not None and name_exists_checker(final_name):
+        raise DatasetConflictError(
+            f"Dataset '{final_name}' already exists in this team. Provide a different dataset name."
+        )
+
     info = _validate_info_json(resolved_source)
     episode_rows = _validate_episodes_and_media(
         resolved_source, info, cancel_event=cancel_event
     )
 
-    final_id = _sanitize_dataset_name(
-        dataset_name if dataset_name and dataset_name.strip() else resolved_source.name
-    )
-    destination = _check_destination_available(target_datasets_dir, final_id)
+    final_id = str(uuid.uuid4())
+    destination = _check_destination_available(target_datasets_dir, final_id, team_id=team_id)
 
     _check_cancelled(cancel_event)
     if mode == "link":
@@ -513,7 +617,7 @@ def prepare_local_dataset_import(
         except OSError as exc:
             if destination.exists() or destination.is_symlink():
                 raise DatasetConflictError(
-                    f"Dataset '{final_id}' already exists. Provide a different dataset name."
+                    f"Dataset target '{final_id}' already exists. Please retry the import."
                 ) from exc
             raise ImportValidationError(f"Failed to create symlink: {exc}") from exc
     else:
@@ -540,6 +644,7 @@ def prepare_local_dataset_import(
         target_datasets_dir=target_datasets_dir,
         destination=destination,
         dataset_id=final_id,
+        dataset_name=final_name,
         info=info,
         episode_rows=episode_rows,
     )
@@ -556,12 +661,14 @@ def import_local_dataset(
     created_by: uuid.UUID | None = None,
 ) -> ImportDatasetResult:
     """Import an existing local LeRobot v3.0+ folder via symlink (``link``) or copy (``copy``)."""
+    effective_team_id = _resolve_effective_team_id(session, team_id)
     staged = prepare_local_dataset_import(
         source_path=source_path,
         mode=mode,
         dataset_name=dataset_name,
         datasets_dir=datasets_dir,
+        team_id=effective_team_id,
     )
     return index_staged_dataset_import(
-        staged, session=session, team_id=team_id, created_by=created_by
+        staged, session=session, team_id=effective_team_id, created_by=created_by
     )

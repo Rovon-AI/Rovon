@@ -315,13 +315,23 @@ class AuthIntegrationTests(PostgreSQLTransactionTestCase):
         self.assertIsNone(rotated_session_row.revoked_at)
 
     def test_dev_mode_opt_in_and_password_login_isolation(self) -> None:
+        # Unset environment variable must fail closed (404 Not Found).
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TICKLAB_DEV_AUTH_MODE", None)
+            status_code, _, body = self.request("GET", "/api/auth/config")
+            self.assertEqual(status_code, 200)
+            self.assertFalse(json.loads(body.decode("utf-8"))["dev_mode_enabled"])
+
+            status_code, _, _ = self.request("POST", "/api/auth/dev-login")
+            self.assertEqual(status_code, 404)
+
         with patch.dict(os.environ, {"TICKLAB_DEV_AUTH_MODE": "false"}):
             status_code, _, body = self.request("GET", "/api/auth/config")
             self.assertEqual(status_code, 200)
             self.assertFalse(json.loads(body.decode("utf-8"))["dev_mode_enabled"])
 
             status_code, _, _ = self.request("POST", "/api/auth/dev-login")
-            self.assertEqual(status_code, 403)
+            self.assertEqual(status_code, 404)
 
         with patch.dict(os.environ, {"TICKLAB_DEV_AUTH_MODE": "true"}):
             status_code, _, body = self.request("GET", "/api/auth/config")

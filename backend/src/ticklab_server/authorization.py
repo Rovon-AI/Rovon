@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Literal, TypeVar
 import uuid
 
@@ -12,8 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from .auth import require_authenticated_user
-from .database import CuratedEpisode, Dataset, Episode, Team, TeamMember, User, get_db, session_scope
+from .auth import is_dev_auth_mode_enabled, require_authenticated_user
+from .database import CuratedEpisode, Dataset, Episode, Team, TeamMember, User, UserSession, get_db, session_scope
 from .editor import MAX_ACTOR_ID_LENGTH, normalize_actor_id
 from .models import TeamPermissions
 
@@ -393,9 +394,22 @@ async def authorize_dataset_access_short_lived(
     permission: PermissionName = "can_view",
 ) -> TeamPermissions:
     """Verify dataset access in a short-lived DB session and return resolved permissions."""
+    _, permissions = await authorize_dataset_access_with_team_short_lived(
+        app, user, dataset_id, permission
+    )
+    return permissions
+
+
+async def authorize_dataset_access_with_team_short_lived(
+    app: FastAPI,
+    user: User,
+    dataset_id: str,
+    permission: PermissionName = "can_view",
+) -> tuple[uuid.UUID, TeamPermissions]:
+    """Verify dataset access in a short-lived DB session and return ``(team_id, permissions)``."""
     user_id = user.id
 
-    def _check(db: Session) -> TeamPermissions:
+    def _check(db: Session) -> tuple[uuid.UUID, TeamPermissions]:
         fresh_user = db.get(User, user_id)
         if fresh_user is None:
             raise HTTPException(
@@ -403,6 +417,49 @@ async def authorize_dataset_access_short_lived(
                 detail="Authentication required.",
             )
         ctx = authorize_dataset_access(db, fresh_user, dataset_id, permission)
-        return ctx.permissions
+        return ctx.team.id, ctx.permissions
 
     return await run_with_short_lived_db(app, _check)
+
+
+async def verify_sse_dataset_access_short_lived(
+    app: FastAPI,
+    *,
+    user_id: uuid.UUID,
+    session_id: uuid.UUID,
+    dataset_id: str,
+) -> bool:
+    """Re-verify both active user session and team ``can_view`` access for an open SSE stream."""
+
+    def _verify(db: Session) -> bool:
+        session_row = db.get(UserSession, session_id)
+        if session_row is None or session_row.user_id != user_id:
+            return False
+        now = datetime.now(UTC)
+        expires_at = (
+            session_row.expires_at.replace(tzinfo=UTC)
+            if session_row.expires_at.tzinfo is None
+            else session_row.expires_at.astimezone(UTC)
+        )
+        if session_row.revoked_at is not None or expires_at <= now:
+            return False
+
+        fresh_user = db.get(User, user_id)
+        if fresh_user is None or not fresh_user.is_active:
+            return False
+        if (session_row.auth_mode == "dev" or fresh_user.is_dev_account) and not is_dev_auth_mode_enabled():
+            return False
+
+        row = db.execute(
+            select(TeamMember)
+            .join(Team, TeamMember.team_id == Team.id)
+            .join(Dataset, Dataset.team_id == Team.id)
+            .where(Dataset.id == dataset_id, TeamMember.user_id == user_id)
+        ).first()
+        if row is None:
+            return False
+        member = row[0]
+        perms = resolve_member_permissions(member.role, member.permissions_json)
+        return bool(perms.can_view)
+
+    return await run_with_short_lived_db(app, _verify)

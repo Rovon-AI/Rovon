@@ -36,6 +36,7 @@ from .models import (
     TeamRole,
     TeamSummary,
 )
+from .realtime import emit_access_change_in_tx
 
 DEFAULT_TEAM_SLUG = "default"
 DEFAULT_TEAM_NAME = "Default"
@@ -628,6 +629,12 @@ def update_team_member(
 
     target_member.role = role
     target_member.permissions_json = validated_custom
+    emit_access_change_in_tx(
+        db,
+        team_id=auth_ctx.team.id,
+        user_id=target_uuid,
+        reason="member_updated",
+    )
     db.flush()
     return _build_member_summary(target_member, target_member.user)
 
@@ -667,6 +674,12 @@ def remove_team_member(
         raise TeamPermissionError("Only the team owner can remove an admin member.")
 
     db.delete(target_member)
+    emit_access_change_in_tx(
+        db,
+        team_id=auth_ctx.team.id,
+        user_id=target_uuid,
+        reason="member_removed",
+    )
     db.flush()
 
 
@@ -726,6 +739,7 @@ def _dataset_to_summary(ds: Dataset, team: Team, db: Session) -> DatasetSummary:
     total_eps = int(active_eps or 0) + int(deleted_eps or 0)
     return DatasetSummary(
         id=ds.id,
+        name=ds.name,
         team_id=str(ds.team_id),
         team_name=team.name,
         created_by=str(ds.created_by) if ds.created_by else None,
@@ -744,20 +758,82 @@ def _dataset_to_summary(ds: Dataset, team: Team, db: Session) -> DatasetSummary:
     )
 
 
+def _resolve_existing_dataset_entry_path(stored_root_path: str) -> Path | None:
+    """Locate an existing lexical dataset directory or symlink inside ``datasets_dir``."""
+    base_dir = get_datasets_dir().resolve()
+    stored = Path(stored_root_path)
+    if stored.is_absolute():
+        lexical = Path(os.path.normpath(stored))
+        if not lexical.is_relative_to(base_dir):
+            lexical = Path(os.path.normpath(base_dir / stored.name))
+    else:
+        lexical = Path(os.path.normpath(base_dir / stored))
+
+    if not lexical.is_relative_to(base_dir) or lexical == base_dir:
+        return None
+    if not lexical.parent.resolve().is_relative_to(base_dir):
+        return None
+    if lexical.is_symlink() or lexical.is_dir():
+        return lexical
+    return None
+
+
 def move_dataset_to_team(
     db: Session,
     auth_ctx: AuthorizedDatasetContext,
     target_team_id: str,
 ) -> DatasetSummary:
-    """Move ``auth_ctx.dataset`` to ``target_team_id`` (requires ``can_import`` on target)."""
+    """Move ``auth_ctx.dataset`` to ``target_team_id`` on both PostgreSQL and disk."""
     target_uuid = parse_team_uuid(target_team_id)
     if target_uuid == auth_ctx.dataset.team_id:
         raise TeamValidationError("Dataset is already in the selected team.")
 
     target_ctx = authorize_team_access(db, auth_ctx.user, target_uuid, "can_import")
+    name_conflict = db.scalar(
+        select(Dataset.id).where(
+            Dataset.team_id == target_ctx.team.id,
+            Dataset.name == auth_ctx.dataset.name,
+            Dataset.id != auth_ctx.dataset.id,
+        )
+    )
+    if name_conflict is not None:
+        raise TeamConflictError(
+            f"A dataset named '{auth_ctx.dataset.name}' already exists in '{target_ctx.team.name}'."
+        )
+
+    base_dir = get_datasets_dir().resolve()
+    src_entry = _resolve_existing_dataset_entry_path(auth_ctx.dataset.root_path)
+    dest_entry: Path | None = None
+    new_root_path = auth_ctx.dataset.root_path
+    if src_entry is not None:
+        target_team_dir = Path(os.path.normpath(base_dir / str(target_ctx.team.id)))
+        if not target_team_dir.is_relative_to(base_dir) or target_team_dir == base_dir:
+            raise TeamValidationError("Invalid destination team directory.")
+        dest_entry = Path(os.path.normpath(target_team_dir / auth_ctx.dataset.id))
+        if not dest_entry.is_relative_to(target_team_dir):
+            raise TeamValidationError("Invalid destination dataset path.")
+        if dest_entry != src_entry and (dest_entry.exists() or dest_entry.is_symlink()):
+            raise TeamConflictError(
+                f"Destination path already exists for dataset '{auth_ctx.dataset.id}'."
+            )
+        new_root_path = f"{target_ctx.team.id}/{auth_ctx.dataset.id}"
+
+    old_team_id = auth_ctx.dataset.team_id
     auth_ctx.dataset.team_id = target_ctx.team.id
+    auth_ctx.dataset.root_path = new_root_path
     auth_ctx.dataset.updated_at = datetime.now(UTC).isoformat()
+    emit_access_change_in_tx(
+        db,
+        team_id=old_team_id,
+        dataset_id=auth_ctx.dataset.id,
+        reason="dataset_moved",
+    )
     db.flush()
+
+    if src_entry is not None and dest_entry is not None and src_entry != dest_entry:
+        dest_entry.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(src_entry, dest_entry)
+
     return _dataset_to_summary(auth_ctx.dataset, target_ctx.team, db)
 
 
@@ -814,10 +890,17 @@ def delete_dataset(
 ) -> DeleteDatasetResponse:
     """Delete a dataset's database records (and optionally local files/symlink)."""
     dataset_id = auth_ctx.dataset.id
+    team_id = auth_ctx.team.id
     stored_root_path = auth_ctx.dataset.root_path
     cameras_json = auth_ctx.dataset.cameras_json
 
     db.delete(auth_ctx.dataset)
+    emit_access_change_in_tx(
+        db,
+        team_id=team_id,
+        dataset_id=dataset_id,
+        reason="dataset_deleted",
+    )
     db.flush()
 
     _cleanup_dataset_caches(dataset_id, cameras_json)

@@ -7,11 +7,13 @@ import json
 import logging
 import threading
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+import uuid
 
 import psycopg
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 from .database import get_psycopg_conninfo
@@ -58,6 +60,43 @@ def emit_dataset_event_in_tx(
     return payload
 
 
+def emit_access_change_in_tx(
+    db: Session,
+    *,
+    team_id: uuid.UUID | None = None,
+    user_id: uuid.UUID | None = None,
+    dataset_id: str | None = None,
+    session_id: uuid.UUID | None = None,
+    reason: str = "access_changed",
+) -> dict[str, Any]:
+    """Emit a transactional access-change signal so active SSE streams re-verify immediately."""
+    payload: dict[str, Any] = {
+        "type": "access_changed",
+        "team_id": str(team_id) if team_id is not None else None,
+        "user_id": str(user_id) if user_id is not None else None,
+        "dataset_id": dataset_id,
+        "session_id": str(session_id) if session_id is not None else None,
+        "reason": reason,
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+    serialized = json.dumps(payload, separators=(",", ":"))
+    db.execute(select(func.pg_notify(DATASET_EVENTS_CHANNEL, serialized)))
+    pending = db.info.setdefault("_ticklab_pending_access_events", [])
+    if isinstance(pending, list):
+        pending.append(payload)
+    return payload
+
+
+@dataclass(frozen=True)
+class _SubscriberMeta:
+    """Metadata used to target access-change re-verification signals to SSE subscribers."""
+
+    dataset_id: str
+    user_id: str | None = None
+    team_id: str | None = None
+    session_id: str | None = None
+
+
 class DatasetEventHub:
     """In-process fan-out hub fed by a background PostgreSQL ``LISTEN`` connection."""
 
@@ -66,12 +105,21 @@ class DatasetEventHub:
         self._subscribers: dict[
             str, set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]]
         ] = {}
+        self._subscriber_meta: dict[
+            tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]],
+            _SubscriberMeta,
+        ] = {}
         self._stop_event = threading.Event()
         self._listener_thread: threading.Thread | None = None
         self._database_url: str | None = None
 
     def register(
-        self, dataset_id: str
+        self,
+        dataset_id: str,
+        *,
+        user_id: str | None = None,
+        team_id: str | None = None,
+        session_id: str | None = None,
     ) -> tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]:
         """Register an asyncio subscriber queue for ``dataset_id``."""
         loop = asyncio.get_running_loop()
@@ -79,6 +127,12 @@ class DatasetEventHub:
         entry = (loop, queue)
         with self._lock:
             self._subscribers.setdefault(dataset_id, set()).add(entry)
+            self._subscriber_meta[entry] = _SubscriberMeta(
+                dataset_id=dataset_id,
+                user_id=user_id,
+                team_id=team_id,
+                session_id=session_id,
+            )
         return entry
 
     def unregister(
@@ -89,11 +143,11 @@ class DatasetEventHub:
         """Unregister a previously registered subscriber queue."""
         with self._lock:
             subs = self._subscribers.get(dataset_id)
-            if subs is None:
-                return
-            subs.discard(entry)
-            if not subs:
-                self._subscribers.pop(dataset_id, None)
+            if subs is not None:
+                subs.discard(entry)
+                if not subs:
+                    self._subscribers.pop(dataset_id, None)
+            self._subscriber_meta.pop(entry, None)
 
     def subscriber_count(self, dataset_id: str | None = None) -> int:
         """Return active subscriber count (for monitoring and tests)."""
@@ -110,14 +164,52 @@ class DatasetEventHub:
                 queue.get_nowait()
             except asyncio.QueueEmpty:
                 pass
-            event = {**event, "requires_window_sync": True}
+            if event.get("type") != "access_changed":
+                event = {**event, "requires_window_sync": True}
         try:
             queue.put_nowait(event)
         except asyncio.QueueFull:
             pass
 
+    @staticmethod
+    def _matches_access_change(meta: _SubscriberMeta, event: dict[str, Any]) -> bool:
+        target_dataset = event.get("dataset_id")
+        target_user = event.get("user_id")
+        target_team = event.get("team_id")
+        target_session = event.get("session_id")
+
+        if target_dataset is not None and meta.dataset_id == str(target_dataset):
+            return True
+        if target_session is not None and meta.session_id == str(target_session):
+            return True
+        if target_user is not None:
+            if meta.user_id != str(target_user):
+                return False
+            if target_team is not None and meta.team_id is not None and meta.team_id != str(target_team):
+                return False
+            return True
+        if target_team is not None and meta.team_id == str(target_team):
+            return True
+        return False
+
     def publish_local(self, event: dict[str, Any]) -> None:
-        """Fan out a parsed mutation event to all active SSE subscribers for that dataset."""
+        """Fan out a parsed mutation or access-change event to matching active SSE subscribers."""
+        if event.get("type") == "access_changed":
+            with self._lock:
+                targets = [
+                    entry
+                    for entry, meta in self._subscriber_meta.items()
+                    if self._matches_access_change(meta, event)
+                ]
+            for loop, queue in targets:
+                if loop.is_closed():
+                    continue
+                try:
+                    loop.call_soon_threadsafe(self._enqueue_on_loop, queue, event)
+                except RuntimeError:
+                    continue
+            return
+
         dataset_id = str(event.get("dataset_id") or "")
         if not dataset_id:
             return
@@ -184,3 +276,17 @@ class DatasetEventHub:
 
 
 dataset_event_hub = DatasetEventHub()
+
+
+@event.listens_for(Session, "after_commit")
+def _flush_pending_access_events_after_commit(session: Session) -> None:
+    pending = session.info.pop("_ticklab_pending_access_events", None)
+    if not pending:
+        return
+    for payload in pending:
+        dataset_event_hub.publish_local(payload)
+
+
+@event.listens_for(Session, "after_rollback")
+def _discard_pending_access_events_after_rollback(session: Session) -> None:
+    session.info.pop("_ticklab_pending_access_events", None)

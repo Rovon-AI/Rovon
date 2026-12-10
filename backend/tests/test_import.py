@@ -210,11 +210,17 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
             )
         )
         self.assertEqual(st_nested, 200)
-        self.assertEqual(json.loads(res_nested)["dataset_id"], "wrapped_ds")
-        self.assertTrue((self.datasets_dir / "wrapped_ds" / "meta" / "info.json").is_file())
+        nested_payload = json.loads(res_nested)
+        nested_id = nested_payload["dataset_id"]
+        nested_team_id = nested_payload["team_id"]
+        uuid.UUID(nested_id)
+        self.assertEqual(nested_payload["dataset_name"], "wrapped_ds")
+        self.assertTrue(
+            (self.datasets_dir / nested_team_id / nested_id / "meta" / "info.json").is_file()
+        )
         self._assert_no_staging_leftovers()
 
-        # Duplicate target ID must return 409 Conflict and leave no staging dir behind.
+        # Duplicate name within the SAME team must return 409 Conflict and leave no staging dir behind.
         st_dup, _, _ = asyncio.run(
             asgi_request(
                 "POST",
@@ -241,7 +247,9 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
             )
         )
         self.assertEqual(st_root, 200)
-        self.assertEqual(json.loads(res_root)["dataset_id"], "root_custom_ds")
+        root_payload = json.loads(res_root)
+        uuid.UUID(root_payload["dataset_id"])
+        self.assertEqual(root_payload["dataset_name"], "root_custom_ds")
         self._assert_no_staging_leftovers()
 
         # Unsafe zip-slip archive must return 400 and clean up staging directory.
@@ -270,13 +278,17 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
             json_body={"source_path": str(ext_link_src), "mode": "link"},
         )
         self.assertEqual(st_link, 200)
-        self.assertEqual(json.loads(res_link)["dataset_id"], "ext_link_ds")
-        link_dest = self.datasets_dir / "ext_link_ds"
+        link_payload = json.loads(res_link)
+        link_ds_id = link_payload["dataset_id"]
+        link_team_id = link_payload["team_id"]
+        uuid.UUID(link_ds_id)
+        self.assertEqual(link_payload["dataset_name"], "ext_link_ds")
+        link_dest = self.datasets_dir / link_team_id / link_ds_id
         self.assertTrue(link_dest.is_symlink())
 
         # Verify resolved metadata and video streaming work transparently through symlinked datasets.
         st_resolved, _, body_resolved = self.request(
-            "GET", "/api/datasets/ext_link_ds/episodes/resolved"
+            "GET", f"/api/datasets/{link_ds_id}/episodes/resolved"
         )
         self.assertEqual(st_resolved, 200)
         resolved = json.loads(body_resolved)
@@ -284,7 +296,7 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
 
         st_vid, hdrs_vid, _ = self.request(
             "GET",
-            "/api/datasets/ext_link_ds/videos/observation.images.top/0/0",
+            f"/api/datasets/{link_ds_id}/videos/observation.images.top/0/0",
             headers={"Range": "bytes=0-63"},
         )
         self.assertEqual(st_vid, 206)
@@ -301,8 +313,12 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
             },
         )
         self.assertEqual(st_copy, 200)
-        self.assertEqual(json.loads(res_copy)["dataset_id"], "copied_ds")
-        copy_dest = self.datasets_dir / "copied_ds"
+        copy_payload = json.loads(res_copy)
+        copy_ds_id = copy_payload["dataset_id"]
+        copy_team_id = copy_payload["team_id"]
+        uuid.UUID(copy_ds_id)
+        self.assertEqual(copy_payload["dataset_name"], "copied_ds")
+        copy_dest = self.datasets_dir / copy_team_id / copy_ds_id
         self.assertTrue(copy_dest.is_dir())
         self.assertFalse(copy_dest.is_symlink())
         self._assert_no_staging_leftovers()
@@ -343,7 +359,7 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
         zip_file = self.root / "single_import.zip"
         _build_zip_from_dir(src_ds, zip_file, wrap_top_folder="only_imported")
         headers, body = _encode_multipart_upload(zip_file.read_bytes(), "only_imported.zip")
-        st_ok, _, _ = asyncio.run(
+        st_ok, _, body_ok = asyncio.run(
             asgi_request(
                 "POST",
                 "/api/datasets/import",
@@ -352,13 +368,18 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
             )
         )
         self.assertEqual(st_ok, 200)
+        imported_id = json.loads(body_ok)["dataset_id"]
         self._assert_no_staging_leftovers()
 
         st_list, _, body_list = self.request("GET", "/api/datasets")
         self.assertEqual(st_list, 200)
-        listed_ids = {item["id"] for item in json.loads(body_list)}
-        self.assertIn("only_imported", listed_ids)
+        listed_items = json.loads(body_list)
+        listed_ids = {item["id"] for item in listed_items}
+        listed_names = {item["name"] for item in listed_items}
+        self.assertIn(imported_id, listed_ids)
+        self.assertIn("only_imported", listed_names)
         self.assertNotIn("unscanned_sibling", listed_ids)
+        self.assertNotIn("unscanned_sibling", listed_names)
 
         # Missing multipart 'file' part must return 400 and remove staging dir.
         boundary = f"----TickLabNoFile{uuid.uuid4().hex}"
