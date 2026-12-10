@@ -32,6 +32,9 @@ interface EpisodeSidebarProps {
   isExporting: boolean;
   exportProgress?: number | null;
   isMutating: boolean;
+  canEdit?: boolean;
+  canImport?: boolean;
+  canExport?: boolean;
   onSearchChange: (query: string) => void;
   onSelectEpisode: (episodeId: string) => void;
   onToggleMergeId: (episodeId: string) => void;
@@ -49,6 +52,7 @@ interface EpisodeRowProps {
   isSelected: boolean;
   isCheckedForMerge: boolean;
   isMutating: boolean;
+  canEdit: boolean;
   onSelectEpisode: (episodeId: string) => void;
   onToggleMergeId: (episodeId: string) => void;
 }
@@ -69,6 +73,7 @@ function EpisodeRowInner({
   isSelected,
   isCheckedForMerge,
   isMutating,
+  canEdit,
   onSelectEpisode,
   onToggleMergeId,
 }: EpisodeRowProps) {
@@ -83,22 +88,24 @@ function EpisodeRowInner({
       onClick={() => onSelectEpisode(episode.id)}
       className={`flex h-[58px] cursor-pointer select-none items-stretch border-b border-l-2 border-b-slate-100 ${rowStyle}`}
     >
-      <div
-        onClick={(event) => event.stopPropagation()}
-        className="flex shrink-0 items-start pt-1.5 pl-1.5"
-      >
-        <label
-          title="Select for merge"
-          className="flex cursor-pointer select-none items-center justify-center rounded p-1.5 hover:bg-slate-200/50"
+      {canEdit && (
+        <div
+          onClick={(event) => event.stopPropagation()}
+          className="flex shrink-0 items-start pt-1.5 pl-1.5"
         >
-          <Checkbox
-            checked={isCheckedForMerge}
-            disabled={isMutating}
-            aria-label={`Select episode ${episode.episode_index} for merge`}
-            onCheckedChange={() => onToggleMergeId(episode.id)}
-          />
-        </label>
-      </div>
+          <label
+            title="Select for merge"
+            className="flex cursor-pointer select-none items-center justify-center rounded p-1.5 hover:bg-slate-200/50"
+          >
+            <Checkbox
+              checked={isCheckedForMerge}
+              disabled={isMutating}
+              aria-label={`Select episode ${episode.episode_index} for merge`}
+              onCheckedChange={() => onToggleMergeId(episode.id)}
+            />
+          </label>
+        </div>
+      )}
 
       <button
         type="button"
@@ -106,7 +113,9 @@ function EpisodeRowInner({
           event.stopPropagation();
           onSelectEpisode(episode.id);
         }}
-        className="flex h-full min-w-0 flex-1 cursor-pointer select-none flex-col justify-center py-2 pr-3 pl-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+        className={`flex h-full min-w-0 flex-1 cursor-pointer select-none flex-col justify-center py-2 pr-3 ${
+          canEdit ? "pl-1" : "pl-3"
+        } text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500`}
       >
         <span className="flex items-center justify-between gap-1.5">
           <span className="flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden">
@@ -185,6 +194,9 @@ function EpisodeSidebarInner({
   isExporting,
   exportProgress = null,
   isMutating,
+  canEdit = true,
+  canImport = true,
+  canExport = true,
   onSearchChange,
   onSelectEpisode,
   onToggleMergeId,
@@ -359,6 +371,7 @@ function EpisodeSidebarInner({
         <Button
           variant="outline"
           size="sm"
+          disabled={!canImport}
           onClick={onOpenImport}
           className="h-8 border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100"
         >
@@ -369,7 +382,7 @@ function EpisodeSidebarInner({
         <Button
           variant="outline"
           size="sm"
-          disabled={!selectedDatasetId || exportableCount === 0 || isExporting}
+          disabled={!canExport || !selectedDatasetId || exportableCount === 0 || isExporting}
           onClick={onExportZip}
           title={
             exportableCount === 0
@@ -438,6 +451,7 @@ function EpisodeSidebarInner({
                       isSelected
                       isCheckedForMerge={selectedMergeSet.has(selectedEpisode.id)}
                       isMutating={isMutating}
+                      canEdit={canEdit}
                       onSelectEpisode={handlePinnedRowClick}
                       onToggleMergeId={onToggleMergeId}
                     />
@@ -457,6 +471,7 @@ function EpisodeSidebarInner({
                       isSelected={ep.id === selectedEpisodeId}
                       isCheckedForMerge={selectedMergeSet.has(ep.id)}
                       isMutating={isMutating}
+                      canEdit={canEdit}
                       onSelectEpisode={onSelectEpisode}
                       onToggleMergeId={onToggleMergeId}
                     />
@@ -476,7 +491,7 @@ function EpisodeSidebarInner({
       )}
 
       {/* Compact Merge bar when 2+ episodes are checked */}
-      {selectedMergeIds.length >= 2 && (
+      {canEdit && selectedMergeIds.length >= 2 && (
         <div className="flex select-none items-center gap-1.5 border-t border-slate-200 bg-slate-50 p-2.5">
           <Button
             size="sm"

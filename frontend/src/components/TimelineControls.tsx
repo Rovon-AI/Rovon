@@ -33,6 +33,7 @@ interface TimelineControlsProps {
   fps: number;
   disabled: boolean;
   isMutating?: boolean;
+  canEdit?: boolean;
   clipBoundaries?: number[];
   isTrimmed?: boolean;
   showTelemetryGraph: boolean;
@@ -67,6 +68,7 @@ export const TimelineControls = memo(function TimelineControls({
   fps,
   disabled,
   isMutating = false,
+  canEdit = true,
   clipBoundaries = [],
   isTrimmed = false,
   showTelemetryGraph,
@@ -94,7 +96,8 @@ export const TimelineControls = memo(function TimelineControls({
 
   const maxFrame = Math.max(0, totalFrames - 1);
   const trackColor = isTrimmed ? "#1d4ed8" : "#2563eb";
-  const canResetTrim = !disabled && !isMutating && isTrimmed;
+  const editLocked = disabled || isMutating || !canEdit;
+  const canResetTrim = !editLocked && isTrimmed;
 
   const syncDomToFrame = useCallback(
     (frameIndex: number) => {
@@ -120,18 +123,18 @@ export const TimelineControls = memo(function TimelineControls({
       }
       if (trimStartBtnRef.current) {
         trimStartBtnRef.current.disabled =
-          disabled || isMutating || totalFrames <= 1 || clamped <= 0;
+          editLocked || totalFrames <= 1 || clamped <= 0;
       }
       if (trimEndBtnRef.current) {
         trimEndBtnRef.current.disabled =
-          disabled || isMutating || totalFrames <= 1 || clamped >= maxFrame;
+          editLocked || totalFrames <= 1 || clamped >= maxFrame;
       }
       if (splitBtnRef.current) {
         splitBtnRef.current.disabled =
-          disabled || isMutating || clamped <= 0 || clamped >= maxFrame;
+          editLocked || clamped <= 0 || clamped >= maxFrame;
       }
     },
-    [disabled, fps, isMutating, maxFrame, totalFrames, trackColor],
+    [disabled, editLocked, fps, maxFrame, totalFrames, trackColor],
   );
 
   useEffect(() => {
@@ -227,7 +230,7 @@ export const TimelineControls = memo(function TimelineControls({
                     variant="ghost"
                     size="icon"
                     onClick={onTrimStart}
-                    disabled={disabled || isMutating}
+                    disabled={editLocked}
                     aria-label="現在位置から開始 (I)"
                     className="h-9 w-9 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 md:h-8 md:w-8"
                   >
@@ -244,7 +247,7 @@ export const TimelineControls = memo(function TimelineControls({
                     variant="ghost"
                     size="icon"
                     onClick={onTrimEnd}
-                    disabled={disabled || isMutating}
+                    disabled={editLocked}
                     aria-label="現在位置で終了 (O)"
                     className="h-9 w-9 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 md:h-8 md:w-8"
                   >
@@ -261,7 +264,7 @@ export const TimelineControls = memo(function TimelineControls({
                     variant="ghost"
                     size="icon"
                     onClick={onSplit}
-                    disabled={disabled || isMutating}
+                    disabled={editLocked}
                     aria-label="現在位置で分割 (S)"
                     className="h-9 w-9 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 md:h-8 md:w-8"
                   >
