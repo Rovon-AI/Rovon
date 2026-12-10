@@ -16,6 +16,7 @@ from .export_jobs import export_job_manager
 from .realtime import dataset_event_hub
 from .routers import router
 from .scanner import scan_datasets
+from .team_router import team_router
 
 load_env()
 
@@ -84,6 +85,7 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(team_router)
 app.include_router(router)
 
 

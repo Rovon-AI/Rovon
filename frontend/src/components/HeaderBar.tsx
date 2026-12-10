@@ -11,6 +11,7 @@ import {
   Settings,
   Undo2,
   User,
+  Users,
 } from "lucide-react";
 import { memo } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -24,9 +25,18 @@ import {
 } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { SUPPORTED_LOCALES, useLocale, type Locale } from "@/lib/i18n";
-import type { AuthSession, DatasetSummary, EditHistoryState } from "@/types/ticklab";
+import type {
+  AuthSession,
+  DatasetSummary,
+  EditHistoryState,
+  TeamSummary,
+} from "@/types/ticklab";
 
 interface HeaderBarProps {
+  teams: TeamSummary[];
+  selectedTeamId: string;
+  canEdit: boolean;
+  canImport: boolean;
   datasets: DatasetSummary[];
   selectedDatasetId: string;
   selectedEpisodeIndex: number | null;
@@ -44,6 +54,9 @@ interface HeaderBarProps {
   autoPlay: boolean;
   authSession: AuthSession;
   isLoggingOut?: boolean;
+  logoutError?: string;
+  onSelectTeam: (teamId: string) => void;
+  onOpenTeamModal: () => void;
   onSelectDataset: (datasetId: string) => void;
   onRescan: () => void;
   onUndo: () => void;
@@ -70,6 +83,10 @@ const KEYBOARD_SHORTCUT_ITEMS: ReadonlyArray<{ keys: string; action: string }> =
 ];
 
 function HeaderBarInner({
+  teams,
+  selectedTeamId,
+  canEdit,
+  canImport,
   datasets,
   selectedDatasetId,
   selectedEpisodeIndex,
@@ -87,6 +104,9 @@ function HeaderBarInner({
   autoPlay,
   authSession,
   isLoggingOut = false,
+  logoutError = "",
+  onSelectTeam,
+  onOpenTeamModal,
   onSelectDataset,
   onRescan,
   onUndo,
@@ -101,8 +121,8 @@ function HeaderBarInner({
   onLogout,
 }: HeaderBarProps) {
   const { locale, setLocale, messages } = useLocale();
-  const canUndo = Boolean(history?.can_undo) && !isMutating;
-  const canRedo = Boolean(history?.can_redo) && !isMutating;
+  const canUndo = canEdit && Boolean(history?.can_undo) && !isMutating;
+  const canRedo = canEdit && Boolean(history?.can_redo) && !isMutating;
 
   return (
     <header className="flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 sm:px-4">
@@ -130,6 +150,53 @@ function HeaderBarInner({
         <span className="hidden text-slate-300 sm:inline">/</span>
 
         <select
+          aria-label="Team selector"
+          value={selectedTeamId}
+          onChange={(event) => onSelectTeam(event.target.value)}
+          className="min-w-0 max-w-[110px] cursor-pointer truncate rounded-md bg-slate-50 px-1.5 py-1 text-xs font-medium text-slate-800 outline-none ring-1 ring-slate-200 transition-colors hover:bg-slate-100 focus:bg-slate-100 sm:max-w-[160px] sm:px-2"
+        >
+          {teams.length === 0 ? (
+            <option value="">No teams</option>
+          ) : (
+            teams.map((team) => {
+              const tag = team.is_personal
+                ? ` (${messages.team.personalTag})`
+                : team.is_default
+                  ? ` (${messages.team.defaultTag})`
+                  : "";
+              return (
+                <option key={team.id} value={team.id}>
+                  {team.name}
+                  {tag}
+                </option>
+              );
+            })
+          )}
+        </select>
+
+        <Button
+          variant="outline"
+          size="icon"
+          onClick={onOpenTeamModal}
+          title={messages.team.manageButton}
+          aria-label={messages.team.manageButton}
+          className="h-7 w-7 shrink-0 border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+        >
+          <Users className="h-3.5 w-3.5" />
+        </Button>
+
+        {!canEdit && (
+          <Badge
+            variant="outline"
+            className="hidden border-amber-200 bg-amber-50 text-[11px] font-medium text-amber-800 sm:inline-flex"
+          >
+            {messages.team.readOnlyBadge}
+          </Badge>
+        )}
+
+        <span className="hidden text-slate-300 sm:inline">/</span>
+
+        <select
           aria-label="Dataset selector"
           value={selectedDatasetId}
           onChange={(event) => onSelectDataset(event.target.value)}
@@ -140,7 +207,7 @@ function HeaderBarInner({
           ) : (
             datasets.map((dataset) => (
               <option key={dataset.id} value={dataset.id}>
-                {dataset.id}
+                {dataset.name || dataset.id}
               </option>
             ))
           )}
@@ -217,7 +284,7 @@ function HeaderBarInner({
           variant="outline"
           size="sm"
           onClick={onRescan}
-          disabled={isScanning}
+          disabled={isScanning || !canImport}
           title={isScanning ? "Rescanning..." : "Rescan datasets"}
           aria-label={isScanning ? "Rescanning datasets" : "Rescan datasets"}
           className="h-8 border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:bg-slate-100 sm:min-w-[5.5rem] sm:px-2.5"
@@ -388,6 +455,15 @@ function HeaderBarInner({
                   ))}
                 </select>
               </label>
+
+              {logoutError && (
+                <p
+                  role="alert"
+                  className="rounded border border-rose-200 bg-rose-50 px-2 py-1.5 text-xs text-rose-700"
+                >
+                  {logoutError}
+                </p>
+              )}
 
               <Button
                 type="button"

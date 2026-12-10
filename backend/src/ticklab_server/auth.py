@@ -513,6 +513,10 @@ def register_user(
     except IntegrityError as exc:
         raise AuthConflictError("This username is already taken.") from exc
 
+    from .teams import ensure_user_initial_teams
+
+    ensure_user_initial_teams(db, user)
+
     session_row, raw_token, max_age = _create_user_session(
         db,
         user,
@@ -589,6 +593,10 @@ def login_dev_user(
     if dev_user is None or not dev_user.is_dev_account or not dev_user.is_active:
         raise AuthDisabledError("Development account is unavailable.")
 
+    from .teams import ensure_user_initial_teams
+
+    ensure_user_initial_teams(db, dev_user)
+
     dev_user.last_login_at = now
     dev_user.updated_at = now
     session_row, raw_token, max_age = _create_user_session(
@@ -647,6 +655,14 @@ def revoke_session_by_token(db: Session, raw_token: str | None) -> None:
     )
     if session_row is not None:
         session_row.revoked_at = datetime.now(UTC)
+        from .realtime import emit_access_change_in_tx
+
+        emit_access_change_in_tx(
+            db,
+            user_id=session_row.user_id,
+            session_id=session_row.id,
+            reason="session_revoked",
+        )
         db.flush()
 
 

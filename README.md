@@ -18,9 +18,10 @@ It provides fast indexing for local **LeRobot v3.0+** datasets, 60fps synchroniz
 - **Zero-Latency Switching & 60fps Synchronized Playback**:
   - Loads workspace datasets and paginated episode slices (`200` per page) in a single bootstrap request with SQL-aggregated dataset counts, virtualized sidebar rendering, and neighbor prefetching—keeping DOM size constant and arrow-key navigation responsive even at 10,000–100,000 episodes.
   - Combines lazy-generated, disk-cached `10×10` WebP sprite sheets and `TLB1` binary telemetry blocks (`100` source episodes per block) with fast-keyframe fallback, zero-rerender `<canvas>` / `uPlot` updates (`SpritePreviewStore`, `TelemetryBlockStore`), and instant task metadata syncing (`InspectorPane`), plus `preload="metadata"` video reuse and multi-clip synchronization barriers for seamless scrubbing and playback.
+- **Authentication Gate & Dev Mode**: PostgreSQL-backed session authentication (`HttpOnly` cookies, `scrypt` password hashing, strict 5–20 half-width alphanumeric passwords, and an opt-in local-only Dev Mode via `TICKLAB_DEV_AUTH_MODE=true`).
+- **Team Workspaces & Granular RBAC**: Unified `Team → Dataset` workspace model with automatic `Personal` workspaces per user, a shared `Default` team for existing datasets, team switching, direct member management by username, 4 base roles (`owner` / `admin` / `editor` / `viewer`) plus `custom` and per-member permission overrides (`can_edit`, `can_import`, `can_export`, `can_delete_dataset`, `can_move_dataset`, `can_manage_members`), dataset moving across teams, symlink-safe dataset deletion, and full backend authorization across REST, media, sprite, `TLB1`, SSE, and export endpoints.
 - **Responsive 3-Pane Robotics Inspection UI** (Desktop 3-pane layout & mobile/tablet slide-over drawers):
-  - **Authentication Gate & Dev Mode**: PostgreSQL-backed session authentication (`HttpOnly` cookies, `scrypt` password hashing, strict 5–20 half-width alphanumeric passwords, and an opt-in local-only Dev Mode via `TICKLAB_DEV_AUTH_MODE=true`).
-  - **Header**: Dataset switcher, Undo / Redo (up to 30 steps), dataset rescan, keyboard shortcut reference, playback settings (autoplay on select, show deleted episodes, delete confirmation), and account/logout menu.
+  - **Header**: Team switcher, team management modal trigger, read-only role badge, dataset switcher, Undo / Redo (up to 30 steps), dataset rescan, keyboard shortcut reference, playback settings (autoplay on select, show deleted episodes, delete confirmation), and account/logout menu.
   - **Left Pane (Episode List & Import)**: LeRobot v3.0+ ZIP archive upload import (with archive security validation and automatic indexing), clean ZIP export, instant search filter, and multi-episode selection for merging.
   - **Center Pane (Camera Grid & Timeline)**: Dynamic multi-camera grid layout, collapsible multi-axis time-series waveform graph overlaying `observation.state` and `action` with live per-dimension playhead readouts (`All` / `Graph` scope toggle, checkbox axis selector, and click/drag seeking), one-click timeline edit icons (Trim In, Trim Out, Split, Reset), playback speed control (`0.5x / 1x / 2x`), and frame stepping.
   - **Right Pane (Inspector)**: `Overview` (task text, soft delete/restore, camera and feature dimensions), `Data` (curated Parquet schema and first 10 rows preview), and `Edit` (exact-frame Trim, task editing, Split, and merged clip reordering/unmerging).
@@ -178,7 +179,8 @@ The frontend listens on `0.0.0.0:3000` by default and proxies `/api/*` requests 
 | **Backend API Docs (Swagger UI)** | `http://localhost:8000/docs` | `http://<server-ip>:8000/docs` | Full REST API reference (start backend with `--host 0.0.0.0` for LAN access) |
 | **Backend Health Check** | `http://localhost:8000/health` | `http://<server-ip>:8000/health` | Returns `{"status": "ok"}` |
 
-- **Live Dataset Updates**: Adding, removing, or updating datasets under `./data/datasets/` **does not require a server restart**. Click **Rescan** in the top-right header (or call `POST /api/scan`) to refresh immediately.
+- **Live Dataset Updates & Team-Scoped Storage**: Imported datasets are stored in isolated per-team UUID paths (`./data/datasets/<team_id>/<dataset_id>`), so Personal, shared, and Default teams can independently import datasets with the same name without conflicts or cross-team existence leaks. Adding, removing, or updating datasets under `./data/datasets/` **does not require a server restart**—click **Rescan** in the top-right header (or call `POST /api/scan?team_id=...`) to refresh immediately.
+- **Schema Auto-Migration & Default Team Governance**: Existing PostgreSQL databases automatically migrate on server startup—creating `teams` and `team_members`, creating the shared `Default` team, assigning existing `datasets` to `Default`, and provisioning a `Personal` workspace for existing users. Newly registered users start on their `Personal` team and do **not** auto-join `Default` unless `TICKLAB_DEFAULT_TEAM_AUTO_JOIN=true` (which grants `viewer` access only). Designate the `Default` team owner explicitly via `TICKLAB_INITIAL_OWNER_USERNAME` or `uv run --project backend python -m ticklab_server.team_cli set-default-owner <username>`.
 - **Fetching Hugging Face Datasets (Git LFS)**: If you `git clone` a dataset from Hugging Face Hub, run `git lfs pull` inside the dataset directory (or use `hf download`) so `.parquet` and `.mp4` files are not left as Git LFS pointers.
 
 ---
@@ -193,11 +195,14 @@ The frontend listens on `0.0.0.0:3000` by default and proxies `/api/*` requests 
 | `TICKLAB_BACKEND_URL` | `http://127.0.0.1:8000` | Backend URL targeted by the Next.js `/api/*` proxy |
 | `TICKLAB_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed CORS origins (used only when connecting directly to the backend) |
 | `NEXT_PUBLIC_API_URL` | `""` (same-origin `/api/*` proxy) | Set only when connecting the frontend directly to a separate backend origin |
-| `TICKLAB_DEV_AUTH_MODE` | `false` | Enables local development-only one-click login (`POST /api/auth/dev-login`). Keep `false` in shared/production environments |
+| `TICKLAB_DEV_AUTH_MODE` | `false` | Enables local development-only one-click login (`POST /api/auth/dev-login`; returns `404` when disabled). Keep `false` in shared/production environments |
 | `TICKLAB_ALLOW_REGISTRATION` | `true` | Enables or disables self-service account creation on the login screen |
 | `TICKLAB_SESSION_TTL_HOURS` | `168` | Password session lifetime in hours (`1`–`720`) |
 | `TICKLAB_DEV_SESSION_TTL_HOURS` | `24` | Dev Mode session lifetime in hours (`1`–`168`) |
 | `TICKLAB_COOKIE_SECURE` | `auto` | Sets cookie `Secure` flag (`auto` uses `true` on HTTPS / `X-Forwarded-Proto: https`, `false` on plain HTTP) |
+| `TICKLAB_DEFAULT_TEAM_AUTO_JOIN` | `false` | When `true`, automatically adds new users to the shared `Default` team with the read-only `viewer` role |
+| `TICKLAB_INITIAL_OWNER_USERNAME` | `""` | Explicitly assigns the specified username (case-insensitive) as `owner` of the shared `Default` team when no owner is set |
+| `TICKLAB_ALLOWED_DEV_ORIGINS` | `""` | Additional comma-separated hostnames/IPs allowed by `next dev` (host LAN IPs are auto-detected) |
 
 ---
 
@@ -233,6 +238,6 @@ The **TickLab** source code is licensed under the **[Apache License, Version 2.0
 
 The core TickLab application is developed from scratch according to the public LeRobot v3.0+ dataset specification. Third-party general-purpose UI components included directly in this repository:
 
-- **`frontend/src/components/ui/`** (`accordion.tsx`, `alert-dialog.tsx`, `badge.tsx`, `button.tsx`, `checkbox.tsx`, `dialog.tsx`, `input.tsx`, `popover.tsx`, `switch.tsx`, `tabs.tsx`, `tooltip.tsx`) and base theme CSS variables in **`frontend/src/app/globals.css`**:
+- **`frontend/src/components/ui/`** (`accordion.tsx`, `alert-dialog.tsx`, `badge.tsx`, `button.tsx`, `checkbox.tsx`, `dialog.tsx`, `input.tsx`, `popover.tsx`, `progress.tsx`, `switch.tsx`, `tabs.tsx`, `tooltip.tsx`) and base theme CSS variables in **`frontend/src/app/globals.css`**:
   - Standard UI components generated via **[shadcn/ui](https://ui.shadcn.com/)** (MIT License).
   - Built on **[@base-ui/react](https://base-ui.com/)** (MIT License), **[Tailwind CSS](https://tailwindcss.com/)** (MIT License), **[class-variance-authority](https://cva.style/)** (Apache-2.0 License), and **[lucide-react](https://lucide.dev/)** (ISC License).

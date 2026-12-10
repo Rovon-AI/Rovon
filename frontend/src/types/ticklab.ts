@@ -95,6 +95,10 @@ export interface EditHistoryState {
 
 export interface DatasetSummary {
   id: string;
+  name: string;
+  team_id: string;
+  team_name?: string | null;
+  created_by?: string | null;
   codebase_version: string;
   robot_type: string | null;
   fps: number;
@@ -184,6 +188,8 @@ export interface EditMutationResult {
 
 export interface ImportDatasetResult {
   dataset_id: string;
+  dataset_name: string;
+  team_id?: string | null;
   episodes_indexed: number;
   total_frames: number;
   robot_type: string | null;
@@ -196,6 +202,7 @@ export interface LocalImportRequest {
   source_path: string;
   mode: LocalImportMode;
   dataset_name?: string;
+  team_id?: string;
 }
 
 export interface ImportUploadProgress {
@@ -290,6 +297,10 @@ export interface PaginatedDatasetEpisodesResponse {
 }
 
 export interface WorkspaceBootstrapResponse {
+  teams: TeamSummary[];
+  selected_team_id: string | null;
+  selected_team_role: TeamRole | null;
+  selected_team_permissions: TeamPermissions | null;
   datasets: DatasetSummary[];
   selected_dataset_id: string | null;
   initial_page: PaginatedDatasetEpisodesResponse | null;
@@ -367,4 +378,66 @@ export interface AuthSession {
 
 export interface LogoutResponse {
   ok: boolean;
+}
+
+export type TeamRole = "owner" | "admin" | "editor" | "viewer" | "custom";
+export type AssignableTeamRole = "admin" | "editor" | "viewer" | "custom";
+
+export interface TeamPermissions {
+  can_view: boolean;
+  can_edit: boolean;
+  can_import: boolean;
+  can_export: boolean;
+  can_delete_dataset: boolean;
+  can_move_dataset: boolean;
+  can_manage_members: boolean;
+  can_manage_team: boolean;
+}
+
+export type OverridablePermissionKey =
+  | "can_edit"
+  | "can_import"
+  | "can_export"
+  | "can_delete_dataset"
+  | "can_move_dataset"
+  | "can_manage_members";
+
+export interface TeamSummary {
+  id: string;
+  slug: string;
+  name: string;
+  is_personal: boolean;
+  is_default: boolean;
+  my_role: TeamRole;
+  my_permissions: TeamPermissions;
+  member_count: number;
+  dataset_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TeamMemberSummary {
+  user_id: string;
+  username: string;
+  display_name: string;
+  role: TeamRole;
+  custom_permissions: Partial<Record<OverridablePermissionKey, boolean>>;
+  effective_permissions: TeamPermissions;
+  joined_at: string;
+}
+
+export interface TeamDetailResponse {
+  team: TeamSummary;
+  members: TeamMemberSummary[];
+}
+
+export interface DeleteDatasetResponse {
+  ok: boolean;
+  dataset_id: string;
+  deleted_files: boolean;
+}
+
+export interface DeleteTeamResponse {
+  ok: boolean;
+  deleted_team_id: string;
 }

@@ -20,9 +20,10 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from .database import CuratedEpisode, Dataset, Episode, get_datasets_dir, get_session, init_db
+from .database import CuratedEpisode, Dataset, Episode, Team, get_datasets_dir, get_session, init_db
 from .models import AxisGroupInfo, CameraInfo, ScanResult
 from .order_key import generate_initial_keys, key_after
+from .teams import ensure_default_team
 
 logger = logging.getLogger(__name__)
 
@@ -299,10 +300,16 @@ def _upsert_dataset_and_episodes(
     *,
     preloaded_info: dict[str, Any] | None = None,
     preloaded_episode_rows: list[dict[str, Any]] | None = None,
+    default_team_id: uuid.UUID | None = None,
+    created_by: uuid.UUID | None = None,
+    dataset_id: str | None = None,
+    dataset_name: str | None = None,
 ) -> tuple[str, int]:
     """Parse one dataset directory and upsert its source + initial curated records."""
-    dataset_id = dataset_root.name
-    # Preserve lexical path under datasets_dir so top-level symlink imports resolve cleanly.
+    resolved_id = dataset_id or dataset_root.name
+    resolved_name = dataset_name or dataset_root.name
+    resolved_team_id = default_team_id or ensure_default_team(session).id
+    # Preserve lexical path under datasets_dir so top-level or team-scoped symlink imports resolve cleanly.
     relative_root = Path(os.path.abspath(dataset_root)).relative_to(Path(os.path.abspath(datasets_dir))).as_posix()
     info_raw = (
         preloaded_info
@@ -327,7 +334,10 @@ def _upsert_dataset_and_episodes(
     now_iso = datetime.now(UTC).isoformat()
 
     dataset_values: dict[str, Any] = {
-        "id": dataset_id,
+        "id": resolved_id,
+        "name": resolved_name,
+        "team_id": resolved_team_id,
+        "created_by": created_by,
         "root_path": relative_root,
         "codebase_version": str(info_raw.get("codebase_version", "v3.0")),
         "robot_type": info_raw.get("robot_type"),
@@ -344,14 +354,19 @@ def _upsert_dataset_and_episodes(
         "updated_at": now_iso,
     }
     ds_stmt = pg_insert(Dataset).values(**dataset_values)
+    # Why exclude team_id, created_by & name on conflict: rescans must preserve team ownership, creator, and display name.
     ds_stmt = ds_stmt.on_conflict_do_update(
         index_elements=[Dataset.id],
-        set_={key: getattr(ds_stmt.excluded, key) for key in dataset_values if key != "id"},
+        set_={
+            key: getattr(ds_stmt.excluded, key)
+            for key in dataset_values
+            if key not in ("id", "team_id", "created_by", "name")
+        },
     )
     session.execute(ds_stmt)
 
     existing_source_rows = session.execute(
-        select(Episode.id, Episode.is_deleted).where(Episode.dataset_id == dataset_id)
+        select(Episode.id, Episode.is_deleted).where(Episode.dataset_id == resolved_id)
     ).all()
     existing_source_ids = {str(r[0]) for r in existing_source_rows}
     existing_deleted_by_source = {str(r[0]): bool(r[1]) for r in existing_source_rows}
@@ -366,8 +381,8 @@ def _upsert_dataset_and_episodes(
 
         episode_values.append(
             {
-                "id": make_episode_id(dataset_id, ep_idx),
-                "dataset_id": dataset_id,
+                "id": make_episode_id(resolved_id, ep_idx),
+                "dataset_id": resolved_id,
                 "episode_index": ep_idx,
                 "length": ep_length,
                 "duration_s": ep_length / float(fps),
@@ -406,35 +421,64 @@ def _upsert_dataset_and_episodes(
     session.flush()
     _sync_curated_episodes_on_scan(
         session=session,
-        dataset_id=dataset_id,
+        dataset_id=resolved_id,
         episode_values=episode_values,
         newly_inserted_ids=newly_inserted_ids,
         existing_deleted_by_source=existing_deleted_by_source,
     )
 
-    return dataset_id, len(episode_rows)
+    return resolved_id, len(episode_rows)
+
+
+def _try_parse_uuid(raw: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(raw)
+    except (ValueError, AttributeError):
+        return None
 
 
 def _sync_datasets_in_session(
     session: Session,
     target_dir: Path,
+    *,
+    default_team_id: uuid.UUID | None = None,
+    created_by: uuid.UUID | None = None,
 ) -> tuple[list[str], int, list[str]]:
-    """Scan ``target_dir`` inside an existing transaction using per-dataset savepoints."""
-    candidate_dirs = sorted(
-        p
-        for p in target_dir.iterdir()
-        if p.is_dir() and not p.name.startswith(".") and (p / INFO_REL_PATH).is_file()
-    )
+    """Scan ``target_dir`` (both ``<team_id>/<dataset_id>`` and legacy flat layout) inside a transaction."""
+    valid_team_ids = set(session.scalars(select(Team.id)).all())
+    candidates: list[tuple[Path, uuid.UUID | None]] = []
+
+    for entry in sorted(target_dir.iterdir()):
+        if not entry.is_dir() or entry.name.startswith("."):
+            continue
+        if (entry / INFO_REL_PATH).is_file():
+            # Legacy flat layout: data/datasets/<dataset_id>
+            candidates.append((entry, default_team_id))
+            continue
+
+        parsed_team_id = _try_parse_uuid(entry.name)
+        if parsed_team_id is None or parsed_team_id not in valid_team_ids:
+            continue
+        # Team-scoped layout: data/datasets/<team_id>/<dataset_id>
+        for child in sorted(entry.iterdir()):
+            if child.is_dir() and not child.name.startswith(".") and (child / INFO_REL_PATH).is_file():
+                candidates.append((child, parsed_team_id))
 
     indexed_ids: list[str] = []
     total_episodes = 0
     errors: list[str] = []
 
-    for ds_dir in candidate_dirs:
+    for ds_dir, candidate_team_id in candidates:
         try:
             # Isolate per-dataset failures via SAVEPOINT so PostgreSQL does not abort the outer transaction.
             with session.begin_nested():
-                ds_id, ep_count = _upsert_dataset_and_episodes(session, ds_dir, target_dir)
+                ds_id, ep_count = _upsert_dataset_and_episodes(
+                    session,
+                    ds_dir,
+                    target_dir,
+                    default_team_id=candidate_team_id,
+                    created_by=created_by,
+                )
             indexed_ids.append(ds_id)
             total_episodes += ep_count
         except Exception as exc:
@@ -452,6 +496,9 @@ def _sync_datasets_in_session(
 def scan_datasets(
     datasets_dir: Path | None = None,
     session: Session | None = None,
+    *,
+    default_team_id: uuid.UUID | None = None,
+    created_by: uuid.UUID | None = None,
 ) -> ScanResult:
     """Scan ``datasets_dir`` for LeRobot v3.0+ datasets and synchronize PostgreSQL."""
     target_dir = datasets_dir or get_datasets_dir()
@@ -463,11 +510,21 @@ def scan_datasets(
         return ScanResult(datasets_scanned=0, episodes_indexed=0, dataset_ids=[], errors=[])
 
     if session is not None:
-        indexed_ids, total_episodes, errors = _sync_datasets_in_session(session, target_dir)
+        indexed_ids, total_episodes, errors = _sync_datasets_in_session(
+            session,
+            target_dir,
+            default_team_id=default_team_id,
+            created_by=created_by,
+        )
         session.flush()
     else:
         with get_session() as db:
-            indexed_ids, total_episodes, errors = _sync_datasets_in_session(db, target_dir)
+            indexed_ids, total_episodes, errors = _sync_datasets_in_session(
+                db,
+                target_dir,
+                default_team_id=default_team_id,
+                created_by=created_by,
+            )
 
     return ScanResult(
         datasets_scanned=len(indexed_ids),
@@ -484,6 +541,10 @@ def index_single_dataset(
     *,
     preloaded_info: dict[str, Any] | None = None,
     preloaded_episode_rows: list[dict[str, Any]] | None = None,
+    team_id: uuid.UUID | None = None,
+    created_by: uuid.UUID | None = None,
+    dataset_id: str | None = None,
+    dataset_name: str | None = None,
 ) -> tuple[str, int]:
     """Index only a single validated dataset directory without rescanning sibling datasets.
 
@@ -500,6 +561,10 @@ def index_single_dataset(
                 target_dir,
                 preloaded_info=preloaded_info,
                 preloaded_episode_rows=preloaded_episode_rows,
+                default_team_id=team_id,
+                created_by=created_by,
+                dataset_id=dataset_id,
+                dataset_name=dataset_name,
             )
 
     with session.begin_nested():
@@ -509,6 +574,10 @@ def index_single_dataset(
             target_dir,
             preloaded_info=preloaded_info,
             preloaded_episode_rows=preloaded_episode_rows,
+            default_team_id=team_id,
+            created_by=created_by,
+            dataset_id=dataset_id,
+            dataset_name=dataset_name,
         )
     session.flush()
     return ds_id, ep_count
