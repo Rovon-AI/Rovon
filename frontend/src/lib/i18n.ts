@@ -159,6 +159,7 @@ export interface AppMessages {
     confirm: string;
   };
   nav: {
+    home: string;
     datasets: string;
     team: string;
     ingest: string;
@@ -166,6 +167,7 @@ export interface AppMessages {
     workspaceLabel: string;
     noTeams: string;
     manageTeamLink: string;
+    showTutorial: string;
   };
   home: {
     title: string;
@@ -418,6 +420,7 @@ const MESSAGES: Record<Locale, AppMessages> = {
       confirm: "実行",
     },
     nav: {
+      home: "ホーム",
       datasets: "データセット",
       team: "チーム",
       ingest: "ロボット連携",
@@ -425,6 +428,7 @@ const MESSAGES: Record<Locale, AppMessages> = {
       workspaceLabel: "ワークスペース",
       noTeams: "チームなし",
       manageTeamLink: "チーム管理",
+      showTutorial: "チュートリアルを表示",
     },
     home: {
       title: "データセット",
@@ -675,6 +679,7 @@ const MESSAGES: Record<Locale, AppMessages> = {
       confirm: "Confirm",
     },
     nav: {
+      home: "Home",
       datasets: "Datasets",
       team: "Team",
       ingest: "Ingest",
@@ -682,6 +687,7 @@ const MESSAGES: Record<Locale, AppMessages> = {
       workspaceLabel: "Workspace",
       noTeams: "No teams",
       manageTeamLink: "Manage team",
+      showTutorial: "Show Tutorial",
     },
     home: {
       title: "Datasets",
