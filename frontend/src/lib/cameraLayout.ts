@@ -1,7 +1,7 @@
 export const DEFAULT_CAMERA_ASPECT_RATIO = 16 / 9;
 export const MIN_CAMERA_ASPECT_RATIO = 0.5;
 export const MAX_CAMERA_ASPECT_RATIO = 3.0;
-export const TILE_HEADER_HEIGHT_PX = 32;
+export const TILE_HEADER_HEIGHT_PX = 28;
 export const MIN_FIT_TILE_WIDTH_PX = 160;
 export const MIN_FIT_MEDIA_HEIGHT_PX = 96;
 export const SCROLL_FALLBACK_TILE_MIN_WIDTH_PX = 220;
@@ -160,12 +160,13 @@ export function computeCameraGridLayout(
   }
 
   const minDim = Math.min(panelWidth, panelHeight);
+  // Keep outer padding and inter-tile gap tight so camera feeds fill available viewport height.
   const [padding, gap] =
     panelWidth < 460 || minDim < 300
-      ? [8, 8]
+      ? [6, 6]
       : panelWidth < 820 || minDim < 500
-        ? [12, 12]
-        : [16, 16];
+        ? [8, 8]
+        : [10, 10];
 
   const innerW = Math.max(1, panelWidth - padding * 2);
   const innerH = Math.max(1, panelHeight - padding * 2);
