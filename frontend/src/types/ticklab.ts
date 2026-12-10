@@ -7,7 +7,7 @@ export type ParquetCellValue =
 
 export type ParquetPreviewRow = Record<string, ParquetCellValue>;
 
-export type PlaybackRate = 0.5 | 1 | 2;
+export type PlaybackRate = 0.5 | 1 | 1.5 | 2;
 
 export interface CameraInfo {
   key: string;

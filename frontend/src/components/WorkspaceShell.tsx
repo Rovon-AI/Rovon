@@ -3,6 +3,7 @@
 import {
   BookOpen,
   ChevronDown,
+  Cpu,
   Database,
   Globe,
   Home,
@@ -128,9 +129,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       isActive: pathname === "/teams" || pathname.startsWith("/teams/"),
     },
     {
-      id: "settings",
-      label: messages.nav.settings,
-      icon: Settings,
+      id: "robots",
+      label: locale === "ja" ? "ロボット連携" : "Robots",
+      icon: Cpu,
       isActive: false,
       disabled: true,
       badge: messages.settingsPage.plannedBadge,
@@ -321,6 +322,14 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                 </div>
 
                 <div className="flex flex-col gap-1">
+                  <Link
+                    href="/settings"
+                    className="flex h-9 w-full items-center gap-2.5 rounded px-2.5 text-left text-sm font-medium text-neutral-800 transition-colors duration-100 hover:bg-neutral-100"
+                  >
+                    <Settings className="h-4 w-4 text-neutral-500" strokeWidth={1.75} />
+                    <span>{messages.nav.settings}</span>
+                  </Link>
+
                   <button
                     type="button"
                     onClick={handleShowTutorial}

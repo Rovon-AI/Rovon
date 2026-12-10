@@ -89,6 +89,7 @@ interface KeyboardShortcutHandlers {
   selectedEpisodeIdRef: React.RefObject<string>;
   modalOpen: boolean;
   canEdit: boolean;
+  frameSkipStep: number;
   onSelectEpisode: (episodeId: string, options?: { debounceMedia?: boolean }) => void;
   onTogglePlay: () => void;
   onStepFrame: (delta: number) => void;
@@ -137,10 +138,10 @@ function useKeyboardNavigation(handlers: KeyboardShortcutHandlers): void {
         h.onTogglePlay();
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
-        h.onStepFrame(-1);
+        h.onStepFrame(event.shiftKey ? -h.frameSkipStep : -1);
       } else if (event.key === "ArrowRight") {
         event.preventDefault();
-        h.onStepFrame(1);
+        h.onStepFrame(event.shiftKey ? h.frameSkipStep : 1);
       } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
         const list = h.visibleEpisodesRef.current;
         if (list.length === 0) {
@@ -255,7 +256,9 @@ export function CurationStudio({
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportProgress, setExportProgress] = useState<number | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
-  const [showTelemetryGraph, setShowTelemetryGraph] = useState<boolean>(true);
+  const [showTelemetryGraph, setShowTelemetryGraph] = useState<boolean>(
+    () => settings.defaultTelemetryExpanded,
+  );
 
   const [showLeftPane, setShowLeftPane] = useState<boolean>(true);
   const [showRightPane, setShowRightPane] = useState<boolean>(true);
@@ -267,6 +270,10 @@ export function CurationStudio({
   const playbackStore = useMemo(() => new PlaybackStore(), []);
   const playbackStoreRef = useRef<PlaybackStore>(playbackStore);
   playbackStoreRef.current = playbackStore;
+
+  useEffect(() => {
+    playbackStore.setPlaybackRate(settings.defaultPlaybackRate);
+  }, [playbackStore, settings.defaultPlaybackRate]);
   const spritePreviewStore = useMemo(() => new SpritePreviewStore(), []);
   const telemetryBlockStore = useMemo(() => new TelemetryBlockStore(), []);
 
@@ -1899,6 +1906,7 @@ export function CurationStudio({
     selectedEpisodeIdRef,
     modalOpen: isImportModalOpen,
     canEdit,
+    frameSkipStep: settings.frameSkipStep,
     onSelectEpisode: selectEpisodeImmediate,
     onTogglePlay: playbackStore.togglePlay,
     onStepFrame: playbackStore.stepFrame,

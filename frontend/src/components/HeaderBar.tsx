@@ -340,6 +340,15 @@ function HeaderBarInner({
                 />
               </label>
             </div>
+
+            <div className="border-t border-zinc-100 pt-2">
+              <Link
+                href="/settings?section=playback"
+                className="block rounded px-2 py-1.5 text-center text-xs font-semibold text-[#0a4c95] transition-colors duration-100 hover:bg-neutral-100"
+              >
+                All settings...
+              </Link>
+            </div>
           </PopoverContent>
         </Popover>
 
@@ -432,6 +441,14 @@ function HeaderBarInner({
                   {logoutError}
                 </p>
               )}
+
+              <Link
+                href="/settings"
+                className="flex h-8 w-full items-center justify-center gap-1.5 rounded border border-zinc-200 bg-white text-xs font-medium text-zinc-700 transition-colors duration-100 hover:bg-zinc-100"
+              >
+                <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>{messages.nav.settings}</span>
+              </Link>
 
               <Button
                 type="button"

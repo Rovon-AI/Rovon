@@ -414,25 +414,24 @@ export default function HomePage() {
             </div>
           </Link>
 
-          <div
-            aria-disabled="true"
-            className="flex flex-col justify-between rounded border border-neutral-200 bg-neutral-50 p-5 text-neutral-400"
+          <Link
+            href="/settings"
+            className="group flex flex-col justify-between rounded border border-neutral-200 bg-white p-5 transition-colors duration-100 hover:border-[#0a4c95] hover:bg-neutral-50/70"
           >
             <div className="flex items-start justify-between gap-3">
-              <Settings className="h-7 w-7 text-neutral-400" strokeWidth={1.75} />
-              <span className="rounded border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-neutral-500">
-                {messages.settingsPage.plannedBadge}
-              </span>
+              <Settings className="h-7 w-7 text-[#0a4c95]" strokeWidth={1.75} />
             </div>
             <div className="mt-5">
-              <div className="text-base font-bold text-neutral-600">{messages.nav.settings}</div>
-              <p className="mt-1 text-sm leading-snug text-neutral-500">
+              <div className="text-base font-bold text-neutral-950 group-hover:text-[#0a4c95]">
+                {messages.nav.settings}
+              </div>
+              <p className="mt-1 text-sm leading-snug text-neutral-600">
                 {isJa
-                  ? "再生設定・アカウント管理は次期フェーズで追加"
-                  : "Playback preferences and account settings coming soon"}
+                  ? "プロフィール・再生設定・セッション・キャッシュ管理"
+                  : "Profile, playback defaults, sessions, and storage settings"}
               </p>
             </div>
-          </div>
+          </Link>
         </div>
       </section>
 
