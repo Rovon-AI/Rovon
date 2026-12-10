@@ -59,6 +59,7 @@ interface InspectorPaneProps {
   playbackStore: PlaybackStore;
   isLoading: boolean;
   isMutating: boolean;
+  canEdit?: boolean;
   confirmBeforeDelete: boolean;
   onDeleteEpisode: (episodeId: string) => void;
   onRestoreEpisode: (episodeId: string) => void;
@@ -238,6 +239,7 @@ function OverviewTab({
   episode,
   selectedSummary,
   isMutating,
+  canEdit,
   confirmBeforeDelete,
   onDeleteEpisode,
   onRestoreEpisode,
@@ -245,6 +247,7 @@ function OverviewTab({
   episode: EpisodeDetail;
   selectedSummary?: EpisodeSummary | null;
   isMutating: boolean;
+  canEdit: boolean;
   confirmBeforeDelete: boolean;
   onDeleteEpisode: (episodeId: string) => void;
   onRestoreEpisode: (episodeId: string) => void;
@@ -265,7 +268,7 @@ function OverviewTab({
         targetId={liveId}
         episodeIndex={liveEpisodeIndex}
         isDeleted={liveIsDeleted}
-        isMutating={isMutating}
+        isMutating={isMutating || !canEdit}
         confirmBeforeDelete={confirmBeforeDelete}
         onDeleteEpisode={onDeleteEpisode}
         onRestoreEpisode={onRestoreEpisode}
@@ -507,6 +510,7 @@ function EditTab({
   selectedSummary,
   playbackStore,
   isMutating,
+  canEdit,
   onTrimEpisode,
   onResetTrim,
   onUpdateTask,
@@ -518,6 +522,7 @@ function EditTab({
   selectedSummary?: EpisodeSummary | null;
   playbackStore: PlaybackStore;
   isMutating: boolean;
+  canEdit: boolean;
   onTrimEpisode: (episodeId: string, startFrame: number, endFrame: number) => void;
   onResetTrim: (episodeId: string) => void;
   onUpdateTask: (episodeId: string, taskText: string) => void;
@@ -526,7 +531,7 @@ function EditTab({
   onUnmergeClip: (episodeId: string, clipIndex: number) => void;
 }) {
   const isScrubbingPending = Boolean(selectedSummary && selectedSummary.id !== episode.id);
-  const editDisabled = isMutating || isScrubbingPending;
+  const editDisabled = isMutating || isScrubbingPending || !canEdit;
   const activeSummaryId = selectedSummary?.id ?? episode.id;
   const activeSummaryTask = selectedSummary?.task_summary ?? episode.task_summary;
   const activeSummaryLength = selectedSummary?.length ?? episode.length;
@@ -612,6 +617,11 @@ function EditTab({
 
   return (
     <div className="flex-1 overflow-y-auto px-4 py-2">
+      {!canEdit && (
+        <div className="mb-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+          Read-only permission: curation edits are disabled for your role.
+        </div>
+      )}
       <Accordion
         multiple
         value={openSections}
@@ -838,6 +848,7 @@ function InspectorPaneInner({
   playbackStore,
   isLoading,
   isMutating,
+  canEdit = true,
   confirmBeforeDelete,
   onDeleteEpisode,
   onRestoreEpisode,
@@ -898,6 +909,7 @@ function InspectorPaneInner({
                 episode={episode}
                 selectedSummary={selectedSummary}
                 isMutating={isMutating}
+                canEdit={canEdit}
                 confirmBeforeDelete={confirmBeforeDelete}
                 onDeleteEpisode={onDeleteEpisode}
                 onRestoreEpisode={onRestoreEpisode}
@@ -918,6 +930,7 @@ function InspectorPaneInner({
                 selectedSummary={selectedSummary}
                 playbackStore={playbackStore}
                 isMutating={isMutating}
+                canEdit={canEdit}
                 onTrimEpisode={onTrimEpisode}
                 onResetTrim={onResetTrim}
                 onUpdateTask={onUpdateTask}

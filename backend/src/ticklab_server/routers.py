@@ -14,15 +14,31 @@ import shutil
 import threading
 from pathlib import Path
 from typing import TypeVar
+import uuid
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
-from .auth import require_authenticated_user
-from .database import Dataset, get_db, session_scope
+from .auth import AuthenticatedContext, require_authenticated_context, require_authenticated_user
+from .authorization import (
+    AuthorizedDatasetContext,
+    AuthorizedEpisodeContext,
+    authorize_dataset_access,
+    authorize_dataset_access_short_lived,
+    authorize_dataset_access_with_team_short_lived,
+    authorize_episode_access,
+    authorize_team_access,
+    build_scoped_actor_id,
+    require_dataset_permission,
+    require_episode_permission,
+    run_with_short_lived_db,
+    verify_sse_dataset_access_short_lived,
+)
+from .database import Dataset, TeamMember, User, get_db
 from .editor import (
     EditConflictError,
     EditNotFoundError,
@@ -55,6 +71,7 @@ from .importer import (
 from .models import (
     CuratedEpisodeDetail,
     DatasetSummary,
+    DeleteDatasetResponse,
     EditHistoryState,
     EditMutationResult,
     EpisodeStatusResult,
@@ -65,6 +82,7 @@ from .models import (
     ImportDatasetResult,
     LocalImportRequest,
     MergeEpisodesRequest,
+    MoveDatasetRequest,
     PaginatedDatasetEpisodesResponse,
     ParquetPreviewResponse,
     ReorderClipsRequest,
@@ -78,6 +96,16 @@ from .models import (
 )
 from .realtime import SSE_HEARTBEAT_INTERVAL_S, dataset_event_hub
 from .scanner import scan_datasets
+from .teams import (
+    TeamConflictError,
+    TeamNotFoundError,
+    TeamPermissionError,
+    TeamValidationError,
+    delete_dataset,
+    move_dataset_to_team,
+    resolve_import_target_team,
+)
+from .team_router import _raise_team_http_error
 from .services import (
     DEFAULT_EPISODE_PAGE_LIMIT,
     MAX_EPISODE_PAGE_LIMIT,
@@ -128,10 +156,11 @@ _T = TypeVar("_T")
 
 
 def get_actor_id(
+    current_user: User = Depends(require_authenticated_user),
     x_ticklab_actor_id: str | None = Header(default=None, alias=ACTOR_ID_HEADER),
 ) -> str:
-    """Extract and normalize the per-client actor identifier for isolated Undo/Redo history."""
-    return normalize_actor_id(x_ticklab_actor_id)
+    """Bind the per-tab client actor identifier to the authenticated user for isolated Undo/Redo."""
+    return build_scoped_actor_id(current_user.id, x_ticklab_actor_id)
 
 
 async def _watch_client_disconnect(
@@ -175,6 +204,9 @@ async def _run_cancellable_in_threadpool(
 async def _index_staged_dataset(
     app: FastAPI,
     staged: StagedDatasetImport,
+    *,
+    team_id: uuid.UUID,
+    created_by: uuid.UUID,
 ) -> ImportDatasetResult:
     """Persist validated metadata with a short-lived DB session opened only after validation.
 
@@ -183,12 +215,22 @@ async def _index_staged_dataset(
     """
     override = app.dependency_overrides.get(get_db)
     if override is None:
-        return await run_in_threadpool(index_staged_dataset_import, staged)
+        return await run_in_threadpool(
+            index_staged_dataset_import,
+            staged,
+            team_id=team_id,
+            created_by=created_by,
+        )
 
     db_gen = override()
     session = next(db_gen)
     try:
-        result = index_staged_dataset_import(staged, session=session)
+        result = index_staged_dataset_import(
+            staged,
+            session=session,
+            team_id=team_id,
+            created_by=created_by,
+        )
     except BaseException as exc:
         try:
             db_gen.throw(exc)
@@ -203,46 +245,129 @@ async def _index_staged_dataset(
         return result
 
 
+async def _resolve_import_team_short_lived(
+    app: FastAPI,
+    user: User,
+    requested_team_id: str | None,
+) -> uuid.UUID:
+    """Resolve and authorize the destination team for an import request without holding a DB session."""
+    user_id = user.id
+
+    def _resolve(db: Session) -> uuid.UUID:
+        fresh_user = db.get(User, user_id)
+        if fresh_user is None:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        return resolve_import_target_team(db, fresh_user, requested_team_id).team.id
+
+    return await run_with_short_lived_db(app, _resolve)
+
+
 @router.post("/scan", response_model=ScanResult)
-def post_scan(db: Session = Depends(get_db)) -> ScanResult:
+def post_scan(
+    team_id: str | None = Query(default=None),
+    current_user: User = Depends(require_authenticated_user),
+    db: Session = Depends(get_db),
+) -> ScanResult:
     """Scan local datasets directory and synchronize PostgreSQL index."""
-    return scan_datasets(session=db)
+    target_ctx = resolve_import_target_team(db, current_user, team_id, prefer_default=True)
+    result = scan_datasets(
+        session=db,
+        default_team_id=target_ctx.team.id,
+        created_by=current_user.id,
+    )
+    visible_ids = set(
+        db.scalars(
+            select(Dataset.id)
+            .join(TeamMember, TeamMember.team_id == Dataset.team_id)
+            .where(TeamMember.user_id == current_user.id)
+        ).all()
+    )
+    filtered_ids = [ds_id for ds_id in result.dataset_ids if ds_id in visible_ids]
+    return ScanResult(
+        datasets_scanned=len(filtered_ids),
+        episodes_indexed=result.episodes_indexed,
+        dataset_ids=filtered_ids,
+        errors=result.errors,
+    )
 
 
 @router.get("/workspace/bootstrap", response_model=WorkspaceBootstrapResponse)
 def get_bootstrap_workspace(
     dataset_id: str | None = Query(default=None),
+    team_id: str | None = Query(default=None),
     limit: int = Query(default=DEFAULT_EPISODE_PAGE_LIMIT, ge=1, le=MAX_EPISODE_PAGE_LIMIT),
     include_deleted: bool = Query(default=True),
+    current_user: User = Depends(require_authenticated_user),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> WorkspaceBootstrapResponse:
-    """Fetch datasets, initial episode page, and first episode playback metadata in one roundtrip."""
+    """Fetch teams, team-scoped datasets, and first episode detail in one roundtrip."""
     return get_workspace_bootstrap(
         dataset_id=dataset_id,
         limit=limit,
         include_deleted=include_deleted,
         actor_id=actor_id,
+        team_id=team_id,
+        user=current_user,
         session=db,
     )
 
 
 @router.get("/datasets", response_model=list[DatasetSummary])
-def get_datasets(db: Session = Depends(get_db)) -> list[DatasetSummary]:
-    """List all indexed LeRobot datasets."""
-    return list_datasets(session=db)
+def get_datasets(
+    team_id: str | None = Query(default=None),
+    current_user: User = Depends(require_authenticated_user),
+    db: Session = Depends(get_db),
+) -> list[DatasetSummary]:
+    """List indexed LeRobot datasets visible to the authenticated user (optionally filtered by team)."""
+    if team_id and team_id.strip():
+        auth_ctx = authorize_team_access(db, current_user, team_id.strip(), "can_view")
+        return list_datasets(session=db, team_id=auth_ctx.team.id)
+    return list_datasets(session=db, user_id=current_user.id)
+
+
+@router.delete("/datasets/{dataset_id}", response_model=DeleteDatasetResponse)
+def delete_dataset_endpoint(
+    delete_files: bool = Query(default=True),
+    auth_ctx: AuthorizedDatasetContext = Depends(require_dataset_permission("can_delete_dataset")),
+    db: Session = Depends(get_db),
+) -> DeleteDatasetResponse:
+    """Delete a dataset from the team (unlinking symlinks safely without deleting link targets)."""
+    return delete_dataset(db, auth_ctx, delete_files=delete_files)
+
+
+@router.post("/datasets/{dataset_id}/move", response_model=DatasetSummary)
+def post_move_dataset(
+    payload: MoveDatasetRequest,
+    auth_ctx: AuthorizedDatasetContext = Depends(require_dataset_permission("can_move_dataset")),
+    db: Session = Depends(get_db),
+) -> DatasetSummary:
+    """Move a dataset to another team where the user has import permission."""
+    try:
+        return move_dataset_to_team(db, auth_ctx, payload.target_team_id)
+    except (TeamNotFoundError, TeamPermissionError, TeamConflictError, TeamValidationError) as exc:
+        _raise_team_http_error(exc)
 
 
 @router.post("/datasets/import", response_model=ImportDatasetResult)
-async def post_import_dataset(request: Request) -> ImportDatasetResult | Response:
+async def post_import_dataset(
+    request: Request,
+    team_id: str | None = Query(default=None),
+    current_user: User = Depends(require_authenticated_user),
+) -> ImportDatasetResult | Response:
     """Stream-unpack a LeRobot v3.0+ ZIP directly onto the dataset volume and index it."""
+    resolved_team_id = await _resolve_import_team_short_lived(request.app, current_user, team_id)
     target_datasets_dir, staging_dir = await run_in_threadpool(create_import_staging_dir)
     zip_path = staging_dir / ZIP_UPLOAD_FILENAME
     try:
         try:
-            original_filename, dataset_name = await stream_multipart_zip_to_staging(
+            original_filename, dataset_name, form_team_id = await stream_multipart_zip_to_staging(
                 request, zip_path
             )
+            if form_team_id and form_team_id != str(resolved_team_id):
+                resolved_team_id = await _resolve_import_team_short_lived(
+                    request.app, current_user, form_team_id
+                )
         except BaseException:
             await run_in_threadpool(shutil.rmtree, staging_dir, True)
             raise
@@ -255,9 +380,15 @@ async def post_import_dataset(request: Request) -> ImportDatasetResult | Respons
             target_datasets_dir=target_datasets_dir,
             original_filename=original_filename,
             dataset_name=dataset_name,
+            team_id=resolved_team_id,
             unlink_source_zip=True,
         )
-        return await _index_staged_dataset(request.app, staged)
+        return await _index_staged_dataset(
+            request.app,
+            staged,
+            team_id=resolved_team_id,
+            created_by=current_user.id,
+        )
     except ImportCancelledError:
         return Response(status_code=CLIENT_CLOSED_REQUEST_STATUS)
     except DatasetConflictError as exc:
@@ -270,8 +401,12 @@ async def post_import_dataset(request: Request) -> ImportDatasetResult | Respons
 async def post_import_local_dataset(
     payload: LocalImportRequest,
     request: Request,
+    current_user: User = Depends(require_authenticated_user),
 ) -> ImportDatasetResult | Response:
     """Register a local LeRobot v3.0+ dataset directory via symlink or staged copy."""
+    resolved_team_id = await _resolve_import_team_short_lived(
+        request.app, current_user, payload.team_id
+    )
     try:
         staged = await _run_cancellable_in_threadpool(
             request,
@@ -279,8 +414,14 @@ async def post_import_local_dataset(
             source_path=payload.source_path,
             mode=payload.mode,
             dataset_name=payload.dataset_name,
+            team_id=resolved_team_id,
         )
-        return await _index_staged_dataset(request.app, staged)
+        return await _index_staged_dataset(
+            request.app,
+            staged,
+            team_id=resolved_team_id,
+            created_by=current_user.id,
+        )
     except ImportCancelledError:
         return Response(status_code=CLIENT_CLOSED_REQUEST_STATUS)
     except DatasetConflictError as exc:
@@ -304,17 +445,21 @@ class _TempDirFileResponse(FileResponse):
 
 
 @router.get("/datasets/{dataset_id}/export")
-def get_export_dataset(
+async def get_export_dataset(
     dataset_id: str,
+    request: Request,
     episodes_per_shard: int | None = Query(default=None, ge=1, le=10000),
+    current_user: User = Depends(require_authenticated_user),
 ) -> FileResponse:
     """Rebuild a clean LeRobot v3.0+ ZIP reflecting curated edits and stream it.
 
     Why no Depends(get_db): export_dataset_zip loads a short-lived DB snapshot and closes the
     session before running heavy PyAV re-encoding and ZIP packaging.
     """
+    await authorize_dataset_access_short_lived(request.app, current_user, dataset_id, "can_export")
     try:
-        temp_dir, zip_path, download_filename = export_dataset_zip(
+        temp_dir, zip_path, download_filename = await run_in_threadpool(
+            export_dataset_zip,
             dataset_id,
             episodes_per_shard=episodes_per_shard,
         )
@@ -336,6 +481,7 @@ def get_export_dataset(
 def post_start_export_job(
     dataset_id: str,
     payload: ExportJobCreateRequest | None = None,
+    auth_ctx: AuthorizedDatasetContext = Depends(require_dataset_permission("can_export")),
     db: Session = Depends(get_db),
 ) -> ExportJobStatus:
     """Start an asynchronous sharded export job for ``dataset_id``."""
@@ -343,6 +489,7 @@ def post_start_export_job(
         return export_job_manager.start_job(
             dataset_id,
             episodes_per_shard=payload.episodes_per_shard if payload else None,
+            created_by_user_id=str(auth_ctx.user.id),
             session=db,
         )
     except ExportNotFoundError as exc:
@@ -352,25 +499,45 @@ def post_start_export_job(
 
 
 @router.get("/datasets/{dataset_id}/export/jobs/{job_id}", response_model=ExportJobStatus)
-def get_export_job_status(
+async def get_export_job_status(
     dataset_id: str,
     job_id: str,
+    request: Request,
+    current_user: User = Depends(require_authenticated_user),
 ) -> ExportJobStatus:
     """Poll progress and download readiness of an asynchronous export job."""
-    status = export_job_manager.get_status(dataset_id, job_id)
-    if status is None:
+    perms = await authorize_dataset_access_short_lived(
+        request.app, current_user, dataset_id, "can_export"
+    )
+    job_status = export_job_manager.get_status(
+        dataset_id,
+        job_id,
+        requester_user_id=str(current_user.id),
+        allow_team_admin=perms.can_manage_members,
+    )
+    if job_status is None:
         raise HTTPException(status_code=404, detail=f"Export job '{job_id}' not found")
-    return status
+    return job_status
 
 
 @router.get("/datasets/{dataset_id}/export/jobs/{job_id}/download")
-def download_export_job(
+async def download_export_job(
     dataset_id: str,
     job_id: str,
+    request: Request,
+    current_user: User = Depends(require_authenticated_user),
 ) -> FileResponse:
     """Stream the completed ZIP archive produced by an asynchronous export job."""
+    perms = await authorize_dataset_access_short_lived(
+        request.app, current_user, dataset_id, "can_export"
+    )
     try:
-        artifact = export_job_manager.get_download_artifact(dataset_id, job_id)
+        artifact = export_job_manager.get_download_artifact(
+            dataset_id,
+            job_id,
+            requester_user_id=str(current_user.id),
+            allow_team_admin=perms.can_manage_members,
+        )
     except ExportJobNotReadyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if artifact is None:
@@ -385,48 +552,41 @@ def download_export_job(
     )
 
 
-def _check_dataset_exists(app: FastAPI, dataset_id: str) -> bool:
-    """Verify dataset existence in a short-lived DB session (respecting test overrides)."""
-    override = app.dependency_overrides.get(get_db)
-    if override is None:
-        with session_scope() as db:
-            return db.get(Dataset, dataset_id) is not None
-
-    db_gen = override()
-    session = next(db_gen)
-    try:
-        exists = session.get(Dataset, dataset_id) is not None
-    except BaseException as exc:
-        try:
-            db_gen.throw(exc)
-        except StopIteration:
-            pass
-        raise
-    else:
-        try:
-            next(db_gen)
-        except StopIteration:
-            pass
-        return exists
-
-
 @router.get("/datasets/{dataset_id}/events")
 async def stream_dataset_events(
     dataset_id: str,
     request: Request,
     max_events: int | None = Query(default=None, ge=1, le=100),
+    auth_ctx: AuthenticatedContext = Depends(require_authenticated_context),
 ) -> StreamingResponse:
     """Stream real-time dataset mutation notifications over Server-Sent Events (SSE).
 
     Why no Depends(get_db): keeping a DB session open for the lifetime of an SSE stream
-    would exhaust PostgreSQL connection pools under many concurrent clients.
+    would exhaust PostgreSQL connection pools under many concurrent clients. Instead, each
+    stream re-verifies membership and session validity on access-change signals, before
+    emitting mutation payloads, and on every heartbeat interval.
     """
-    exists = await run_in_threadpool(_check_dataset_exists, request.app, dataset_id)
-    if not exists:
-        raise HTTPException(status_code=404, detail=f"Dataset '{dataset_id}' not found")
+    user_id = auth_ctx.user.id
+    session_id = auth_ctx.session.id
+    team_id, _ = await authorize_dataset_access_with_team_short_lived(
+        request.app, auth_ctx.user, dataset_id, "can_view"
+    )
 
-    entry = dataset_event_hub.register(dataset_id)
+    entry = dataset_event_hub.register(
+        dataset_id,
+        user_id=str(user_id),
+        team_id=str(team_id),
+        session_id=str(session_id),
+    )
     _, queue = entry
+
+    async def _still_authorized() -> bool:
+        return await verify_sse_dataset_access_short_lived(
+            request.app,
+            user_id=user_id,
+            session_id=session_id,
+            dataset_id=dataset_id,
+        )
 
     async def _event_stream() -> AsyncIterator[str]:
         sent_events = 0
@@ -437,10 +597,30 @@ async def stream_dataset_events(
                     break
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=SSE_HEARTBEAT_INTERVAL_S)
+                    if event.get("type") == "access_changed":
+                        if not await _still_authorized():
+                            yield (
+                                "event: access_revoked\n"
+                                f"data: {json.dumps({'type': 'access_revoked', 'dataset_id': dataset_id}, separators=(',', ':'))}\n\n"
+                            )
+                            break
+                        continue
+                    if not await _still_authorized():
+                        yield (
+                            "event: access_revoked\n"
+                            f"data: {json.dumps({'type': 'access_revoked', 'dataset_id': dataset_id}, separators=(',', ':'))}\n\n"
+                        )
+                        break
                     yield f"event: dataset_mutated\ndata: {json.dumps(event, separators=(',', ':'))}\n\n"
                     sent_events += 1
                 except TimeoutError:
                     if await request.is_disconnected():
+                        break
+                    if not await _still_authorized():
+                        yield (
+                            "event: access_revoked\n"
+                            f"data: {json.dumps({'type': 'access_revoked', 'dataset_id': dataset_id}, separators=(',', ':'))}\n\n"
+                        )
                         break
                     yield ": ping\n\n"
         finally:
@@ -461,6 +641,7 @@ async def stream_dataset_events(
 def get_dataset_episodes(
     dataset_id: str,
     q: str | None = Query(default=None, description="Optional filter on task text or episode index"),
+    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_view")),
     db: Session = Depends(get_db),
 ) -> list[EpisodeSummary]:
     """List curated episodes for a dataset with optional search filtering."""
@@ -482,6 +663,7 @@ def get_paginated_dataset_episodes(
     include_deleted: bool = Query(default=True),
     include_first_playback: bool = Query(default=False),
     after_sort_key: str | None = Query(default=None),
+    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_view")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> PaginatedDatasetEpisodesResponse:
@@ -508,6 +690,7 @@ def get_paginated_dataset_episodes(
 )
 def get_resolved_dataset_episodes(
     dataset_id: str,
+    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_view")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> ResolvedDatasetEpisodesResponse:
@@ -521,6 +704,7 @@ def get_resolved_dataset_episodes(
 @router.get("/datasets/{dataset_id}/history", response_model=EditHistoryState)
 def get_dataset_history(
     dataset_id: str,
+    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_view")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditHistoryState:
@@ -551,6 +735,7 @@ def _attach_episode_detail(
 def post_merge_episodes(
     dataset_id: str,
     payload: MergeEpisodesRequest,
+    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -579,6 +764,7 @@ def post_merge_episodes(
 def post_undo_edit(
     dataset_id: str,
     episode_id: str | None = Query(default=None),
+    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -601,6 +787,7 @@ def post_undo_edit(
 def post_redo_edit(
     dataset_id: str,
     episode_id: str | None = Query(default=None),
+    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -623,6 +810,7 @@ def post_redo_edit(
 def get_episode(
     episode_id: str,
     include_preview: bool = Query(default=True),
+    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_view")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> CuratedEpisodeDetail:
@@ -641,6 +829,7 @@ def get_episode(
 @router.get("/episodes/{episode_id}/preview", response_model=ParquetPreviewResponse)
 def get_episode_preview(
     episode_id: str,
+    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_view")),
     db: Session = Depends(get_db),
 ) -> ParquetPreviewResponse:
     """Fetch LRU-cached Parquet preview rows on demand when viewing the Data tab."""
@@ -653,6 +842,7 @@ def get_episode_preview(
 @router.get("/episodes/{episode_id}/telemetry", response_model=EpisodeTelemetryResponse)
 def get_episode_telemetry_endpoint(
     episode_id: str,
+    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_view")),
     db: Session = Depends(get_db),
 ) -> EpisodeTelemetryResponse:
     """Fetch LRU-cached state/action telemetry waveforms across a curated episode's clips."""
@@ -666,6 +856,7 @@ def get_episode_telemetry_endpoint(
 def patch_trim_episode(
     episode_id: str,
     payload: TrimEpisodeRequest,
+    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -695,6 +886,7 @@ def patch_trim_episode(
 def post_reset_trim_episode(
     episode_id: str,
     expected_version: int | None = Query(default=None, ge=1),
+    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -722,6 +914,7 @@ def post_reset_trim_episode(
 def patch_update_episode_task(
     episode_id: str,
     payload: UpdateTaskRequest,
+    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -750,6 +943,7 @@ def patch_update_episode_task(
 def post_split_episode(
     episode_id: str,
     payload: SplitEpisodeRequest,
+    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -778,6 +972,7 @@ def post_split_episode(
 def patch_reorder_episode_clips(
     episode_id: str,
     payload: ReorderClipsRequest,
+    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -806,6 +1001,7 @@ def patch_reorder_episode_clips(
 def post_unmerge_clip(
     episode_id: str,
     payload: UnmergeClipRequest,
+    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -834,6 +1030,7 @@ def post_unmerge_clip(
 def delete_episode(
     episode_id: str,
     expected_version: int | None = Query(default=None, ge=1),
+    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EpisodeStatusResult:
@@ -857,6 +1054,7 @@ def delete_episode(
 def restore_episode(
     episode_id: str,
     expected_version: int | None = Query(default=None, ge=1),
+    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EpisodeStatusResult:
@@ -903,35 +1101,6 @@ def _build_video_stream_response(video_path: Path, request: Request) -> Response
     return file_response
 
 
-async def _resolve_db_read(
-    request: Request,
-    fn: Callable[..., _T],
-    *args: object,
-    **kwargs: object,
-) -> _T:
-    """Run a short-lived DB read via test override or threadpool, closing session before media I/O."""
-    override = request.app.dependency_overrides.get(get_db)
-    if override is None:
-        return await run_in_threadpool(fn, *args, **kwargs)
-
-    db_gen = override()  # type: ignore[operator]
-    session = next(db_gen)  # type: ignore[arg-type]
-    try:
-        result = fn(*args, session=session, **kwargs)
-    except BaseException as exc:
-        try:
-            db_gen.throw(exc)  # type: ignore[attr-defined]
-        except StopIteration:
-            pass
-        raise
-    else:
-        try:
-            next(db_gen)  # type: ignore[arg-type]
-        except StopIteration:
-            pass
-        return result
-
-
 @router.get("/datasets/{dataset_id}/videos/{camera_key}/{chunk_index}/{file_index}/frame")
 async def get_dataset_video_frame(
     dataset_id: str,
@@ -942,11 +1111,21 @@ async def get_dataset_video_frame(
     t: float = Query(default=0.0, ge=0.0),
     w: int = Query(default=DEFAULT_FRAME_MAX_WIDTH, ge=MIN_FRAME_MAX_WIDTH, le=MAX_FRAME_MAX_WIDTH),
     fast: bool = Query(default=False),
+    current_user: User = Depends(require_authenticated_user),
 ) -> Response:
     """Serve a fast still-frame JPEG preview near timestamp ``t`` while the MP4 stream buffers."""
-    video_path = await _resolve_db_read(
-        request, resolve_dataset_video_path, dataset_id, camera_key, chunk_index, file_index
-    )
+    user_id = current_user.id
+
+    def _authorize_and_resolve(db: Session) -> Path | None:
+        fresh_user = db.get(User, user_id)
+        if fresh_user is None:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        authorize_dataset_access(db, fresh_user, dataset_id, "can_view")
+        return resolve_dataset_video_path(
+            dataset_id, camera_key, chunk_index, file_index, session=db
+        )
+
+    video_path = await run_with_short_lived_db(request.app, _authorize_and_resolve)
 
     if video_path is None or not video_path.is_file():
         raise HTTPException(
@@ -988,11 +1167,19 @@ async def get_episode_fast_frame(
     request: Request,
     w: int = Query(default=DEFAULT_FRAME_MAX_WIDTH, ge=MIN_FRAME_MAX_WIDTH, le=MAX_FRAME_MAX_WIDTH),
     fast: bool = Query(default=True),
+    current_user: User = Depends(require_authenticated_user),
 ) -> Response:
     """Serve a fast first-frame JPEG for an edited or uncached curated episode."""
-    target = await _resolve_db_read(
-        request, resolve_episode_first_frame_target, episode_id, camera_key
-    )
+    user_id = current_user.id
+
+    def _authorize_and_resolve(db: Session) -> tuple[Path, float] | None:
+        fresh_user = db.get(User, user_id)
+        if fresh_user is None:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        authorize_episode_access(db, fresh_user, episode_id, "can_view")
+        return resolve_episode_first_frame_target(episode_id, camera_key, session=db)
+
+    target = await run_with_short_lived_db(request.app, _authorize_and_resolve)
     if target is None:
         raise HTTPException(
             status_code=404,
@@ -1031,14 +1218,22 @@ async def get_dataset_camera_sprite(
     camera_key: str,
     block_index: int,
     request: Request,
+    current_user: User = Depends(require_authenticated_user),
 ) -> Response:
     """Serve a lazy-generated disk-cached 10x10 WebP sprite sheet for 100 source episodes."""
     if block_index < 0:
         raise HTTPException(status_code=404, detail="Sprite block index must be non-negative")
 
-    slot_specs = await _resolve_db_read(
-        request, resolve_dataset_sprite_block_specs, dataset_id, camera_key, block_index
-    )
+    user_id = current_user.id
+
+    def _authorize_and_resolve(db: Session):
+        fresh_user = db.get(User, user_id)
+        if fresh_user is None:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        authorize_dataset_access(db, fresh_user, dataset_id, "can_view")
+        return resolve_dataset_sprite_block_specs(dataset_id, camera_key, block_index, session=db)
+
+    slot_specs = await run_with_short_lived_db(request.app, _authorize_and_resolve)
     if not slot_specs:
         raise HTTPException(
             status_code=404,
@@ -1084,14 +1279,22 @@ async def get_dataset_telemetry_block(
     dataset_id: str,
     block_index: int,
     request: Request,
+    current_user: User = Depends(require_authenticated_user),
 ) -> Response:
     """Serve a lazy-generated disk-cached TLB1 binary telemetry block for 100 episodes."""
     if block_index < 0:
         raise HTTPException(status_code=404, detail="Telemetry block index must be non-negative")
 
-    resolved = await _resolve_db_read(
-        request, resolve_dataset_telemetry_block_specs, dataset_id, block_index
-    )
+    user_id = current_user.id
+
+    def _authorize_and_resolve(db: Session):
+        fresh_user = db.get(User, user_id)
+        if fresh_user is None:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        authorize_dataset_access(db, fresh_user, dataset_id, "can_view")
+        return resolve_dataset_telemetry_block_specs(dataset_id, block_index, session=db)
+
+    resolved = await run_with_short_lived_db(request.app, _authorize_and_resolve)
     if resolved is None or not resolved.slot_specs:
         raise HTTPException(
             status_code=404,
@@ -1149,6 +1352,7 @@ def stream_dataset_video(
     chunk_index: int,
     file_index: int,
     request: Request,
+    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_view")),
     db: Session = Depends(get_db),
 ) -> Response:
     """Stream a physical dataset camera MP4 shard with bounded HTTP Range support."""
@@ -1171,6 +1375,7 @@ def stream_episode_video(
     episode_id: str,
     camera_key: str,
     request: Request,
+    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_view")),
     db: Session = Depends(get_db),
 ) -> Response:
     """Stream an episode's MP4 file with bounded HTTP Range (206 Partial Content) support."""

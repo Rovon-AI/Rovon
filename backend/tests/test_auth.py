@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sqlalchemy import select
 from starlette.requests import Request
 
 from ticklab_server.auth import (
@@ -17,10 +18,12 @@ from ticklab_server.auth import (
     SESSION_COOKIE_NAME,
     SlidingWindowRateLimiter,
     hash_password,
+    hash_session_token,
     reset_rate_limiters,
     verify_password,
     verify_same_origin_request,
 )
+from ticklab_server.database import UserSession
 from ticklab_server.models import (
     LoginRequest,
     RegisterRequest,
@@ -209,6 +212,12 @@ class AuthIntegrationTests(PostgreSQLTransactionTestCase):
         self.assertIsNotNone(token)
         assert token is not None
         cookie_header = {"cookie": f"{SESSION_COOKIE_NAME}={token}"}
+        session_row = self.db.scalar(
+            select(UserSession).where(UserSession.token_hash == hash_session_token(token))
+        )
+        self.assertIsNotNone(session_row)
+        assert session_row is not None
+        self.assertIsNone(session_row.revoked_at)
 
         # Authenticated endpoints now succeed
         status_code, _, _ = self.request("GET", "/api/auth/me", headers=cookie_header)
@@ -237,6 +246,13 @@ class AuthIntegrationTests(PostgreSQLTransactionTestCase):
             "POST", "/api/auth/logout", headers=cookie_header
         )
         self.assertEqual(status_code, 200)
+        self.db.expire_all()
+        revoked_row = self.db.scalar(
+            select(UserSession).where(UserSession.token_hash == hash_session_token(token))
+        )
+        self.assertIsNotNone(revoked_row)
+        assert revoked_row is not None
+        self.assertIsNotNone(revoked_row.revoked_at)
         status_code, _, _ = self.request("GET", "/api/auth/me", headers=cookie_header)
         self.assertEqual(status_code, 401)
         status_code, _, _ = self.request("GET", "/api/datasets", headers=cookie_header)
@@ -260,6 +276,12 @@ class AuthIntegrationTests(PostgreSQLTransactionTestCase):
         new_token = _extract_session_cookie(login_headers)
         self.assertIsNotNone(new_token)
         assert new_token is not None
+        new_session_row = self.db.scalar(
+            select(UserSession).where(UserSession.token_hash == hash_session_token(new_token))
+        )
+        self.assertIsNotNone(new_session_row)
+        assert new_session_row is not None
+        self.assertIsNone(new_session_row.revoked_at)
         status_code, _, _ = self.request(
             "GET",
             "/api/auth/me",
@@ -267,14 +289,49 @@ class AuthIntegrationTests(PostgreSQLTransactionTestCase):
         )
         self.assertEqual(status_code, 200)
 
+        # Logging in while holding an existing session cookie rotates and revokes the old session
+        status_code, rotated_headers, _ = self.request(
+            "POST",
+            "/api/auth/login",
+            headers={"cookie": f"{SESSION_COOKIE_NAME}={new_token}"},
+            json_body={"username": "alice01", "password": "Pass1234"},
+        )
+        self.assertEqual(status_code, 200)
+        rotated_token = _extract_session_cookie(rotated_headers)
+        self.assertIsNotNone(rotated_token)
+        assert rotated_token is not None
+        self.db.expire_all()
+        old_session_after_rotate = self.db.scalar(
+            select(UserSession).where(UserSession.token_hash == hash_session_token(new_token))
+        )
+        self.assertIsNotNone(old_session_after_rotate)
+        assert old_session_after_rotate is not None
+        self.assertIsNotNone(old_session_after_rotate.revoked_at)
+        rotated_session_row = self.db.scalar(
+            select(UserSession).where(UserSession.token_hash == hash_session_token(rotated_token))
+        )
+        self.assertIsNotNone(rotated_session_row)
+        assert rotated_session_row is not None
+        self.assertIsNone(rotated_session_row.revoked_at)
+
     def test_dev_mode_opt_in_and_password_login_isolation(self) -> None:
+        # Unset environment variable must fail closed (404 Not Found).
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TICKLAB_DEV_AUTH_MODE", None)
+            status_code, _, body = self.request("GET", "/api/auth/config")
+            self.assertEqual(status_code, 200)
+            self.assertFalse(json.loads(body.decode("utf-8"))["dev_mode_enabled"])
+
+            status_code, _, _ = self.request("POST", "/api/auth/dev-login")
+            self.assertEqual(status_code, 404)
+
         with patch.dict(os.environ, {"TICKLAB_DEV_AUTH_MODE": "false"}):
             status_code, _, body = self.request("GET", "/api/auth/config")
             self.assertEqual(status_code, 200)
             self.assertFalse(json.loads(body.decode("utf-8"))["dev_mode_enabled"])
 
             status_code, _, _ = self.request("POST", "/api/auth/dev-login")
-            self.assertEqual(status_code, 403)
+            self.assertEqual(status_code, 404)
 
         with patch.dict(os.environ, {"TICKLAB_DEV_AUTH_MODE": "true"}):
             status_code, _, body = self.request("GET", "/api/auth/config")

@@ -43,6 +43,7 @@ class _ExportJobRecord:
     created_at: str
     updated_at: str
     created_monotonic: float
+    created_by_user_id: str | None = None
     temp_dir: Path | None = None
     zip_path: Path | None = None
     download_filename: str | None = None
@@ -190,6 +191,7 @@ class ExportJobManager:
         dataset_id: str,
         *,
         episodes_per_shard: int | None = None,
+        created_by_user_id: str | None = None,
         session: Session | None = None,
     ) -> ExportJobStatus:
         """Validate dataset exportability synchronously and enqueue a background export job."""
@@ -209,6 +211,7 @@ class ExportJobManager:
             created_at=now_iso,
             updated_at=now_iso,
             created_monotonic=time.monotonic(),
+            created_by_user_id=created_by_user_id,
         )
         with self._lock:
             dirs_to_remove = self._prune_old_jobs_locked()
@@ -222,19 +225,47 @@ class ExportJobManager:
         executor.submit(self._run_job, job_id, dataset_id, episodes_per_shard)
         return status_snapshot
 
-    def get_status(self, dataset_id: str, job_id: str) -> ExportJobStatus | None:
+    @staticmethod
+    def _is_accessible(
+        rec: _ExportJobRecord,
+        requester_user_id: str | None,
+        allow_team_admin: bool,
+    ) -> bool:
+        if requester_user_id is None or rec.created_by_user_id is None:
+            return True
+        return rec.created_by_user_id == requester_user_id or allow_team_admin
+
+    def get_status(
+        self,
+        dataset_id: str,
+        job_id: str,
+        *,
+        requester_user_id: str | None = None,
+        allow_team_admin: bool = False,
+    ) -> ExportJobStatus | None:
         """Return current status of an export job, or ``None`` if not found."""
         with self._lock:
             rec = self._jobs.get(job_id)
             if rec is None or rec.dataset_id != dataset_id:
                 return None
+            if not self._is_accessible(rec, requester_user_id, allow_team_admin):
+                return None
             return self._to_status(rec)
 
-    def get_download_artifact(self, dataset_id: str, job_id: str) -> tuple[Path, str] | None:
+    def get_download_artifact(
+        self,
+        dataset_id: str,
+        job_id: str,
+        *,
+        requester_user_id: str | None = None,
+        allow_team_admin: bool = False,
+    ) -> tuple[Path, str] | None:
         """Return ``(zip_path, download_filename)`` when completed, or raise if not ready."""
         with self._lock:
             rec = self._jobs.get(job_id)
             if rec is None or rec.dataset_id != dataset_id:
+                return None
+            if not self._is_accessible(rec, requester_user_id, allow_team_admin):
                 return None
             if rec.status == "failed":
                 raise ExportJobNotReadyError(rec.error or "Export job failed.")

@@ -113,6 +113,9 @@ def resolve_dataset_root(stored_root_path: str, datasets_dir: Path | None = None
     if not lexical.is_relative_to(base_dir):
         raise ValueError(f"Dataset path escapes datasets directory: {stored_root_path}")
     if lexical.is_symlink():
+        # Ensure parent directory (e.g. data/datasets/<team_id>) itself is not an escaping symlink.
+        if not lexical.parent.resolve().is_relative_to(base_dir):
+            raise ValueError(f"Dataset parent path escapes datasets directory: {stored_root_path}")
         return lexical.resolve()
 
     candidate = lexical.resolve()
@@ -159,8 +162,23 @@ class Dataset(Base):
     """Indexed LeRobot v3.0+ dataset metadata."""
 
     __tablename__ = "datasets"
+    __table_args__ = (
+        Index("idx_datasets_team_id", "team_id"),
+        UniqueConstraint("team_id", "name", name="uq_datasets_team_name"),
+    )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    team_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("teams.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     root_path: Mapped[str] = mapped_column(Text, nullable=False)
     codebase_version: Mapped[str] = mapped_column(Text, nullable=False)
     robot_type: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -176,6 +194,7 @@ class Dataset(Base):
     action_info_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)
 
+    team: Mapped[Team] = relationship("Team", back_populates="datasets")
     episodes: Mapped[list[Episode]] = relationship(
         "Episode",
         back_populates="dataset",
@@ -372,6 +391,93 @@ class User(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    team_memberships: Mapped[list[TeamMember]] = relationship(
+        "TeamMember",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class Team(Base):
+    """Collaborative workspace or personal space owning datasets and member roles."""
+
+    __tablename__ = "teams"
+    __table_args__ = (
+        Index("idx_teams_is_personal_created_by", "is_personal", "created_by"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    slug: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    is_personal: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    is_default: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+
+    members: Mapped[list[TeamMember]] = relationship(
+        "TeamMember",
+        back_populates="team",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    datasets: Mapped[list[Dataset]] = relationship("Dataset", back_populates="team")
+
+
+class TeamMember(Base):
+    """User membership, role, and optional per-member granular permission overrides."""
+
+    __tablename__ = "team_members"
+    __table_args__ = (Index("idx_team_members_user_id", "user_id"),)
+
+    team_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("teams.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    role: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="viewer",
+        server_default="viewer",
+    )
+    permissions_json: Mapped[dict[str, bool] | None] = mapped_column(JSONB, nullable=True)
+    joined_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+
+    team: Mapped[Team] = relationship("Team", back_populates="members")
+    user: Mapped[User] = relationship("User", back_populates="team_memberships")
 
 
 class UserSession(Base):
@@ -492,88 +598,266 @@ def get_db() -> Iterator[Session]:
         yield session
 
 
+def _ensure_team_schema_migrations(conn: Any, inspector: Any) -> None:
+    """Idempotently create Default team, migrate datasets.team_id, and backfill user teams."""
+    if inspector.has_table("teams"):
+        conn.execute(
+            text("ALTER TABLE teams ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT FALSE")
+        )
+    if inspector.has_table("team_members"):
+        conn.execute(
+            text("ALTER TABLE team_members ADD COLUMN IF NOT EXISTS permissions_json JSONB")
+        )
+
+    if not inspector.has_table("teams") or not inspector.has_table("team_members"):
+        return
+
+    now = datetime.now(UTC)
+    conn.execute(
+        text(
+            """
+            INSERT INTO teams (id, slug, name, is_personal, is_default, created_by, created_at, updated_at)
+            VALUES (:id, 'default', 'Default', FALSE, TRUE, NULL, :now, :now)
+            ON CONFLICT (slug) DO NOTHING
+            """
+        ),
+        {"id": uuid.uuid4(), "now": now},
+    )
+    default_team_id = conn.execute(
+        text("SELECT id FROM teams WHERE slug = 'default' LIMIT 1")
+    ).scalar_one()
+    conn.execute(
+        text("UPDATE teams SET is_default = TRUE WHERE id = :id"),
+        {"id": default_team_id},
+    )
+
+    if inspector.has_table("datasets"):
+        ds_columns = {col["name"] for col in inspector.get_columns("datasets")}
+        if "team_id" not in ds_columns:
+            conn.execute(text("ALTER TABLE datasets ADD COLUMN team_id UUID"))
+            conn.execute(
+                text("UPDATE datasets SET team_id = :default_team_id WHERE team_id IS NULL"),
+                {"default_team_id": default_team_id},
+            )
+            conn.execute(text("ALTER TABLE datasets ALTER COLUMN team_id SET NOT NULL"))
+
+        has_team_fk = conn.execute(
+            text(
+                """
+                SELECT 1
+                FROM pg_constraint c
+                JOIN pg_class t ON c.conrelid = t.oid
+                JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
+                WHERE t.relname = 'datasets'
+                  AND c.contype = 'f'
+                  AND a.attname = 'team_id'
+                LIMIT 1
+                """
+            )
+        ).first()
+        if has_team_fk is None:
+            conn.execute(
+                text(
+                    "ALTER TABLE datasets ADD CONSTRAINT fk_datasets_team_id "
+                    "FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE RESTRICT"
+                )
+            )
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS idx_datasets_team_id ON datasets (team_id)")
+        )
+
+        if "created_by" not in ds_columns:
+            conn.execute(
+                text(
+                    "ALTER TABLE datasets ADD COLUMN created_by UUID "
+                    "REFERENCES users(id) ON DELETE SET NULL"
+                )
+            )
+
+        if "name" not in ds_columns:
+            conn.execute(text("ALTER TABLE datasets ADD COLUMN name TEXT"))
+            conn.execute(text("UPDATE datasets SET name = id WHERE name IS NULL"))
+            conn.execute(text("ALTER TABLE datasets ALTER COLUMN name SET NOT NULL"))
+
+        conn.execute(
+            text("CREATE UNIQUE INDEX IF NOT EXISTS uq_datasets_team_name ON datasets (team_id, name)")
+        )
+
+    if inspector.has_table("users"):
+        auto_join_raw = os.getenv("TICKLAB_DEFAULT_TEAM_AUTO_JOIN", "")
+        auto_join_enabled = auto_join_raw.strip().lower() in ("1", "true", "yes", "on")
+        initial_owner_raw = os.getenv("TICKLAB_INITIAL_OWNER_USERNAME", "").strip().lower()
+        initial_owner = initial_owner_raw or None
+
+        has_default_owner = (
+            conn.execute(
+                text(
+                    "SELECT 1 FROM team_members WHERE team_id = :tid AND role = 'owner' LIMIT 1"
+                ),
+                {"tid": default_team_id},
+            ).first()
+            is not None
+        )
+        users_rows = conn.execute(
+            text("SELECT id, username_normalized FROM users ORDER BY created_at ASC, id ASC")
+        ).all()
+        for user_id, uname_norm in users_rows:
+            personal_id = conn.execute(
+                text(
+                    "SELECT id FROM teams WHERE is_personal = TRUE AND created_by = :uid LIMIT 1"
+                ),
+                {"uid": user_id},
+            ).scalar_one_or_none()
+            personal_created = False
+            if personal_id is None:
+                personal_created = True
+                base_slug = f"personal-{uname_norm}"
+                slug_taken = (
+                    conn.execute(
+                        text("SELECT 1 FROM teams WHERE slug = :slug LIMIT 1"),
+                        {"slug": base_slug},
+                    ).first()
+                    is not None
+                )
+                slug = f"{base_slug}-{str(user_id)[:8]}" if slug_taken else base_slug
+                conn.execute(
+                    text(
+                        """
+                        INSERT INTO teams (id, slug, name, is_personal, is_default, created_by, created_at, updated_at)
+                        VALUES (:id, :slug, 'Personal', TRUE, FALSE, :uid, :now, :now)
+                        ON CONFLICT (slug) DO NOTHING
+                        """
+                    ),
+                    {"id": uuid.uuid4(), "slug": slug, "uid": user_id, "now": now},
+                )
+                personal_id = conn.execute(
+                    text(
+                        "SELECT id FROM teams WHERE is_personal = TRUE AND created_by = :uid LIMIT 1"
+                    ),
+                    {"uid": user_id},
+                ).scalar_one()
+
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO team_members (team_id, user_id, role, permissions_json, joined_at)
+                    VALUES (:tid, :uid, 'owner', NULL, :now)
+                    ON CONFLICT (team_id, user_id) DO NOTHING
+                    """
+                ),
+                {"tid": personal_id, "uid": user_id, "now": now},
+            )
+
+            if initial_owner is not None and uname_norm == initial_owner and not has_default_owner:
+                conn.execute(
+                    text(
+                        """
+                        INSERT INTO team_members (team_id, user_id, role, permissions_json, joined_at)
+                        VALUES (:tid, :uid, 'owner', NULL, :now)
+                        ON CONFLICT (team_id, user_id) DO UPDATE
+                        SET role = 'owner', permissions_json = NULL
+                        """
+                    ),
+                    {"tid": default_team_id, "uid": user_id, "now": now},
+                )
+                has_default_owner = True
+            elif personal_created and auto_join_enabled:
+                conn.execute(
+                    text(
+                        """
+                        INSERT INTO team_members (team_id, user_id, role, permissions_json, joined_at)
+                        VALUES (:tid, :uid, 'viewer', NULL, :now)
+                        ON CONFLICT (team_id, user_id) DO NOTHING
+                        """
+                    ),
+                    {"tid": default_team_id, "uid": user_id, "now": now},
+                )
+
+
 def _ensure_schema_migrations(engine: Engine) -> None:
-    """Idempotently upgrade legacy curated_episodes/edit_histories schemas in PostgreSQL."""
+    """Idempotently upgrade legacy curated_episodes/edit_histories/team schemas in PostgreSQL."""
     with engine.begin() as conn:
         inspector = inspect(conn)
-        if not inspector.has_table("curated_episodes"):
-            return
+        if inspector.has_table("curated_episodes"):
+            columns = {col["name"] for col in inspector.get_columns("curated_episodes")}
+            if "sort_key" not in columns:
+                conn.execute(text('ALTER TABLE curated_episodes ADD COLUMN sort_key TEXT COLLATE "C"'))
+                order_clause = (
+                    "dataset_id ASC, display_order ASC, id ASC"
+                    if "display_order" in columns
+                    else "dataset_id ASC, id ASC"
+                )
+                rows = conn.execute(
+                    text(f"SELECT id, dataset_id FROM curated_episodes ORDER BY {order_clause}")
+                ).all()
 
-        columns = {col["name"] for col in inspector.get_columns("curated_episodes")}
-        if "sort_key" not in columns:
-            conn.execute(text('ALTER TABLE curated_episodes ADD COLUMN sort_key TEXT COLLATE "C"'))
-            order_clause = (
-                "dataset_id ASC, display_order ASC, id ASC"
-                if "display_order" in columns
-                else "dataset_id ASC, id ASC"
-            )
-            rows = conn.execute(
-                text(f"SELECT id, dataset_id FROM curated_episodes ORDER BY {order_clause}")
-            ).all()
+                ids_by_dataset: dict[str, list[Any]] = {}
+                for row_id, ds_id in rows:
+                    ids_by_dataset.setdefault(str(ds_id), []).append(row_id)
 
-            ids_by_dataset: dict[str, list[Any]] = {}
-            for row_id, ds_id in rows:
-                ids_by_dataset.setdefault(str(ds_id), []).append(row_id)
+                update_params: list[dict[str, Any]] = []
+                for ds_ids in ids_by_dataset.values():
+                    keys = generate_initial_keys(len(ds_ids))
+                    for row_id, sort_key in zip(ds_ids, keys, strict=True):
+                        update_params.append({"id": row_id, "sort_key": sort_key})
 
-            update_params: list[dict[str, Any]] = []
-            for ds_ids in ids_by_dataset.values():
-                keys = generate_initial_keys(len(ds_ids))
-                for row_id, sort_key in zip(ds_ids, keys, strict=True):
-                    update_params.append({"id": row_id, "sort_key": sort_key})
+                if update_params:
+                    conn.execute(
+                        text("UPDATE curated_episodes SET sort_key = :sort_key WHERE id = :id"),
+                        update_params,
+                    )
+                conn.execute(text("ALTER TABLE curated_episodes ALTER COLUMN sort_key SET NOT NULL"))
 
-            if update_params:
+            if "display_order" in columns:
+                conn.execute(text("DROP INDEX IF EXISTS idx_curated_episodes_dataset_order"))
+                conn.execute(text("DROP INDEX IF EXISTS idx_curated_episodes_dataset_deleted_order"))
+                conn.execute(text("ALTER TABLE curated_episodes DROP COLUMN display_order"))
+
+            if "version" not in columns:
                 conn.execute(
-                    text("UPDATE curated_episodes SET sort_key = :sort_key WHERE id = :id"),
-                    update_params,
+                    text("ALTER TABLE curated_episodes ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
                 )
-            conn.execute(text("ALTER TABLE curated_episodes ALTER COLUMN sort_key SET NOT NULL"))
+            if "frame_count" not in columns:
+                conn.execute(
+                    text(
+                        "ALTER TABLE curated_episodes ADD COLUMN frame_count INTEGER NOT NULL DEFAULT 0"
+                    )
+                )
+                conn.execute(
+                    text(
+                        """
+                        UPDATE curated_episodes AS ce
+                        SET frame_count = COALESCE((
+                            SELECT SUM(
+                                (elem->>'end_frame')::bigint - (elem->>'start_frame')::bigint + 1
+                            )::integer
+                            FROM jsonb_array_elements(ce.clips) AS elem
+                        ), 0)
+                        """
+                    )
+                )
 
-        if "display_order" in columns:
-            conn.execute(text("DROP INDEX IF EXISTS idx_curated_episodes_dataset_order"))
-            conn.execute(text("DROP INDEX IF EXISTS idx_curated_episodes_dataset_deleted_order"))
-            conn.execute(text("ALTER TABLE curated_episodes DROP COLUMN display_order"))
-
-        if "version" not in columns:
-            conn.execute(
-                text("ALTER TABLE curated_episodes ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
-            )
-        if "frame_count" not in columns:
             conn.execute(
                 text(
-                    "ALTER TABLE curated_episodes ADD COLUMN frame_count INTEGER NOT NULL DEFAULT 0"
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_curated_episodes_dataset_sort_key "
+                    "ON curated_episodes (dataset_id, sort_key)"
                 )
             )
             conn.execute(
                 text(
-                    """
-                    UPDATE curated_episodes AS ce
-                    SET frame_count = COALESCE((
-                        SELECT SUM(
-                            (elem->>'end_frame')::bigint - (elem->>'start_frame')::bigint + 1
-                        )::integer
-                        FROM jsonb_array_elements(ce.clips) AS elem
-                    ), 0)
-                    """
+                    "CREATE INDEX IF NOT EXISTS idx_curated_episodes_dataset_deleted_sort_key "
+                    "ON curated_episodes (dataset_id, is_deleted, sort_key)"
                 )
             )
+            conn.execute(text("DROP TABLE IF EXISTS edit_histories"))
 
-        conn.execute(
-            text(
-                "CREATE UNIQUE INDEX IF NOT EXISTS uq_curated_episodes_dataset_sort_key "
-                "ON curated_episodes (dataset_id, sort_key)"
-            )
-        )
-        conn.execute(
-            text(
-                "CREATE INDEX IF NOT EXISTS idx_curated_episodes_dataset_deleted_sort_key "
-                "ON curated_episodes (dataset_id, is_deleted, sort_key)"
-            )
-        )
-        conn.execute(text("DROP TABLE IF EXISTS edit_histories"))
+        _ensure_team_schema_migrations(conn, inspector)
 
 
 def init_db(database_url: str | None = None) -> None:
-    """Create all TickLab tables (including auth tables) in PostgreSQL and run idempotent migrations."""
+    """Create all TickLab tables (including auth and team tables) in PostgreSQL and run idempotent migrations."""
     engine = get_engine(database_url)
+    # Run team/dataset pre-migration first if legacy datasets exists without team_id;
+    # create_all only creates missing tables and does not add columns to existing ones.
     Base.metadata.create_all(bind=engine)
     _ensure_schema_migrations(engine)

@@ -11,6 +11,7 @@ from pathlib import Path
 import threading
 from typing import Any, Generic, TypeVar
 from urllib.parse import quote
+import uuid
 
 import numpy as np
 import pyarrow as pa
@@ -18,7 +19,17 @@ import pyarrow.parquet as pq
 from sqlalchemy import String, cast, func, or_, select, text
 from sqlalchemy.orm import Session, joinedload
 
-from .database import CuratedEpisode, Dataset, Episode, resolve_dataset_root, session_scope
+from .authorization import authorize_team_access
+from .database import (
+    CuratedEpisode,
+    Dataset,
+    Episode,
+    Team,
+    TeamMember,
+    User,
+    resolve_dataset_root,
+    session_scope,
+)
 from .editor import (
     EditNotFoundError,
     compute_episode_ordinal_index,
@@ -48,6 +59,7 @@ from .models import (
     WorkspaceBootstrapResponse,
 )
 from .scanner import resolve_video_rel_path
+from .teams import list_user_teams
 from .telemetry_blocks import TELEMETRY_BLOCK_SIZE, TelemetrySlotSpec
 from .video_sprites import SPRITE_BLOCK_SIZE, SpriteSlotSpec
 
@@ -159,10 +171,22 @@ def _is_clip_trimmed(clip: dict[str, Any], source_ep: Episode | None) -> bool:
     return int(clip["start_frame"]) > 0 or int(clip["end_frame"]) < max(0, int(source_ep.length) - 1)
 
 
-def list_datasets(session: Session | None = None) -> list[DatasetSummary]:
-    """Return all indexed datasets ordered by ID with SQL-aggregated active/deleted counts."""
+def list_datasets(
+    session: Session | None = None,
+    *,
+    team_id: uuid.UUID | None = None,
+    user_id: uuid.UUID | None = None,
+) -> list[DatasetSummary]:
+    """Return indexed datasets (optionally scoped to a team or user's teams) with aggregated counts."""
     with session_scope(session) as db:
-        datasets = list(db.scalars(select(Dataset).order_by(Dataset.id.asc())).all())
+        stmt = select(Dataset, Team.name).join(Team, Dataset.team_id == Team.id)
+        if team_id is not None:
+            stmt = stmt.where(Dataset.team_id == team_id)
+        elif user_id is not None:
+            stmt = stmt.join(TeamMember, TeamMember.team_id == Team.id).where(
+                TeamMember.user_id == user_id
+            )
+        dataset_rows = list(db.execute(stmt.order_by(Dataset.name.asc(), Dataset.id.asc())).all())
         agg_rows = list(db.execute(_DATASET_STATS_SQL).all())
 
     stats_by_ds: dict[str, dict[str, int]] = {
@@ -176,7 +200,7 @@ def list_datasets(session: Session | None = None) -> list[DatasetSummary]:
     }
 
     summaries: list[DatasetSummary] = []
-    for ds in datasets:
+    for ds, team_name in dataset_rows:
         ds_stats = stats_by_ds.get(ds.id)
         if ds_stats is not None:
             active_eps = ds_stats["active"]
@@ -194,6 +218,10 @@ def list_datasets(session: Session | None = None) -> list[DatasetSummary]:
         summaries.append(
             DatasetSummary(
                 id=ds.id,
+                name=ds.name,
+                team_id=str(ds.team_id),
+                team_name=str(team_name),
+                created_by=str(ds.created_by) if ds.created_by else None,
                 codebase_version=ds.codebase_version,
                 robot_type=ds.robot_type,
                 fps=int(ds.fps),
@@ -534,11 +562,37 @@ def get_workspace_bootstrap(
     limit: int = DEFAULT_EPISODE_PAGE_LIMIT,
     include_deleted: bool = True,
     actor_id: str | None = None,
+    team_id: str | None = None,
+    user: User | None = None,
     session: Session | None = None,
 ) -> WorkspaceBootstrapResponse:
-    """Return datasets and the initial episode page + playback detail in one DB roundtrip."""
+    """Return teams, team-scoped datasets, and the initial episode page in one DB roundtrip."""
     with session_scope(session) as db:
-        datasets = list_datasets(session=db)
+        teams = list_user_teams(db, user) if user is not None else []
+        selected_team = None
+
+        if user is not None:
+            if team_id and team_id.strip():
+                auth_ctx = authorize_team_access(db, user, team_id.strip(), "can_view")
+                target_id = str(auth_ctx.team.id)
+                selected_team = next((t for t in teams if t.id == target_id), None)
+            elif dataset_id:
+                ds_team_id = db.scalar(select(Dataset.team_id).where(Dataset.id == dataset_id))
+                if ds_team_id is not None:
+                    selected_team = next((t for t in teams if t.id == str(ds_team_id)), None)
+
+            if selected_team is None and teams:
+                personal_team = next((t for t in teams if t.is_personal), None)
+                selected_team = personal_team or teams[0]
+
+            datasets = (
+                list_datasets(session=db, team_id=uuid.UUID(selected_team.id))
+                if selected_team is not None
+                else []
+            )
+        else:
+            datasets = list_datasets(session=db)
+
         selected_id = (
             dataset_id
             if dataset_id and any(ds.id == dataset_id for ds in datasets)
@@ -558,6 +612,10 @@ def get_workspace_bootstrap(
             else None
         )
     return WorkspaceBootstrapResponse(
+        teams=teams,
+        selected_team_id=selected_team.id if selected_team else None,
+        selected_team_role=selected_team.my_role if selected_team else None,
+        selected_team_permissions=selected_team.my_permissions if selected_team else None,
         datasets=datasets,
         selected_dataset_id=selected_id,
         initial_page=initial_page,

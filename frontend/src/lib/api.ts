@@ -1,7 +1,10 @@
 import type {
+  AssignableTeamRole,
   AuthConfig,
   AuthSession,
   DatasetSummary,
+  DeleteDatasetResponse,
+  DeleteTeamResponse,
   EditHistoryState,
   EditMutationResult,
   EpisodeDetail,
@@ -13,10 +16,14 @@ import type {
   ImportUploadProgress,
   LocalImportRequest,
   LogoutResponse,
+  OverridablePermissionKey,
   PaginatedDatasetEpisodesResponse,
   ParquetPreviewResponse,
   ResolvedDatasetEpisodesResponse,
   ScanResult,
+  TeamDetailResponse,
+  TeamMemberSummary,
+  TeamSummary,
   WorkspaceBootstrapResponse,
 } from "@/types/ticklab";
 
@@ -273,12 +280,114 @@ export async function logoutAccount(): Promise<LogoutResponse> {
   );
 }
 
-export async function fetchDatasets(): Promise<DatasetSummary[]> {
-  return requestJson<DatasetSummary[]>("/api/datasets");
+export async function fetchDatasets(teamId?: string): Promise<DatasetSummary[]> {
+  const query = teamId ? `?team_id=${encodeURIComponent(teamId)}` : "";
+  return requestJson<DatasetSummary[]>(`/api/datasets${query}`);
 }
 
-export async function triggerScan(): Promise<ScanResult> {
-  return requestJson<ScanResult>("/api/scan", { method: "POST" });
+export async function triggerScan(teamId?: string): Promise<ScanResult> {
+  const query = teamId ? `?team_id=${encodeURIComponent(teamId)}` : "";
+  return requestJson<ScanResult>(`/api/scan${query}`, { method: "POST" });
+}
+
+export async function fetchTeams(signal?: AbortSignal): Promise<TeamSummary[]> {
+  return requestJson<TeamSummary[]>("/api/teams", { signal });
+}
+
+export async function createTeam(name: string): Promise<TeamSummary> {
+  return requestJson<TeamSummary>("/api/teams", jsonRequestInit("POST", { name }));
+}
+
+export async function fetchTeamDetail(
+  teamId: string,
+  signal?: AbortSignal,
+): Promise<TeamDetailResponse> {
+  return requestJson<TeamDetailResponse>(
+    `/api/teams/${encodeURIComponent(teamId)}`,
+    { signal },
+  );
+}
+
+export async function updateTeam(teamId: string, name: string): Promise<TeamSummary> {
+  return requestJson<TeamSummary>(
+    `/api/teams/${encodeURIComponent(teamId)}`,
+    jsonRequestInit("PATCH", { name }),
+  );
+}
+
+export async function deleteTeam(teamId: string): Promise<DeleteTeamResponse> {
+  return requestJson<DeleteTeamResponse>(
+    `/api/teams/${encodeURIComponent(teamId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function addTeamMember(
+  teamId: string,
+  payload: {
+    username: string;
+    role: AssignableTeamRole;
+    custom_permissions?: Partial<Record<OverridablePermissionKey, boolean>> | null;
+  },
+): Promise<TeamMemberSummary> {
+  return requestJson<TeamMemberSummary>(
+    `/api/teams/${encodeURIComponent(teamId)}/members`,
+    jsonRequestInit("POST", payload),
+  );
+}
+
+export async function updateTeamMember(
+  teamId: string,
+  userId: string,
+  payload: {
+    role: AssignableTeamRole;
+    custom_permissions?: Partial<Record<OverridablePermissionKey, boolean>> | null;
+  },
+): Promise<TeamMemberSummary> {
+  return requestJson<TeamMemberSummary>(
+    `/api/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}`,
+    jsonRequestInit("PATCH", payload),
+  );
+}
+
+export async function removeTeamMember(
+  teamId: string,
+  userId: string,
+): Promise<{ ok: boolean; team_id: string; user_id: string }> {
+  return requestJson<{ ok: boolean; team_id: string; user_id: string }>(
+    `/api/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function transferTeamOwnership(
+  teamId: string,
+  targetUserId: string,
+): Promise<TeamDetailResponse> {
+  return requestJson<TeamDetailResponse>(
+    `/api/teams/${encodeURIComponent(teamId)}/transfer-ownership`,
+    jsonRequestInit("POST", { target_user_id: targetUserId }),
+  );
+}
+
+export async function moveDatasetToTeam(
+  datasetId: string,
+  targetTeamId: string,
+): Promise<DatasetSummary> {
+  return requestJson<DatasetSummary>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/move`,
+    jsonRequestInit("POST", { target_team_id: targetTeamId }),
+  );
+}
+
+export async function deleteDataset(
+  datasetId: string,
+  deleteFiles: boolean = true,
+): Promise<DeleteDatasetResponse> {
+  return requestJson<DeleteDatasetResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}?delete_files=${String(deleteFiles)}`,
+    { method: "DELETE" },
+  );
 }
 
 export async function fetchEpisodes(
@@ -347,6 +456,7 @@ export async function fetchPaginatedDatasetEpisodes(
 
 export async function fetchWorkspaceBootstrap(options?: {
   datasetId?: string;
+  teamId?: string;
   limit?: number;
   includeDeleted?: boolean;
   signal?: AbortSignal;
@@ -354,6 +464,9 @@ export async function fetchWorkspaceBootstrap(options?: {
   const params = new URLSearchParams();
   if (options?.datasetId) {
     params.set("dataset_id", options.datasetId);
+  }
+  if (options?.teamId) {
+    params.set("team_id", options.teamId);
   }
   if (options?.limit !== undefined) {
     params.set("limit", String(Math.max(1, options.limit)));
@@ -432,6 +545,7 @@ export function importDatasetZip(
   file: File,
   options?: {
     datasetName?: string;
+    teamId?: string;
     onProgress?: (progress: ImportUploadProgress) => void;
   },
 ): UploadTaskHandle<ImportDatasetResult> {
@@ -442,12 +556,17 @@ export function importDatasetZip(
   if (trimmedName) {
     formData.append("dataset_name", trimmedName);
   }
+  const trimmedTeamId = options?.teamId?.trim();
+  if (trimmedTeamId) {
+    formData.append("team_id", trimmedTeamId);
+  }
 
   const promise = new Promise<ImportDatasetResult>((resolve, reject) => {
     let lastProgressAt = 0;
     let lastReportedPercent = -1;
 
-    xhr.open("POST", `${API_BASE_URL}/api/datasets/import`, true);
+    const teamQuery = trimmedTeamId ? `?team_id=${encodeURIComponent(trimmedTeamId)}` : "";
+    xhr.open("POST", `${API_BASE_URL}/api/datasets/import${teamQuery}`, true);
     xhr.withCredentials = true;
 
     xhr.upload.onprogress = (event: ProgressEvent<EventTarget>) => {
@@ -529,6 +648,7 @@ export async function importLocalDataset(
       source_path: payload.source_path.trim(),
       mode: payload.mode,
       dataset_name: payload.dataset_name?.trim() || undefined,
+      team_id: payload.team_id?.trim() || undefined,
     }),
     signal,
   });
