@@ -24,6 +24,7 @@ import { SettingsAppearanceSection } from "@/components/settings/SettingsAppeara
 import { SettingsPlaybackSection } from "@/components/settings/SettingsPlaybackSection";
 import { SettingsProfileSection } from "@/components/settings/SettingsProfileSection";
 import { SettingsTokensSection } from "@/components/settings/SettingsTokensSection";
+import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
 import { SUPPORTED_LOCALES, useLocale } from "@/lib/i18n";
 
@@ -101,9 +102,10 @@ function SettingsPageContent() {
     id: SettingsSectionId;
     label: string;
     icon: typeof User;
+    unimplemented?: boolean;
   }> = [
-    { id: "profile", label: isJa ? "プロフィール" : "Profile", icon: User },
-    { id: "account", label: isJa ? "アカウント" : "Account", icon: Shield },
+    { id: "profile", label: isJa ? "プロフィール" : "Profile", icon: User, unimplemented: true },
+    { id: "account", label: isJa ? "アカウント" : "Account", icon: Shield, unimplemented: true },
     { id: "appearance", label: isJa ? "外観・レイアウト" : "Appearance", icon: Palette },
     {
       id: "playback",
@@ -116,24 +118,37 @@ function SettingsPageContent() {
     id: SettingsSectionId;
     label: string;
     icon: typeof User;
+    unimplemented?: boolean;
   }> = [
     { id: "sessions", label: isJa ? "セッション" : "Sessions", icon: MonitorSmartphone },
-    { id: "storage", label: isJa ? "ストレージとキャッシュ" : "Storage & Cache", icon: HardDrive },
+    {
+      id: "storage",
+      label: isJa ? "ストレージとキャッシュ" : "Storage & Cache",
+      icon: HardDrive,
+      unimplemented: true,
+    },
   ];
 
   const developerItems: ReadonlyArray<{
     id: SettingsSectionId;
     label: string;
     icon: typeof User;
+    unimplemented?: boolean;
   }> = [
     {
       id: "tokens",
       label: isJa ? "個人用アクセストークン" : "Personal access tokens",
       icon: KeyRound,
+      unimplemented: true,
     },
   ];
 
-  const renderNavItem = (item: { id: SettingsSectionId; label: string; icon: typeof User }) => {
+  const renderNavItem = (item: {
+    id: SettingsSectionId;
+    label: string;
+    icon: typeof User;
+    unimplemented?: boolean;
+  }) => {
     const Icon = item.icon;
     const isActive = activeSection === item.id;
     return (
@@ -141,7 +156,7 @@ function SettingsPageContent() {
         key={item.id}
         type="button"
         onClick={() => handleSelectSection(item.id)}
-        className={`relative flex h-9 w-full items-center gap-2.5 rounded px-3 text-left text-sm transition-colors duration-100 ${
+        className={`relative flex h-9 w-full items-center justify-between gap-2 rounded px-3 text-left text-sm transition-colors duration-100 ${
           isActive
             ? "bg-neutral-100 font-semibold text-neutral-950"
             : "font-medium text-neutral-600 hover:bg-neutral-100/70 hover:text-neutral-950"
@@ -153,11 +168,14 @@ function SettingsPageContent() {
             aria-hidden="true"
           />
         )}
-        <Icon
-          className={`h-4 w-4 shrink-0 ${isActive ? "text-[#0a4c95]" : "text-neutral-500"}`}
-          strokeWidth={1.75}
-        />
-        <span className="truncate">{item.label}</span>
+        <span className="flex min-w-0 items-center gap-2.5">
+          <Icon
+            className={`h-4 w-4 shrink-0 ${isActive ? "text-[#0a4c95]" : "text-neutral-500"}`}
+            strokeWidth={1.75}
+          />
+          <span className="truncate">{item.label}</span>
+        </span>
+        {item.unimplemented && <UnimplementedBadge compact />}
       </button>
     );
   };

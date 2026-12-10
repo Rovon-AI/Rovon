@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MemberPermissionDrawer } from "@/components/teams/MemberPermissionDrawer";
+import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { ASSIGNABLE_ROLES, formatIsoDate } from "@/components/teams/teamPermissions";
 import { useLocale } from "@/lib/i18n";
 import type {
@@ -124,6 +125,7 @@ export function TeamMembersTab({
             >
               <Link2 className="h-4 w-4 text-neutral-500" strokeWidth={1.75} />
               <span>{locale === "ja" ? "招待リンクを発行" : "Issue Invite Link"}</span>
+              <UnimplementedBadge compact />
             </Button>
           </div>
 

@@ -2,7 +2,7 @@
 
 import { Activity, Search } from "lucide-react";
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Input } from "@/components/ui/input";
 import { useLocale } from "@/lib/i18n";
 
@@ -15,12 +15,7 @@ export function TeamActivityTab() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-neutral-200 bg-neutral-50 px-4 py-3">
         <div className="flex items-center gap-2.5 text-sm text-neutral-700">
-          <Badge
-            variant="outline"
-            className="rounded border-neutral-300 bg-white px-2 py-0.5 text-xs font-semibold text-neutral-800"
-          >
-            {locale === "ja" ? "監査ログ API 連携予定" : "Audit API Planned"}
-          </Badge>
+          <UnimplementedBadge />
           <span>
             {locale === "ja"
               ? "メンバー変更・権限更新・データセット移動/削除の監査履歴 API は次期フェーズで接続されます。"

@@ -2,6 +2,7 @@
 
 import { Camera } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLocale } from "@/lib/i18n";
@@ -35,9 +36,12 @@ export function SettingsProfileSection({ authSession }: SettingsProfileSectionPr
   return (
     <div className="space-y-6">
       <div className="border-b border-neutral-200 pb-3">
-        <h2 className="text-xl font-bold tracking-tight text-neutral-950">
-          {isJa ? "公開プロフィール" : "Public profile"}
-        </h2>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 className="text-xl font-bold tracking-tight text-neutral-950">
+            {isJa ? "公開プロフィール" : "Public profile"}
+          </h2>
+          <UnimplementedBadge />
+        </div>
         <p className="mt-1 text-sm text-neutral-600">
           {isJa
             ? "チームメンバー一覧や編集履歴に表示されるプロフィール情報です。"
@@ -134,6 +138,7 @@ export function SettingsProfileSection({ authSession }: SettingsProfileSectionPr
             >
               <Camera className="h-3.5 w-3.5 text-neutral-500" strokeWidth={1.75} />
               <span>{isJa ? "画像を変更" : "Change avatar"}</span>
+              <UnimplementedBadge compact />
             </Button>
           </div>
         </div>

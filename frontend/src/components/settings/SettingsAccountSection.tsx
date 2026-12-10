@@ -3,6 +3,7 @@
 import { AlertTriangle, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
+import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLocale } from "@/lib/i18n";
@@ -51,9 +52,12 @@ export function SettingsAccountSection({ authSession, teams }: SettingsAccountSe
       {/* Change username */}
       <section className="space-y-4">
         <div className="border-b border-neutral-200 pb-3">
-          <h2 className="text-xl font-bold tracking-tight text-neutral-950">
-            {isJa ? "ユーザー名の変更" : "Change username"}
-          </h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-xl font-bold tracking-tight text-neutral-950">
+              {isJa ? "ユーザー名の変更" : "Change username"}
+            </h2>
+            <UnimplementedBadge />
+          </div>
           <p className="mt-1 text-sm text-neutral-600">
             {isJa
               ? "サインインおよびチームへのメンバー追加時に使われる識別子です（半角英数字 3〜32 文字）。"
@@ -99,9 +103,12 @@ export function SettingsAccountSection({ authSession, teams }: SettingsAccountSe
       {/* Change password */}
       <section className="space-y-4">
         <div className="border-b border-neutral-200 pb-3">
-          <h2 className="text-xl font-bold tracking-tight text-neutral-950">
-            {isJa ? "パスワード変更" : "Change password"}
-          </h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-xl font-bold tracking-tight text-neutral-950">
+              {isJa ? "パスワード変更" : "Change password"}
+            </h2>
+            <UnimplementedBadge />
+          </div>
           <p className="mt-1 text-sm text-neutral-600">
             {isJa
               ? "パスワードは半角英数字のみ 5〜20 文字（記号不可）で設定します。"
@@ -193,9 +200,12 @@ export function SettingsAccountSection({ authSession, teams }: SettingsAccountSe
 
         <div className="space-y-4 p-5">
           <div>
-            <h3 className="text-base font-bold text-neutral-950">
-              {isJa ? "アカウントの削除" : "Delete account"}
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-bold text-neutral-950">
+                {isJa ? "アカウントの削除" : "Delete account"}
+              </h3>
+              <UnimplementedBadge />
+            </div>
             <p className="mt-1 text-sm text-neutral-600">
               {isJa
                 ? "アカウントと個人用ワークスペース（Personal）およびアクティブなセッションを完全に削除します。この操作は元に戻せません。"

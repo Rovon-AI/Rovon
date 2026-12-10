@@ -21,6 +21,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { useAppSession } from "@/components/AppSessionProvider";
+import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SUPPORTED_LOCALES, useLocale } from "@/lib/i18n";
@@ -105,7 +106,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     icon: typeof Database;
     isActive: boolean;
     disabled?: boolean;
-    badge?: string;
+    unimplemented?: boolean;
   }> = [
     {
       id: "home",
@@ -134,7 +135,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       icon: Cpu,
       isActive: false,
       disabled: true,
-      badge: messages.settingsPage.plannedBadge,
+      unimplemented: true,
     },
   ];
 
@@ -384,7 +385,11 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                 return (
                   <div
                     key={item.id}
-                    title={sidebarCollapsed ? `${item.label} (${item.badge ?? ""})` : undefined}
+                    title={
+                      sidebarCollapsed
+                        ? `${item.label} (${locale === "ja" ? "未実装" : "Not implemented"})`
+                        : undefined
+                    }
                     aria-disabled="true"
                     className={`flex h-11 cursor-not-allowed items-center rounded text-[15px] font-medium text-neutral-400 ${
                       sidebarCollapsed ? "justify-center px-0" : "justify-between px-3.5"
@@ -394,11 +399,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                       <Icon className="h-[18px] w-[18px] shrink-0 text-neutral-300" strokeWidth={1.75} />
                       {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                     </span>
-                    {!sidebarCollapsed && item.badge && (
-                      <span className="rounded border border-neutral-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-neutral-500">
-                        {item.badge}
-                      </span>
-                    )}
+                    {!sidebarCollapsed && item.unimplemented && <UnimplementedBadge compact />}
                   </div>
                 );
               }
