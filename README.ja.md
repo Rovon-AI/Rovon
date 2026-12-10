@@ -18,9 +18,10 @@
 - **ゼロレイテンシ切り替え & 60fps 同期再生**:
   - 単一ブートストラップリクエスト・PostgreSQL 側の SQL 集計・200 件単位のページング取得・近傍先読み・サイドバー仮想スクロール（$O(1)$ DOM）により、1,000〜10 万エピソード規模でも初期表示と矢印キー長押し操作を軽快に保ちます。
   - 100 エピソード単位の遅延生成・ディスクキャッシュ付き WebP スプライトシート（`10×10`）と `TLB1` バイナリテレメトリブロック、高速キーフレームフォールバック、React 再描画なしの直接 `<canvas>` / `uPlot` 更新（`SpritePreviewStore`, `TelemetryBlockStore`）、および即時 Task メタデータ追従（`InspectorPane`）を組み合わせ、長押し高速移動中のプレビュー・波形・タスク表示と `preload="metadata"` 動画再生を滑らかに両立します。
+- **認証画面 & 開発用モード**: PostgreSQL セッション管理（`HttpOnly` Cookie、`scrypt` パスワードハッシュ、半角英数字 5〜20 文字・記号不可ポリシー、`TICKLAB_DEV_AUTH_MODE=true` 時のみ有効になるローカル開発専用モード）を搭載しています。
+- **チームワークスペース & 柔軟な権限管理（RBAC + 個別権限）**: すべてのデータセットがチームに所属する統一 `Team → Dataset` モデルを採用。登録時の `Personal` チーム自動作成、共有 `Default` チームへの自動移行、ユーザー名指定でのメンバー追加、4 段階ロール（`owner` / `admin` / `editor` / `viewer`）＋ `custom` ロールとメンバー単位の個別権限オーバーライド（`can_edit`, `can_import`, `can_export`, `can_delete_dataset`, `can_move_dataset`, `can_manage_members`）、データセットのチーム間移動、シンボリックリンク先を消さない安全削除、および REST・動画・スプライト・`TLB1`・SSE・エクスポート全 API の認可保護を備えています。
 - **レスポンシブ 3 ペイン解析 UI**（PC 3 ペイン表示 ＆ モバイル／タブレット向けドロワー対応）:
-  - **認証画面 & 開発用モード**: PostgreSQL セッション管理（`HttpOnly` Cookie、`scrypt` パスワードハッシュ、半角英数字 5〜20 文字・記号不可ポリシー、`TICKLAB_DEV_AUTH_MODE=true` 時のみ有効になるローカル開発専用モード）を搭載しています。
-  - **ヘッダー**: データセット切替、Undo / Redo（最大 30 世代）、再スキャン、キーボードショートカット一覧、再生設定（自動再生・削除済み表示・削除確認）、アカウント・ログアウトメニュー。
+  - **ヘッダー**: チーム切替、チーム設定モーダル起動、閲覧専用バッジ、データセット切替、Undo / Redo（最大 30 世代）、再スキャン、キーボードショートカット一覧、再生設定（自動再生・削除済み表示・削除確認）、アカウント・ログアウトメニュー。
   - **左ペイン（エピソード一覧 ＆ インポート）**: LeRobot v3.0+ ZIP アーカイブのアップロード取り込み（セキュリティ検証・自動インデックス化対応）、編集済み ZIP エクスポート、即時検索、複数エピソードの選択統合（Merge）。
   - **中央ペイン（カメラビュー ＆ タイムライン）**: カメラ台数に応じた動的グリッド表示、再生位置に連動した全次元のリアルタイム数値表示（`All` / `Graph` 切替対応）と複数軸のチェックボックス選択による同時プロットに対応した折りたたみ式時系列波形グラフ（`observation.state` / `action` 重畳、クリック／ドラッグシーク対応）、タイムライン上のワンクリック編集アイコン（前方カット・後方カット・分割・リセット）、倍速切替（`0.5x / 1x / 2x`）・コマ送り。
   - **右ペイン（インスペクタ）**: `Overview`（タスク確認・論理削除/復元・カメラおよび次元情報）、`Data`（編集反映済み Parquet スキーマと先頭 10 行プレビュー）、`Edit`（数値指定 Trim・タスク指示文編集・分割・結合クリップの並び替え/切り離し）。
@@ -178,7 +179,8 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 | **Backend API ドキュメント (Swagger UI)** | `http://localhost:8000/docs` | `http://<サーバIP>:8000/docs` | 全 REST API 仕様を確認可能（LAN 直接アクセス時は `--host 0.0.0.0`） |
 | **Backend ヘルスチェック** | `http://localhost:8000/health` | `http://<サーバIP>:8000/health` | `{"status": "ok"}` を返却 |
 
-- **運用中のデータセット更新**: `./data/datasets/` 配下のデータセットを追加・削除・更新しても **サーバー再起動は不要** です。ヘッダー右上の **Rescan** ボタン（または `POST /api/scan`）を押すと即時リフレッシュされます。
+- **運用中のデータセット更新**: `./data/datasets/` 配下のデータセットを追加・削除・更新しても **サーバー再起動は不要** です。ヘッダー右上の **Rescan** ボタン（または `POST /api/scan?team_id=...`）を押すと即時リフレッシュされます（新規フォルダは選択中チームに紐付き、既存データセットのチーム所属は保持されます）。
+- **既存 DB への自動マイグレーション**: 既存の PostgreSQL DB を使用している場合でも、サーバー起動時に `teams` / `team_members` テーブル作成、共有 `Default` チーム作成、既存データセットの移行、および既存ユーザーの `Personal` / `Default` 所属付与が自動実行されます。
 - **Hugging Face データセットの取得（Git LFS）**: Hugging Face Hub から `git clone` した場合は `git lfs pull` を実行するか `hf download` で取得し、`.parquet` / `.mp4` がポインタファイルのままにならないようにしてください。
 
 ---
@@ -233,6 +235,6 @@ cd frontend && npx tsc --noEmit && npm run build
 
 TickLab のアプリケーション本体は、公開された LeRobot v3.0+ データセット仕様に準拠してフルスクラッチで開発されています。リポジトリ内に直接配置しているサードパーティ製の汎用 UI コンポーネントは以下のとおりです：
 
-- **`frontend/src/components/ui/`**（`accordion.tsx`、`alert-dialog.tsx`、`badge.tsx`、`button.tsx`、`checkbox.tsx`、`dialog.tsx`、`input.tsx`、`popover.tsx`、`switch.tsx`、`tabs.tsx`、`tooltip.tsx`）および **`frontend/src/app/globals.css`** のベーステーマ CSS 変数:
+- **`frontend/src/components/ui/`**（`accordion.tsx`、`alert-dialog.tsx`、`badge.tsx`、`button.tsx`、`checkbox.tsx`、`dialog.tsx`、`input.tsx`、`popover.tsx`、`progress.tsx`、`switch.tsx`、`tabs.tsx`、`tooltip.tsx`）および **`frontend/src/app/globals.css`** のベーステーマ CSS 変数:
   - **[shadcn/ui](https://ui.shadcn.com/)**（MIT License）により生成された標準 UI コンポーネント群です。
   - **[@base-ui/react](https://base-ui.com/)**（MIT License）、**[Tailwind CSS](https://tailwindcss.com/)**（MIT License）、**[class-variance-authority](https://cva.style/)**（Apache-2.0 License）、**[lucide-react](https://lucide.dev/)**（ISC License）をベースとしています。
