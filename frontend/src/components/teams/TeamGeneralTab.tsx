@@ -96,9 +96,9 @@ export function TeamGeneralTab({
   return (
     <div className="max-w-3xl space-y-6">
       {/* Rename team */}
-      <section className="rounded-lg border border-zinc-200 bg-white p-5">
-        <h2 className="text-sm font-semibold text-zinc-900">{t.renameTeamTitle}</h2>
-        <p className="mt-1 text-xs text-zinc-500">
+      <section className="rounded border border-neutral-200 bg-white p-6">
+        <h2 className="text-base font-bold text-neutral-950">{t.renameTeamTitle}</h2>
+        <p className="mt-1 text-sm text-neutral-600">
           {isSystemTeam
             ? locale === "ja"
               ? "システム標準の Personal / Default チームは名前を変更できません。"
@@ -108,13 +108,13 @@ export function TeamGeneralTab({
               : "Update the display name for this team. The team UUID and storage paths remain unchanged."}
         </p>
 
-        <form onSubmit={(e) => void handleRenameSubmit(e)} className="mt-4 flex flex-wrap gap-2">
+        <form onSubmit={(e) => void handleRenameSubmit(e)} className="mt-4 flex flex-wrap gap-2.5">
           <Input
             value={renameInput}
             onChange={(event) => setRenameInput(event.target.value)}
             disabled={isBusy || !canManageTeam}
             maxLength={80}
-            className="h-9 max-w-sm flex-1 rounded-md border-zinc-200 bg-white text-sm"
+            className="h-10 max-w-sm flex-1 rounded border-neutral-300 bg-white text-sm"
           />
           <Button
             type="submit"
@@ -125,62 +125,62 @@ export function TeamGeneralTab({
               !renameInput.trim() ||
               renameInput.trim() === team.name
             }
-            className="h-9 rounded-md bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700"
+            className="h-10 rounded bg-[#0a4c95] px-4 text-sm font-medium text-white hover:bg-[#083c78]"
           >
-            {isBusy && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />}
+            {isBusy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" strokeWidth={1.75} />}
             <span>{t.renameTeamButton}</span>
           </Button>
         </form>
       </section>
 
       {/* Create a new shared team */}
-      <section className="rounded-lg border border-zinc-200 bg-white p-5">
-        <h2 className="text-sm font-semibold text-zinc-900">{t.createTeamTitle}</h2>
-        <p className="mt-1 text-xs text-zinc-500">
+      <section className="rounded border border-neutral-200 bg-white p-6">
+        <h2 className="text-base font-bold text-neutral-950">{t.createTeamTitle}</h2>
+        <p className="mt-1 text-sm text-neutral-600">
           {locale === "ja"
             ? "プロジェクトやロボット種別ごとに新しい共有チームを作成できます。作成すると自動的にオーナーとして参加します。"
             : "Create a new shared workspace for a project or robot fleet. You will be assigned as the owner."}
         </p>
 
-        <form onSubmit={(e) => void handleCreateSubmit(e)} className="mt-4 flex flex-wrap gap-2">
+        <form onSubmit={(e) => void handleCreateSubmit(e)} className="mt-4 flex flex-wrap gap-2.5">
           <Input
             value={newTeamInput}
             onChange={(event) => setNewTeamInput(event.target.value)}
             placeholder={t.createTeamPlaceholder}
             disabled={isBusy}
             maxLength={80}
-            className="h-9 max-w-sm flex-1 rounded-md border-zinc-200 bg-white text-sm"
+            className="h-10 max-w-sm flex-1 rounded border-neutral-300 bg-white text-sm"
           />
           <Button
             type="submit"
             variant="outline"
             size="sm"
             disabled={isBusy || !newTeamInput.trim()}
-            className="h-9 gap-1.5 rounded-md border-zinc-200 bg-white px-3.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100"
+            className="h-10 gap-1.5 rounded border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-900 hover:bg-neutral-100"
           >
-            <Plus className="h-3.5 w-3.5 text-blue-600" strokeWidth={1.75} />
+            <Plus className="h-4 w-4 text-[#0a4c95]" strokeWidth={1.75} />
             <span>{isBusy ? t.creatingTeam : t.createTeamButton}</span>
           </Button>
         </form>
       </section>
 
       {/* Danger Zone */}
-      <section className="overflow-hidden rounded-lg border border-rose-200 bg-white">
-        <div className="border-b border-rose-200 bg-rose-50/70 px-5 py-3">
-          <h2 className="text-xs font-semibold tracking-wide text-rose-800 uppercase">
+      <section className="overflow-hidden rounded border border-rose-300 bg-white">
+        <div className="border-b border-rose-200 bg-rose-50 px-6 py-3.5">
+          <h2 className="text-xs font-bold tracking-wider text-rose-900 uppercase">
             Danger Zone
           </h2>
         </div>
 
-        <div className="divide-y divide-zinc-200">
+        <div className="divide-y divide-neutral-200">
           {/* Transfer ownership */}
           {!team.is_personal && isOwner && (
-            <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-5">
               <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-semibold text-zinc-900">
+                <div className="text-[15px] font-bold text-neutral-950">
                   {t.transferOwnership}
                 </div>
-                <p className="mt-0.5 text-xs text-zinc-500">
+                <p className="mt-1 text-sm text-neutral-600">
                   {transferCandidates.length === 0
                     ? locale === "ja"
                       ? "オーナーを移譲するには、先に他のメンバーを 1 名以上追加してください。"
