@@ -95,6 +95,7 @@ export interface EditHistoryState {
 
 export interface DatasetSummary {
   id: string;
+  name: string;
   team_id: string;
   team_name?: string | null;
   created_by?: string | null;
@@ -187,6 +188,7 @@ export interface EditMutationResult {
 
 export interface ImportDatasetResult {
   dataset_id: string;
+  dataset_name: string;
   team_id?: string | null;
   episodes_indexed: number;
   total_frames: number;

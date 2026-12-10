@@ -179,7 +179,7 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 | **Backend API ドキュメント (Swagger UI)** | `http://localhost:8000/docs` | `http://<サーバIP>:8000/docs` | 全 REST API 仕様を確認可能（LAN 直接アクセス時は `--host 0.0.0.0`） |
 | **Backend ヘルスチェック** | `http://localhost:8000/health` | `http://<サーバIP>:8000/health` | `{"status": "ok"}` を返却 |
 
-- **運用中のデータセット更新**: `./data/datasets/` 配下のデータセットを追加・削除・更新しても **サーバー再起動は不要** です。ヘッダー右上の **Rescan** ボタン（または `POST /api/scan?team_id=...`）を押すと即時リフレッシュされます（新規フォルダは選択中チームに紐付き、既存データセットのチーム所属は保持されます）。
+- **運用中のデータセット更新とチーム別ディレクトリ分離**: インポートしたデータセットはチーム単位の UUID パス（`./data/datasets/<team_id>/<dataset_id>`）へ分離保存されるため、個人・チーム・共有ワークスペースで同名データセットを衝突や他チーム存在漏洩なく独立して管理できます。`./data/datasets/` 配下の追加・削除・更新も **サーバー再起動は不要** で、ヘッダー右上の **Rescan** ボタン（または `POST /api/scan?team_id=...`）で即時リフレッシュされます。
 - **既存 DB への自動マイグレーションと Default チーム運用**: 既存の PostgreSQL DB を使用している場合でも、サーバー起動時に `teams` / `team_members` テーブル作成、共有 `Default` チーム作成、既存データセットの移行、および既存ユーザーの `Personal` チーム作成が自動実行されます。新規登録ユーザーは原則 `Personal` チームから開始し、`Default` チームには自動参加しません（`TICKLAB_DEFAULT_TEAM_AUTO_JOIN=true` 指定時のみ `viewer` 権限で自動参加）。`Default` チームのオーナーは環境変数 `TICKLAB_INITIAL_OWNER_USERNAME` または CLI（`uv run --project backend python -m ticklab_server.team_cli set-default-owner <username>`）で明示指定します。
 - **Hugging Face データセットの取得（Git LFS）**: Hugging Face Hub から `git clone` した場合は `git lfs pull` を実行するか `hf download` で取得し、`.parquet` / `.mp4` がポインタファイルのままにならないようにしてください。
 
@@ -195,7 +195,7 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 | `TICKLAB_BACKEND_URL` | `http://127.0.0.1:8000` | Next.js の `/api/*` プロキシが転送する Backend の URL |
 | `TICKLAB_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | 許可する CORS オリジン（Backend へ直接接続する場合のみ使用） |
 | `NEXT_PUBLIC_API_URL` | `""`（同一オリジン `/api/*` プロキシ） | Frontend と Backend を別オリジンで直接接続する場合のみ指定 |
-| `TICKLAB_DEV_AUTH_MODE` | `false` | ローカル開発専用のワンクリックログイン（`POST /api/auth/dev-login`）を有効化（共有・本番環境では `false` 推奨） |
+| `TICKLAB_DEV_AUTH_MODE` | `false` | ローカル開発専用のワンクリックログイン（`POST /api/auth/dev-login`、無効時は `404` を返却）を有効化（共有・本番環境では `false` 推奨） |
 | `TICKLAB_ALLOW_REGISTRATION` | `true` | ログイン画面からの新規アカウント作成を許可するかどうか |
 | `TICKLAB_SESSION_TTL_HOURS` | `168` | 通常ログインセッションの有効期限（時間、`1`〜`720`） |
 | `TICKLAB_DEV_SESSION_TTL_HOURS` | `24` | 開発モードセッションの有効期限（時間、`1`〜`168`） |
