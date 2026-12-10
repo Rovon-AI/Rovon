@@ -10,7 +10,6 @@ import {
   Loader2,
   Lock,
   RefreshCw,
-  ShieldCheck,
   Terminal,
   UserPlus,
 } from "lucide-react";
@@ -277,14 +276,13 @@ export function AuthGate({
           </label>
         </div>
 
-        <div className="text-center">
-          <div className="mx-auto mb-3 flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-200 bg-white">
-            <ShieldCheck className="h-4 w-4 text-blue-600" strokeWidth={1.75} />
-          </div>
-          <h1 className="text-base font-semibold tracking-tight text-zinc-900">
-            TickLab
-          </h1>
-          <p className="mt-0.5 text-xs text-zinc-500">{messages.auth.subtitle}</p>
+        <div className="flex flex-col items-center text-center">
+          <img
+            src="/images/ticklab-logo.png"
+            alt="TickLab"
+            className="mb-2 h-11 w-auto object-contain"
+          />
+          <p className="text-xs text-zinc-500">{messages.auth.subtitle}</p>
         </div>
 
         {noticeMessage && (

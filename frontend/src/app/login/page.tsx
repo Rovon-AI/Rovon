@@ -19,7 +19,7 @@ function LoginPageContent() {
     onAuthenticated,
   } = useAppSession();
 
-  const nextPath = sanitizeNextPath(searchParams.get("next"));
+  const nextPath = sanitizeNextPath(searchParams?.get("next"));
 
   useEffect(() => {
     if (authStatus === "authenticated") {

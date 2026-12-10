@@ -1,22 +1,21 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
+import { ArrowLeft, Database } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AuthGate } from "@/components/AuthGate";
 import { CameraGrid } from "@/components/CameraGrid";
 import { EpisodeSidebar } from "@/components/EpisodeSidebar";
 import { HeaderBar } from "@/components/HeaderBar";
 import { ImportDatasetModal } from "@/components/ImportDatasetModal";
 import { InspectorPane } from "@/components/InspectorPane";
-import { TeamManagementModal } from "@/components/TeamManagementModal";
 import { TelemetryGraph } from "@/components/TelemetryGraph";
 import { TimelineControls } from "@/components/TimelineControls";
+import { Button } from "@/components/ui/button";
 import {
   ApiError,
   deleteEpisode,
   exportDatasetZip,
-  fetchAuthConfig,
-  fetchCurrentSession,
   fetchDatasets,
   fetchEpisodeDetail,
   fetchPaginatedDatasetEpisodes,
@@ -24,14 +23,11 @@ import {
   getClientActorId,
   getDatasetEventsUrl,
   isAbortError,
-  logoutAccount,
   mergeEpisodes,
   redoEdit,
   reorderEpisodeClips,
-  RequestTimeoutError,
   resetEpisodeTrim,
   restoreEpisode,
-  setUnauthorizedHandler,
   splitEpisode,
   triggerScan,
   trimEpisode,
@@ -46,14 +42,13 @@ import {
   getClipsSignature,
 } from "@/lib/clipPlayback";
 import { LruCache } from "@/lib/lruCache";
-import { formatMessage, translateAuthApiError, useLocale } from "@/lib/i18n";
+import { useLocale } from "@/lib/i18n";
 import { PlaybackStore } from "@/lib/playbackStore";
 import { SpritePreviewStore } from "@/lib/spritePreviewStore";
 import { TelemetryBlockStore } from "@/lib/telemetryBlockStore";
 import { useTickLabSettings } from "@/lib/settings";
 import { useIsDesktop } from "@/lib/useViewport";
 import type {
-  AuthConfig,
   AuthSession,
   CameraInfo,
   DatasetMutationEvent,
@@ -209,37 +204,32 @@ function useKeyboardNavigation(handlers: KeyboardShortcutHandlers): void {
   }, []);
 }
 
-const DEFAULT_AUTH_CONFIG: AuthConfig = {
-  dev_mode_enabled: false,
-  registration_enabled: true,
-  password_min_length: 5,
-  password_max_length: 20,
-  username_min_length: 3,
-  username_max_length: 32,
-};
-
-interface TickLabWorkspaceProps {
+export interface CurationStudioProps {
+  initialDatasetId: string;
   authSession: AuthSession;
   isLoggingOut: boolean;
-  logoutError: string;
+  logoutError?: string;
   onLogout: () => void;
 }
 
-function TickLabWorkspace({
+export function CurationStudio({
+  initialDatasetId,
   authSession,
   isLoggingOut,
-  logoutError,
+  logoutError = "",
   onLogout,
-}: TickLabWorkspaceProps) {
+}: CurationStudioProps) {
+  const router = useRouter();
+  const { messages } = useLocale();
   const { settings, setShowDeleted, setConfirmBeforeDelete, setAutoPlay } = useTickLabSettings();
 
   const [teams, setTeams] = useState<TeamSummary[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<string>("");
   const [selectedTeamPermissions, setSelectedTeamPermissions] = useState<TeamPermissions | null>(null);
-  const [isTeamModalOpen, setIsTeamModalOpen] = useState<boolean>(false);
+  const [datasetNotFound, setDatasetNotFound] = useState<boolean>(false);
 
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
-  const [selectedDatasetId, setSelectedDatasetId] = useState<string>("");
+  const [selectedDatasetId, setSelectedDatasetId] = useState<string>(initialDatasetId);
   const [datasetCameras, setDatasetCameras] = useState<CameraInfo[]>([]);
   const [allEpisodes, setAllEpisodes] = useState<EpisodeSummary[]>([]);
   const [totalMatchingCount, setTotalMatchingCount] = useState<number>(0);
@@ -836,51 +826,29 @@ function TickLabWorkspace({
     ],
   );
 
-  // Single-roundtrip startup bootstrap: fetches teams, datasets, page 0, and initial episode metadata.
+  // Single-roundtrip startup bootstrap scoped to the requested datasetId.
   useEffect(() => {
     const controller = new AbortController();
     const initialIncludeDeleted = settings.showDeleted;
     setIsLoadingDataset(true);
+    setDatasetNotFound(false);
     setErrorMessage("");
-
-    let storedTeamId: string | undefined;
-    if (typeof window !== "undefined") {
-      try {
-        storedTeamId = window.localStorage.getItem(teamStorageKey) || undefined;
-      } catch {
-        storedTeamId = undefined;
-      }
-    }
 
     const runBootstrap = async () => {
       try {
-        let bootstrap;
-        try {
-          bootstrap = await fetchWorkspaceBootstrap({
-            teamId: storedTeamId,
-            limit: EPISODE_PAGE_SIZE,
-            includeDeleted: initialIncludeDeleted,
-            signal: controller.signal,
-          });
-        } catch (err) {
-          if (err instanceof ApiError && err.status === 404 && storedTeamId) {
-            if (typeof window !== "undefined") {
-              try {
-                window.localStorage.removeItem(teamStorageKey);
-              } catch {
-                // Ignore storage errors.
-              }
-            }
-            bootstrap = await fetchWorkspaceBootstrap({
-              limit: EPISODE_PAGE_SIZE,
-              includeDeleted: initialIncludeDeleted,
-              signal: controller.signal,
-            });
-          } else {
-            throw err;
-          }
-        }
+        const bootstrap = await fetchWorkspaceBootstrap({
+          datasetId: initialDatasetId,
+          limit: EPISODE_PAGE_SIZE,
+          includeDeleted: initialIncludeDeleted,
+          signal: controller.signal,
+        });
         if (controller.signal.aborted) {
+          return;
+        }
+        if (bootstrap.selected_dataset_id !== initialDatasetId) {
+          setDatasetNotFound(true);
+          bootstrapCompletedRef.current = true;
+          setIsLoadingDataset(false);
           return;
         }
         applyBootstrapPayload(bootstrap, initialIncludeDeleted, 0);
@@ -890,8 +858,10 @@ function TickLabWorkspace({
         if (controller.signal.aborted) {
           return;
         }
-        if (!isAbortError(err)) {
-          setErrorMessage(err instanceof Error ? err.message : "Failed to load datasets");
+        if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
+          setDatasetNotFound(true);
+        } else if (!isAbortError(err)) {
+          setErrorMessage(err instanceof Error ? err.message : "Failed to load dataset");
         }
         bootstrapCompletedRef.current = true;
         setIsLoadingDataset(false);
@@ -904,7 +874,7 @@ function TickLabWorkspace({
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [initialDatasetId]);
 
   // Load page 0 when dataset, showDeleted, search query, or scanRevision changes after bootstrap.
   useEffect(() => {
@@ -1794,13 +1764,17 @@ function TickLabWorkspace({
     async (result: ImportDatasetResult) => {
       clearPendingNavigation();
       episodeDetailCacheRef.current.clear();
+      if (result.dataset_id && result.dataset_id !== selectedDatasetIdRef.current) {
+        router.push(`/datasets/${encodeURIComponent(result.dataset_id)}`);
+        return;
+      }
       await loadTeamWorkspace(
         result.team_id ?? (selectedTeamIdRef.current || undefined),
         result.dataset_id,
       );
       setScanRevision((prev) => prev + 1);
     },
-    [clearPendingNavigation, loadTeamWorkspace],
+    [clearPendingNavigation, loadTeamWorkspace, router],
   );
 
   const handleExportZip = useCallback(async () => {
@@ -1841,37 +1815,6 @@ function TickLabWorkspace({
     [],
   );
 
-  const handleSelectTeam = useCallback(
-    (teamId: string) => {
-      if (!teamId || teamId === selectedTeamIdRef.current) {
-        return;
-      }
-      setMobileDrawer("none");
-      void loadTeamWorkspace(teamId);
-    },
-    [loadTeamWorkspace],
-  );
-
-  const handleOpenTeamModal = useCallback(() => {
-    setIsTeamModalOpen(true);
-  }, []);
-
-  const handleWorkspaceRefresh = useCallback(
-    async (nextTeamId?: string) => {
-      await loadTeamWorkspace(
-        nextTeamId ?? (selectedTeamIdRef.current || undefined),
-        selectedDatasetIdRef.current || undefined,
-      );
-    },
-    [loadTeamWorkspace],
-  );
-
-  const handleSelectDataset = useCallback((datasetId: string) => {
-    setSelectedDatasetId(datasetId);
-    selectedEpisodeIdRef.current = "";
-    setSelectedEpisodeId("");
-    setMobileDrawer("none");
-  }, []);
   const handleToggleLeftPane = useCallback(() => setShowLeftPane((prev) => !prev), []);
   const handleToggleRightPane = useCallback(() => setShowRightPane((prev) => !prev), []);
   const handleToggleLeftDrawer = useCallback(
@@ -1946,7 +1889,7 @@ function TickLabWorkspace({
   useKeyboardNavigation({
     visibleEpisodesRef,
     selectedEpisodeIdRef,
-    modalOpen: isImportModalOpen || isTeamModalOpen,
+    modalOpen: isImportModalOpen,
     canEdit,
     onSelectEpisode: selectEpisodeImmediate,
     onTogglePlay: playbackStore.togglePlay,
@@ -2013,15 +1956,47 @@ function TickLabWorkspace({
     onUnmergeClip: handleUnmergeClipStable,
   };
 
+  const activeDatasetSummary = useMemo(
+    () => datasets.find((ds) => ds.id === selectedDatasetId) ?? null,
+    [datasets, selectedDatasetId],
+  );
+  const displayDatasetName = activeDatasetSummary?.name || selectedDatasetId;
+
+  if (datasetNotFound) {
+    return (
+      <div className="flex h-dvh w-full flex-col items-center justify-center bg-zinc-50 px-6 text-center text-zinc-900">
+        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-zinc-200 bg-white">
+          <Database className="h-5 w-5 text-zinc-400" strokeWidth={1.75} />
+        </div>
+        <h1 className="text-base font-semibold text-zinc-900">
+          {messages.studio.datasetNotFoundTitle}
+        </h1>
+        <p className="mt-1 max-w-sm text-xs text-zinc-500">
+          {messages.studio.datasetNotFoundDescription}
+        </p>
+        <Link href="/home" className="mt-5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 rounded-md border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <span>{messages.studio.returnHome}</span>
+          </Button>
+        </Link>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden bg-slate-50 text-slate-900">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-zinc-50 text-zinc-900">
       <HeaderBar
-        teams={teams}
-        selectedTeamId={selectedTeamId}
+        teamId={selectedTeamId || undefined}
+        teamName={selectedTeamSummary?.name}
+        datasetName={displayDatasetName}
         canEdit={canEdit}
         canImport={canImport}
-        datasets={datasets}
-        selectedDatasetId={selectedDatasetId}
         selectedEpisodeIndex={selectedEpisodeIndex}
         selectedEpisodeDeleted={selectedEpisodeDeleted}
         errorMessage={errorMessage}
@@ -2038,9 +2013,6 @@ function TickLabWorkspace({
         authSession={authSession}
         isLoggingOut={isLoggingOut}
         logoutError={logoutError}
-        onSelectTeam={handleSelectTeam}
-        onOpenTeamModal={handleOpenTeamModal}
-        onSelectDataset={handleSelectDataset}
         onRescan={handleRescan}
         onUndo={handleUndoClick}
         onRedo={handleRedoClick}
@@ -2071,7 +2043,7 @@ function TickLabWorkspace({
           </div>
         )}
 
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-slate-50">
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-zinc-50">
           <CameraGrid
             datasetId={selectedDatasetId}
             datasetCameras={datasetCameras}
@@ -2164,208 +2136,6 @@ function TickLabWorkspace({
         onImportStart={playbackStore.pause}
         onImported={handleImported}
       />
-
-      <TeamManagementModal
-        open={isTeamModalOpen}
-        onOpenChange={setIsTeamModalOpen}
-        teams={teams}
-        selectedTeamId={selectedTeamId}
-        datasets={datasets}
-        currentUserId={authSession.user.id}
-        onWorkspaceRefresh={handleWorkspaceRefresh}
-      />
     </div>
-  );
-}
-
-type AuthNoticeState =
-  | { kind: "session_expired" }
-  | { kind: "timeout" }
-  | { kind: "connection_failed"; detail: string }
-  | null;
-
-type LogoutErrorState =
-  | { kind: "timeout" }
-  | { kind: "failed"; raw: string }
-  | null;
-
-export default function TickLabApp() {
-  const { locale, messages } = useLocale();
-  const [authConfig, setAuthConfig] = useState<AuthConfig>(DEFAULT_AUTH_CONFIG);
-  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
-  const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
-  const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
-  const [logoutErrorState, setLogoutErrorState] = useState<LogoutErrorState>(null);
-  const [authNotice, setAuthNotice] = useState<AuthNoticeState>(null);
-  const authAbortRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    document.documentElement.lang = locale;
-  }, [locale]);
-
-  const bootstrapAuth = useCallback(async () => {
-    authAbortRef.current?.abort();
-    const controller = new AbortController();
-    authAbortRef.current = controller;
-
-    setIsCheckingAuth(true);
-    try {
-      const [configResult, sessionResult] = await Promise.allSettled([
-        fetchAuthConfig(controller.signal),
-        fetchCurrentSession(controller.signal),
-      ]);
-
-      if (controller.signal.aborted) {
-        return;
-      }
-
-      if (configResult.status === "fulfilled") {
-        setAuthConfig(configResult.value);
-      }
-
-      if (sessionResult.status === "fulfilled") {
-        setAuthSession(sessionResult.value);
-      } else {
-        setAuthSession(null);
-      }
-
-      const firstError =
-        configResult.status === "rejected"
-          ? configResult.reason
-          : sessionResult.status === "rejected"
-            ? sessionResult.reason
-            : null;
-
-      if (firstError) {
-        if (firstError instanceof RequestTimeoutError) {
-          setAuthNotice({ kind: "timeout" });
-        } else if (!isAbortError(firstError)) {
-          setAuthNotice({
-            kind: "connection_failed",
-            detail: firstError instanceof Error ? firstError.message : "",
-          });
-        }
-      } else {
-        setAuthNotice(null);
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        setIsCheckingAuth(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    void bootstrapAuth();
-    return () => {
-      authAbortRef.current?.abort();
-    };
-  }, [bootstrapAuth]);
-
-  useEffect(() => {
-    setUnauthorizedHandler(() => {
-      setAuthSession(null);
-      setLogoutErrorState(null);
-      setAuthNotice({ kind: "session_expired" });
-    });
-    return () => setUnauthorizedHandler(null);
-  }, []);
-
-  const handleAuthenticated = useCallback((session: AuthSession) => {
-    setAuthSession(session);
-    setLogoutErrorState(null);
-    setAuthNotice(null);
-  }, []);
-
-  const handleLogout = useCallback(async () => {
-    if (isLoggingOut) {
-      return;
-    }
-    setIsLoggingOut(true);
-    setLogoutErrorState(null);
-    try {
-      await logoutAccount();
-      setAuthSession(null);
-      setAuthNotice(null);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        // Only treat explicit 401 as already signed out; network/5xx/403 failures
-        // leave the DB session and HttpOnly cookie intact and must not fake logout.
-        setAuthSession(null);
-        setAuthNotice({ kind: "session_expired" });
-      } else if (err instanceof RequestTimeoutError) {
-        setLogoutErrorState({ kind: "timeout" });
-      } else {
-        setLogoutErrorState({
-          kind: "failed",
-          raw: err instanceof Error ? err.message : "",
-        });
-      }
-    } finally {
-      setIsLoggingOut(false);
-    }
-  }, [isLoggingOut]);
-
-  const resolvedLogoutError = logoutErrorState
-    ? logoutErrorState.kind === "timeout"
-      ? messages.account.logoutFailedFallback
-      : logoutErrorState.raw
-        ? formatMessage(messages.account.logoutFailed, {
-            detail: translateAuthApiError(logoutErrorState.raw, locale),
-          })
-        : messages.account.logoutFailedFallback
-    : "";
-
-  const resolvedNoticeMessage = authNotice
-    ? authNotice.kind === "session_expired"
-      ? messages.status.sessionExpired
-      : authNotice.kind === "timeout"
-        ? messages.status.authCheckTimeout
-        : formatMessage(messages.status.connectionFailed, {
-            detail: authNotice.detail,
-          })
-    : "";
-
-  const canRetryAuthCheck =
-    authNotice?.kind === "connection_failed" || authNotice?.kind === "timeout";
-
-  if (isCheckingAuth) {
-    return (
-      <div className="flex min-h-dvh w-full items-center justify-center bg-slate-50 text-slate-600">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-          <span>{messages.status.checkingAuth}</span>
-        </div>
-      </div>
-    );
-  }
-
-  if (!authSession) {
-    return (
-      <AuthGate
-        config={authConfig}
-        noticeMessage={resolvedNoticeMessage}
-        onRetryConnection={
-          canRetryAuthCheck
-            ? () => {
-                void bootstrapAuth();
-              }
-            : undefined
-        }
-        onAuthenticated={handleAuthenticated}
-      />
-    );
-  }
-
-  return (
-    <TickLabWorkspace
-      key={authSession.user.id}
-      authSession={authSession}
-      isLoggingOut={isLoggingOut}
-      logoutError={resolvedLogoutError}
-      onLogout={() => {
-        void handleLogout();
-      }}
-    />
   );
 }
