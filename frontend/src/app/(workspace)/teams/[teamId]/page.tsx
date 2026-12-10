@@ -122,18 +122,18 @@ export default function TeamDetailPage() {
 
   return (
     <div className="flex h-full flex-col">
-      {/* Compact team header */}
-      <div className="border-b border-zinc-200 bg-white px-6 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* High-contrast team header */}
+      <div className="border-b border-neutral-200 bg-white px-6 py-5 sm:px-8">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-base font-semibold tracking-tight text-zinc-900">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="truncate text-2xl font-bold tracking-tight text-neutral-950">
                 {team.name}
               </h1>
               {team.is_personal && (
                 <Badge
                   variant="outline"
-                  className="rounded-md border-zinc-200 bg-zinc-50 px-2 py-0 text-[11px] font-medium text-zinc-600"
+                  className="rounded border-neutral-300 bg-neutral-50 px-2 py-0.5 text-xs font-semibold text-neutral-700"
                 >
                   {t.personalTag}
                 </Badge>
@@ -141,72 +141,72 @@ export default function TeamDetailPage() {
               {team.is_default && (
                 <Badge
                   variant="outline"
-                  className="rounded-md border-zinc-200 bg-zinc-50 px-2 py-0 text-[11px] font-medium text-zinc-600"
+                  className="rounded border-neutral-300 bg-neutral-50 px-2 py-0.5 text-xs font-semibold text-neutral-700"
                 >
                   {t.defaultTag}
                 </Badge>
               )}
               <Badge
                 variant="outline"
-                className="rounded-md border-blue-200 bg-blue-50 px-2 py-0 font-mono text-[11px] font-medium text-blue-700"
+                className="rounded border-blue-200 bg-blue-50 px-2 py-0.5 font-mono text-xs font-semibold text-[#0a4c95]"
               >
                 {team.my_role}
               </Badge>
             </div>
-            <div className="mt-1 flex items-center gap-3 font-mono text-xs text-zinc-500 tabular-nums">
+            <div className="mt-1.5 flex flex-wrap items-center gap-3 font-mono text-xs font-medium text-neutral-600 tabular-nums">
               <span>{members.length} members</span>
-              <span>·</span>
+              <span className="text-neutral-300">·</span>
               <span>{datasets.length} datasets</span>
-              <span>·</span>
-              <span className="truncate">{team.id}</span>
+              <span className="text-neutral-300">·</span>
+              <span className="truncate text-neutral-500">{team.id}</span>
             </div>
           </div>
         </div>
       </div>
 
       {errorMessage && (
-        <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-6 py-2.5 text-xs text-rose-700">
+        <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-6 py-3 text-sm font-medium text-rose-800 sm:px-8">
           <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} />
           <span>{errorMessage}</span>
         </div>
       )}
 
-      {/* 4-tab layout: Members / Datasets / Activity / General */}
+      {/* 4-tab layout: sharp underline-style tab bar */}
       <Tabs
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as TeamTabValue)}
         className="flex min-h-0 flex-1 flex-col"
       >
-        <div className="border-b border-zinc-200 bg-zinc-50/60 px-6 pt-2">
-          <TabsList className="h-9 gap-1 bg-transparent p-0">
+        <div className="border-b border-neutral-200 bg-white px-6 sm:px-8">
+          <TabsList className="h-11 gap-5 rounded-none bg-transparent p-0">
             <TabsTrigger
               value="members"
-              className="rounded-md px-3.5 py-1.5 text-[13px] font-medium data-[active]:bg-white data-[active]:text-zinc-900 data-[active]:ring-1 data-[active]:ring-zinc-200"
+              className="h-11 rounded-none border-b-2 border-transparent px-1 text-sm font-semibold text-neutral-500 shadow-none data-[active]:border-[#0a4c95] data-[active]:bg-transparent data-[active]:text-neutral-950 data-[active]:shadow-none"
             >
               {locale === "ja" ? `Members（${members.length}）` : `Members (${members.length})`}
             </TabsTrigger>
             <TabsTrigger
               value="datasets"
-              className="rounded-md px-3.5 py-1.5 text-[13px] font-medium data-[active]:bg-white data-[active]:text-zinc-900 data-[active]:ring-1 data-[active]:ring-zinc-200"
+              className="h-11 rounded-none border-b-2 border-transparent px-1 text-sm font-semibold text-neutral-500 shadow-none data-[active]:border-[#0a4c95] data-[active]:bg-transparent data-[active]:text-neutral-950 data-[active]:shadow-none"
             >
               {locale === "ja" ? `Datasets（${datasets.length}）` : `Datasets (${datasets.length})`}
             </TabsTrigger>
             <TabsTrigger
               value="activity"
-              className="rounded-md px-3.5 py-1.5 text-[13px] font-medium data-[active]:bg-white data-[active]:text-zinc-900 data-[active]:ring-1 data-[active]:ring-zinc-200"
+              className="h-11 rounded-none border-b-2 border-transparent px-1 text-sm font-semibold text-neutral-500 shadow-none data-[active]:border-[#0a4c95] data-[active]:bg-transparent data-[active]:text-neutral-950 data-[active]:shadow-none"
             >
               Activity
             </TabsTrigger>
             <TabsTrigger
               value="general"
-              className="rounded-md px-3.5 py-1.5 text-[13px] font-medium data-[active]:bg-white data-[active]:text-zinc-900 data-[active]:ring-1 data-[active]:ring-zinc-200"
+              className="h-11 rounded-none border-b-2 border-transparent px-1 text-sm font-semibold text-neutral-500 shadow-none data-[active]:border-[#0a4c95] data-[active]:bg-transparent data-[active]:text-neutral-950 data-[active]:shadow-none"
             >
               General
             </TabsTrigger>
           </TabsList>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8">
           <TabsContent value="members" className="mt-0">
             <TeamMembersTab
               team={team}

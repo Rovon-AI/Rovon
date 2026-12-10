@@ -99,11 +99,11 @@ export function TeamMembersTab({
 
       {/* Invitation & Direct Add Area */}
       {canManageMembers && (
-        <div className="rounded-lg border border-zinc-200 bg-zinc-50/70 p-4">
+        <div className="rounded border border-neutral-200 bg-neutral-50 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-zinc-900">{t.addMemberTitle}</h2>
-              <p className="mt-0.5 text-xs text-zinc-500">
+              <h2 className="text-base font-bold text-neutral-950">{t.addMemberTitle}</h2>
+              <p className="mt-0.5 text-sm text-neutral-600">
                 {locale === "ja"
                   ? "既存の TickLab ユーザー名を指定してチームへ追加します。"
                   : "Add an existing TickLab user directly by username."}
@@ -120,27 +120,27 @@ export function TeamMembersTab({
                     : "Invite link generation API is planned for a follow-up phase. Add existing users directly by username for now.",
                 )
               }
-              className="h-8 gap-1.5 rounded-md border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
+              className="h-9 gap-1.5 rounded border-neutral-300 bg-white px-3.5 text-sm font-medium text-neutral-800 hover:bg-neutral-100"
             >
-              <Link2 className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.75} />
+              <Link2 className="h-4 w-4 text-neutral-500" strokeWidth={1.75} />
               <span>{locale === "ja" ? "招待リンクを発行" : "Issue Invite Link"}</span>
             </Button>
           </div>
 
-          <form onSubmit={(e) => void handleSubmitAdd(e)} className="mt-3 flex flex-wrap gap-2">
+          <form onSubmit={(e) => void handleSubmitAdd(e)} className="mt-4 flex flex-wrap gap-2.5">
             <Input
               value={usernameInput}
               onChange={(event) => setUsernameInput(event.target.value)}
               placeholder={t.usernamePlaceholder}
               disabled={isBusy}
-              className="h-9 min-w-[200px] flex-1 rounded-md border-zinc-200 bg-white text-[13px]"
+              className="h-10 min-w-[220px] flex-1 rounded border-neutral-300 bg-white text-sm"
             />
             <select
               aria-label="Member role"
               value={roleInput}
               disabled={isBusy}
               onChange={(event) => setRoleInput(event.target.value as AssignableTeamRole)}
-              className="h-9 rounded-md border border-zinc-200 bg-white px-3 text-[13px] font-medium text-zinc-800 outline-none focus:border-blue-600"
+              className="h-10 rounded border border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-900 outline-none focus:border-[#0a4c95]"
             >
               {ASSIGNABLE_ROLES.filter((r) => isOwnerActor || r !== "admin").map((role) => (
                 <option key={role} value={role}>
@@ -152,19 +152,19 @@ export function TeamMembersTab({
               type="submit"
               size="sm"
               disabled={isBusy || !usernameInput.trim()}
-              className="h-9 gap-1.5 rounded-md bg-blue-600 px-3.5 text-[13px] font-medium text-white hover:bg-blue-700"
+              className="h-10 gap-1.5 rounded bg-[#0a4c95] px-4 text-sm font-medium text-white hover:bg-[#083c78]"
             >
               {isBusy ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
               ) : (
-                <UserPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <UserPlus className="h-4 w-4" strokeWidth={1.75} />
               )}
               <span>{t.addMemberButton}</span>
             </Button>
           </form>
 
           {inviteNotice && (
-            <div className="mt-2.5 rounded-md border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-600">
+            <div className="mt-3 rounded border border-neutral-200 bg-white px-3.5 py-2.5 text-sm text-neutral-700">
               {inviteNotice}
             </div>
           )}
@@ -172,25 +172,25 @@ export function TeamMembersTab({
       )}
 
       {/* Member list table */}
-      <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-white">
-        <table className="w-full border-collapse text-left text-[13px]">
-          <thead className="border-b border-zinc-200 bg-zinc-50 text-[11px] font-medium tracking-wide text-zinc-500 uppercase">
+      <div className="overflow-x-auto rounded border border-neutral-200 bg-white">
+        <table className="w-full border-collapse text-left text-sm">
+          <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold tracking-wider text-neutral-600 uppercase">
             <tr>
-              <th className="px-4 py-2.5">
+              <th className="px-5 py-3">
                 {locale === "ja" ? "ユーザー" : "User"}
               </th>
-              <th className="px-4 py-2.5">
+              <th className="px-4 py-3">
                 {locale === "ja" ? "ロール" : "Role"}
               </th>
-              <th className="px-4 py-2.5">
+              <th className="px-4 py-3">
                 {locale === "ja" ? "参加日" : "Joined"}
               </th>
-              <th className="px-4 py-2.5 text-right">
+              <th className="px-5 py-3 text-right">
                 {locale === "ja" ? "操作" : "Actions"}
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-zinc-100">
+          <tbody className="divide-y divide-neutral-200">
             {members.map((member) => {
               const isSelf = member.user_id === currentUserId;
               const isTargetOwner = member.role === "owner";
@@ -199,15 +199,15 @@ export function TeamMembersTab({
               const overrideCount = Object.keys(member.custom_permissions ?? {}).length;
 
               return (
-                <tr key={member.user_id} className="transition-colors duration-100 hover:bg-zinc-50/70">
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-zinc-900">{member.display_name}</span>
-                      <span className="font-mono text-xs text-zinc-500">@{member.username}</span>
+                <tr key={member.user_id} className="transition-colors duration-100 hover:bg-neutral-50">
+                  <td className="px-5 py-3.5">
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-[15px] font-semibold text-neutral-950">{member.display_name}</span>
+                      <span className="font-mono text-xs text-neutral-500">@{member.username}</span>
                       {isSelf && (
                         <Badge
                           variant="outline"
-                          className="h-5 rounded-md border-zinc-200 bg-zinc-50 px-1.5 text-[10px] font-medium text-zinc-600"
+                          className="h-5 rounded border-neutral-300 bg-neutral-50 px-1.5 text-[11px] font-semibold text-neutral-700"
                         >
                           {locale === "ja" ? "あなた" : "You"}
                         </Badge>
@@ -215,7 +215,7 @@ export function TeamMembersTab({
                     </div>
                   </td>
 
-                  <td className="px-4 py-3">
+                  <td className="px-4 py-3.5">
                     <div className="flex items-center gap-2">
                       {canEditRow ? (
                         <select
@@ -228,7 +228,7 @@ export function TeamMembersTab({
                               event.target.value as AssignableTeamRole,
                             )
                           }
-                          className="h-8 rounded-md border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-800 outline-none focus:border-blue-600"
+                          className="h-8 rounded border border-neutral-300 bg-white px-2.5 text-sm font-medium text-neutral-900 outline-none focus:border-[#0a4c95]"
                         >
                           {ASSIGNABLE_ROLES.filter((r) => isOwnerActor || r !== "admin").map(
                             (role) => (
@@ -241,10 +241,10 @@ export function TeamMembersTab({
                       ) : (
                         <Badge
                           variant="outline"
-                          className={`rounded-md px-2 py-0.5 text-xs font-medium ${
+                          className={`rounded px-2.5 py-0.5 text-xs font-semibold ${
                             isTargetOwner
-                              ? "border-blue-200 bg-blue-50 text-blue-700"
-                              : "border-zinc-200 bg-zinc-50 text-zinc-700"
+                              ? "border-blue-200 bg-blue-50 text-[#0a4c95]"
+                              : "border-neutral-300 bg-neutral-50 text-neutral-800"
                           }`}
                         >
                           {roleLabel(member.role)}
@@ -252,27 +252,27 @@ export function TeamMembersTab({
                       )}
 
                       {overrideCount > 0 && (
-                        <span className="rounded-sm border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500 tabular-nums">
+                        <span className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-neutral-600 tabular-nums">
                           +{overrideCount} {locale === "ja" ? "上書き" : "overrides"}
                         </span>
                       )}
                     </div>
                   </td>
 
-                  <td className="px-4 py-3 font-mono text-xs text-zinc-500 tabular-nums">
+                  <td className="px-4 py-3.5 font-mono text-[13px] text-neutral-600 tabular-nums">
                     {formatIsoDate(member.joined_at)}
                   </td>
 
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-5 py-3.5 text-right">
                     <div className="inline-flex items-center justify-end gap-1.5">
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
                         onClick={() => setDrawerMember(member)}
-                        className="h-8 gap-1.5 rounded-md border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
+                        className="h-8 gap-1.5 rounded border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-800 hover:bg-neutral-100"
                       >
-                        <SlidersHorizontal className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.75} />
+                        <SlidersHorizontal className="h-3.5 w-3.5 text-neutral-600" strokeWidth={1.75} />
                         <span>{locale === "ja" ? "権限詳細" : "Permissions"}</span>
                       </Button>
 

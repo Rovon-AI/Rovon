@@ -13,11 +13,11 @@ export function TeamActivityTab() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-3">
-        <div className="flex items-center gap-2 text-xs text-zinc-600">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-neutral-200 bg-neutral-50 px-4 py-3">
+        <div className="flex items-center gap-2.5 text-sm text-neutral-700">
           <Badge
             variant="outline"
-            className="rounded-md border-zinc-300 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700"
+            className="rounded border-neutral-300 bg-white px-2 py-0.5 text-xs font-semibold text-neutral-800"
           >
             {locale === "ja" ? "監査ログ API 連携予定" : "Audit API Planned"}
           </Badge>
@@ -30,10 +30,10 @@ export function TeamActivityTab() {
       </div>
 
       {/* Filter toolbar */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative w-64">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="relative w-72">
           <Search
-            className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400"
+            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-neutral-400"
             strokeWidth={1.75}
           />
           <Input
@@ -42,7 +42,7 @@ export function TeamActivityTab() {
             placeholder={
               locale === "ja" ? "実行者・対象リソースで絞り込み..." : "Filter by actor or target..."
             }
-            className="h-8 rounded-md border-zinc-200 bg-white pl-8 text-xs"
+            className="h-9 rounded border-neutral-300 bg-white pl-9 text-sm"
           />
         </div>
 
@@ -50,7 +50,7 @@ export function TeamActivityTab() {
           aria-label={locale === "ja" ? "操作種別フィルタ" : "Action filter"}
           value={actionFilter}
           onChange={(event) => setActionFilter(event.target.value)}
-          className="h-8 rounded-md border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 outline-none focus:border-blue-600"
+          className="h-9 rounded border border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-800 outline-none focus:border-[#0a4c95]"
         >
           <option value="all">{locale === "ja" ? "すべての操作" : "All actions"}</option>
           <option value="member">{locale === "ja" ? "メンバー・権限" : "Members & Roles"}</option>
@@ -60,23 +60,23 @@ export function TeamActivityTab() {
       </div>
 
       {/* Audit log table */}
-      <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-white">
-        <table className="w-full border-collapse text-left text-[13px]">
-          <thead className="border-b border-zinc-200 bg-zinc-50 text-[11px] font-medium tracking-wide text-zinc-500 uppercase">
+      <div className="overflow-x-auto rounded border border-neutral-200 bg-white">
+        <table className="w-full border-collapse text-left text-sm">
+          <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold tracking-wider text-neutral-600 uppercase">
             <tr>
-              <th className="w-44 px-4 py-2.5">
+              <th className="w-48 px-5 py-3">
                 {locale === "ja" ? "日時" : "Timestamp"}
               </th>
-              <th className="px-3 py-2.5">
+              <th className="px-4 py-3">
                 {locale === "ja" ? "実行者" : "Actor"}
               </th>
-              <th className="px-3 py-2.5">
+              <th className="px-4 py-3">
                 {locale === "ja" ? "操作" : "Action"}
               </th>
-              <th className="px-3 py-2.5">
+              <th className="px-4 py-3">
                 {locale === "ja" ? "対象" : "Target"}
               </th>
-              <th className="px-4 py-2.5">
+              <th className="px-5 py-3">
                 {locale === "ja" ? "詳細" : "Details"}
               </th>
             </tr>
@@ -84,16 +84,14 @@ export function TeamActivityTab() {
           <tbody>
             <tr>
               <td colSpan={5} className="px-6 py-14 text-center">
-                <div className="mx-auto flex max-w-sm flex-col items-center">
-                  <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50">
-                    <Activity className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
-                  </div>
-                  <p className="text-sm font-medium text-zinc-900">
+                <div className="mx-auto flex max-w-md flex-col items-center">
+                  <Activity className="mb-3 h-6 w-6 text-neutral-400" strokeWidth={1.75} />
+                  <p className="text-base font-semibold text-neutral-950">
                     {locale === "ja"
                       ? "記録された監査ログはありません"
                       : "No activity records yet"}
                   </p>
-                  <p className="mt-1 font-mono text-xs text-zinc-500 tabular-nums">
+                  <p className="mt-1.5 font-mono text-xs text-neutral-500 tabular-nums">
                     {locale === "ja"
                       ? "YYYY-MM-DD HH:MM:SS 形式でチーム内の操作履歴がここに表示されます。"
                       : "Team audit events will appear here with monospace UTC/local timestamps."}

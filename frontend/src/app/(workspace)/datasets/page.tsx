@@ -204,29 +204,29 @@ export default function DatasetsPage() {
 
   return (
     <div className="flex h-full flex-col">
-      {/* Compact page header & action toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 bg-white px-5 py-3.5">
+      {/* High-contrast page header & action toolbar */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-neutral-200 bg-white px-6 py-5 sm:px-8">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="text-sm font-semibold tracking-tight text-zinc-900">{h.title}</h1>
-            <span className="rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600 tabular-nums">
+          <div className="flex items-baseline gap-3">
+            <h1 className="text-2xl font-bold tracking-tight text-neutral-950">{h.title}</h1>
+            <span className="font-mono text-sm font-semibold text-neutral-500 tabular-nums">
               {formatMessage(h.datasetCount, { count: datasets.length })}
             </span>
           </div>
-          <p className="mt-0.5 text-xs text-zinc-500">{h.subtitle}</p>
+          <p className="mt-1 text-sm text-neutral-600">{h.subtitle}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-56 sm:w-64">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative w-60 sm:w-72">
             <Search
-              className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400"
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-neutral-400"
               strokeWidth={1.75}
             />
             <Input
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={h.searchPlaceholder}
-              className="h-8 rounded-md border-zinc-200 bg-zinc-50 pl-8 text-xs text-zinc-900 placeholder:text-zinc-400 focus-visible:bg-white"
+              className="h-9 rounded border-neutral-300 bg-white pl-9 text-sm text-neutral-950 placeholder:text-neutral-400 focus-visible:border-[#0a4c95]"
             />
           </div>
 
@@ -237,10 +237,10 @@ export default function DatasetsPage() {
               size="sm"
               disabled={isScanning || !selectedTeamId}
               onClick={() => void handleRescan()}
-              className="h-8 gap-1.5 rounded-md border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+              className="h-9 gap-2 rounded border-neutral-300 bg-white px-3.5 text-sm font-medium text-neutral-800 hover:bg-neutral-50"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isScanning ? "animate-spin" : ""}`}
+                className={`h-4 w-4 ${isScanning ? "animate-spin" : ""}`}
                 strokeWidth={1.75}
               />
               <span>{isScanning ? h.rescanningButton : h.rescanButton}</span>
@@ -253,9 +253,9 @@ export default function DatasetsPage() {
               size="sm"
               disabled={!selectedTeamId}
               onClick={() => setImportModalOpen(true)}
-              className="h-8 gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-medium text-white hover:bg-blue-700"
+              className="h-9 gap-2 rounded bg-[#0a4c95] px-4 text-sm font-medium text-white hover:bg-[#083c78]"
             >
-              <FolderInput className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <FolderInput className="h-4 w-4" strokeWidth={1.75} />
               <span>{h.importButton}</span>
             </Button>
           )}
@@ -300,74 +300,74 @@ export default function DatasetsPage() {
             <p className="mt-1 text-xs text-zinc-500">{h.noMatchDescription}</p>
           </div>
         ) : (
-          <table className="w-full border-collapse text-left text-[13px]">
-            <thead className="sticky top-0 z-10 border-b border-zinc-200 bg-zinc-50 text-[11px] font-medium tracking-wide text-zinc-500 uppercase">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead className="sticky top-0 z-10 border-b border-neutral-200 bg-neutral-50 text-xs font-semibold tracking-wider text-neutral-600 uppercase">
               <tr>
-                <th className="px-5 py-2">
+                <th className="px-6 py-3 sm:px-8">
                   <button
                     type="button"
                     onClick={() => handleSort("name")}
-                    className="inline-flex items-center gap-1 hover:text-zinc-900"
+                    className="inline-flex items-center gap-1 hover:text-neutral-950"
                   >
                     <span>{h.colName}</span>
                     {renderSortIcon("name")}
                   </button>
                 </th>
-                <th className="px-3 py-2">
+                <th className="px-4 py-3">
                   <button
                     type="button"
                     onClick={() => handleSort("robot_type")}
-                    className="inline-flex items-center gap-1 hover:text-zinc-900"
+                    className="inline-flex items-center gap-1 hover:text-neutral-950"
                   >
                     <span>{h.colRobot}</span>
                     {renderSortIcon("robot_type")}
                   </button>
                 </th>
-                <th className="px-3 py-2 text-right">
+                <th className="px-4 py-3 text-right">
                   <button
                     type="button"
                     onClick={() => handleSort("active_episodes")}
-                    className="inline-flex items-center justify-end gap-1 hover:text-zinc-900"
+                    className="inline-flex items-center justify-end gap-1 hover:text-neutral-950"
                   >
                     <span>{h.colEpisodes}</span>
                     {renderSortIcon("active_episodes")}
                   </button>
                 </th>
-                <th className="px-3 py-2 text-right">
+                <th className="px-4 py-3 text-right">
                   <button
                     type="button"
                     onClick={() => handleSort("total_frames")}
-                    className="inline-flex items-center justify-end gap-1 hover:text-zinc-900"
+                    className="inline-flex items-center justify-end gap-1 hover:text-neutral-950"
                   >
                     <span>{h.colFrames}</span>
                     {renderSortIcon("total_frames")}
                   </button>
                 </th>
-                <th className="px-3 py-2 text-right">
+                <th className="px-4 py-3 text-right">
                   <button
                     type="button"
                     onClick={() => handleSort("fps")}
-                    className="inline-flex items-center justify-end gap-1 hover:text-zinc-900"
+                    className="inline-flex items-center justify-end gap-1 hover:text-neutral-950"
                   >
                     <span>{h.colFps}</span>
                     {renderSortIcon("fps")}
                   </button>
                 </th>
-                <th className="hidden px-3 py-2 lg:table-cell">{h.colCameras}</th>
-                <th className="hidden px-3 py-2 xl:table-cell">
+                <th className="hidden px-4 py-3 lg:table-cell">{h.colCameras}</th>
+                <th className="hidden px-4 py-3 xl:table-cell">
                   <button
                     type="button"
                     onClick={() => handleSort("updated_at")}
-                    className="inline-flex items-center gap-1 hover:text-zinc-900"
+                    className="inline-flex items-center gap-1 hover:text-neutral-950"
                   >
                     <span>{h.colUpdated}</span>
                     {renderSortIcon("updated_at")}
                   </button>
                 </th>
-                <th className="px-5 py-2 text-right">{h.colActions}</th>
+                <th className="px-6 py-3 text-right sm:px-8">{h.colActions}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100 bg-white">
+            <tbody className="divide-y divide-neutral-200 bg-white">
               {filteredAndSorted.map((ds) => {
                 const displayName = ds.name || ds.id;
                 const isDeleting = deletingDatasetId === ds.id;
@@ -375,74 +375,74 @@ export default function DatasetsPage() {
                   <tr
                     key={ds.id}
                     onClick={() => openDatasetStudio(ds.id, ds.team_id)}
-                    className="group cursor-pointer transition-colors duration-100 hover:bg-zinc-50"
+                    className="group cursor-pointer transition-colors duration-100 hover:bg-neutral-50"
                   >
-                    <td className="px-5 py-2.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-zinc-900 group-hover:text-blue-600">
+                    <td className="px-6 py-3.5 sm:px-8">
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-[15px] font-semibold text-neutral-950 group-hover:text-[#0a4c95]">
                           {displayName}
                         </span>
-                        <span className="rounded-sm border border-zinc-200 bg-zinc-50 px-1 py-0 font-mono text-[10px] text-zinc-500">
+                        <span className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-neutral-600">
                           {ds.codebase_version}
                         </span>
                       </div>
                     </td>
-                    <td className="px-3 py-2.5 font-mono text-xs text-zinc-600">
+                    <td className="px-4 py-3.5 font-mono text-[13px] text-neutral-700">
                       {ds.robot_type || "—"}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono text-xs text-zinc-800 tabular-nums">
+                    <td className="px-4 py-3.5 text-right font-mono text-sm font-semibold text-neutral-950 tabular-nums">
                       <span>{ds.active_episodes.toLocaleString()}</span>
                       {ds.deleted_episodes > 0 && (
-                        <span className="ml-1.5 text-[11px] text-zinc-400">
+                        <span className="ml-1.5 text-xs font-normal text-neutral-500">
                           ({formatMessage(h.deletedTag, { count: ds.deleted_episodes })})
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono text-xs text-zinc-700 tabular-nums">
+                    <td className="px-4 py-3.5 text-right font-mono text-[13px] text-neutral-800 tabular-nums">
                       {ds.total_frames.toLocaleString()}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono text-xs text-zinc-700 tabular-nums">
+                    <td className="px-4 py-3.5 text-right font-mono text-[13px] text-neutral-800 tabular-nums">
                       {ds.fps}
                     </td>
-                    <td className="hidden px-3 py-2.5 lg:table-cell">
-                      <div className="flex flex-wrap items-center gap-1">
+                    <td className="hidden px-4 py-3.5 lg:table-cell">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {ds.cameras.length === 0 ? (
-                          <span className="text-xs text-zinc-400">—</span>
+                          <span className="text-xs text-neutral-400">—</span>
                         ) : (
                           ds.cameras.slice(0, 3).map((cam) => (
                             <span
                               key={cam.key}
-                              className="inline-flex items-center gap-1 rounded-sm border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600"
+                              className="inline-flex items-center gap-1 rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-xs text-neutral-700"
                             >
-                              <Camera className="h-3 w-3 text-zinc-400" strokeWidth={1.75} />
+                              <Camera className="h-3.5 w-3.5 text-neutral-400" strokeWidth={1.75} />
                               <span>{cam.label}</span>
                             </span>
                           ))
                         )}
                         {ds.cameras.length > 3 && (
-                          <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                          <span className="font-mono text-xs text-neutral-500 tabular-nums">
                             +{ds.cameras.length - 3}
                           </span>
                         )}
                       </div>
                     </td>
-                    <td className="hidden px-3 py-2.5 font-mono text-xs text-zinc-500 tabular-nums xl:table-cell">
+                    <td className="hidden px-4 py-3.5 font-mono text-[13px] text-neutral-600 tabular-nums xl:table-cell">
                       {formatShortTimestamp(ds.updated_at)}
                     </td>
                     <td
-                      className="px-5 py-2.5 text-right"
+                      className="px-6 py-3.5 text-right sm:px-8"
                       onClick={(event) => event.stopPropagation()}
                     >
-                      <div className="inline-flex items-center justify-end gap-1">
+                      <div className="inline-flex items-center justify-end gap-1.5">
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
                           onClick={() => openDatasetStudio(ds.id, ds.team_id)}
-                          className="h-7 gap-1 rounded-md border-zinc-200 bg-white px-2 text-xs text-zinc-700 hover:bg-zinc-100"
+                          className="h-8 gap-1.5 rounded border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-800 hover:border-neutral-400 hover:bg-neutral-50"
                         >
                           <span>{h.openStudio}</span>
-                          <ExternalLink className="h-3 w-3 text-zinc-400" strokeWidth={1.75} />
+                          <ExternalLink className="h-3.5 w-3.5 text-neutral-500" strokeWidth={1.75} />
                         </Button>
 
                         {canDelete && (
