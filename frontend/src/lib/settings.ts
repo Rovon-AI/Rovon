@@ -39,7 +39,7 @@ function isValidThemeMode(value: unknown): value is ThemeMode {
   return value === "system" || value === "light" || value === "dark";
 }
 
-function parseStoredSettings(raw: string | null): TickLabSettings {
+export function parseStoredSettings(raw: string | null): TickLabSettings {
   if (!raw) {
     return DEFAULT_TICKLAB_SETTINGS;
   }
@@ -89,7 +89,7 @@ function parseStoredSettings(raw: string | null): TickLabSettings {
  * Why: React 19 `useSyncExternalStore` requires `getSnapshot` to return the same object
  * reference when underlying storage has not changed, otherwise it triggers a render loop.
  */
-function getClientSettingsSnapshot(): TickLabSettings {
+export function getClientSettingsSnapshot(): TickLabSettings {
   if (typeof window === "undefined") {
     return DEFAULT_TICKLAB_SETTINGS;
   }
@@ -146,6 +146,17 @@ function writeSettings(next: TickLabSettings): void {
   settingsListeners.forEach((listener) => listener());
 }
 
+export function updateTickLabSetting<K extends keyof TickLabSettings>(
+  key: K,
+  value: TickLabSettings[K],
+): void {
+  const current = getClientSettingsSnapshot();
+  if (current[key] === value) {
+    return;
+  }
+  writeSettings({ ...current, [key]: value });
+}
+
 export function useTickLabSettings() {
   const settings = useSyncExternalStore(
     subscribeSettings,
@@ -155,11 +166,7 @@ export function useTickLabSettings() {
 
   const updateSetting = useCallback(
     <K extends keyof TickLabSettings>(key: K, value: TickLabSettings[K]) => {
-      const current = getClientSettingsSnapshot();
-      if (current[key] === value) {
-        return;
-      }
-      writeSettings({ ...current, [key]: value });
+      updateTickLabSetting(key, value);
     },
     [],
   );

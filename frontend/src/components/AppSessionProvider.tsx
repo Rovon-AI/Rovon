@@ -87,7 +87,12 @@ export function sanitizeNextPath(raw: string | null | undefined): string {
     return "/home";
   }
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/login")) {
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/\\") ||
+    trimmed.startsWith("/login")
+  ) {
     return "/home";
   }
   return trimmed;

@@ -21,6 +21,8 @@ backend/.venv/
 frontend/node_modules/
 frontend/.next/
 frontend/out/
+frontend/playwright-report/
+frontend/test-results/
 *.tsbuildinfo
 npm-debug.log*
 

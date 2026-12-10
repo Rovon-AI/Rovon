@@ -225,7 +225,8 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture guidelines and contrib
 
 ```bash
 cd backend && uv run python -m unittest discover -s tests
-cd frontend && npx tsc --noEmit && npm run build
+cd frontend && npx tsc --noEmit && npm run test && npm run build
+cd frontend && npm run test:e2e
 ```
 
 ---
