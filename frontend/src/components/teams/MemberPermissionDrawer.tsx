@@ -179,22 +179,22 @@ export function MemberPermissionDrawer({
         className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-zinc-200 bg-white shadow-lg"
       >
         {/* Drawer header */}
-        <div className="flex items-start justify-between gap-3 border-b border-zinc-200 px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-neutral-200 px-6 py-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <Shield className="h-4 w-4 text-blue-600" strokeWidth={1.75} />
-              <h2 className="text-sm font-semibold text-zinc-900">
+              <Shield className="h-4 w-4 text-[#0a4c95]" strokeWidth={1.75} />
+              <h2 className="text-base font-bold text-neutral-950">
                 {locale === "ja" ? "個別権限の設定" : "Permission Details"}
               </h2>
             </div>
-            <div className="mt-1 flex items-center gap-2">
-              <span className="truncate text-sm font-medium text-zinc-800">
+            <div className="mt-1.5 flex items-center gap-2">
+              <span className="truncate text-sm font-semibold text-neutral-900">
                 {member.display_name}
               </span>
-              <span className="font-mono text-xs text-zinc-500">@{member.username}</span>
+              <span className="font-mono text-xs text-neutral-500">@{member.username}</span>
               <Badge
                 variant="outline"
-                className="rounded-md border-zinc-200 bg-zinc-50 px-1.5 py-0 text-[11px] text-zinc-600"
+                className="rounded border-neutral-300 bg-neutral-50 px-2 py-0.5 text-xs font-semibold text-neutral-700"
               >
                 {roleLabel(member.role)}
               </Badge>
@@ -251,20 +251,20 @@ export function MemberPermissionDrawer({
             <div className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">
               {t.customPermissionsLabel}
             </div>
-            <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-white">
+            <div className="divide-y divide-neutral-200 rounded border border-neutral-200 bg-white">
               {OVERRIDABLE_PERMISSION_KEYS.map((key) => {
                 const checked = isTargetOwner ? true : flagsDraft[key];
                 const info = permLabels[key];
                 return (
                   <label
                     key={key}
-                    className={`flex items-start justify-between gap-4 px-3.5 py-3 ${
-                      canEditTarget ? "cursor-pointer hover:bg-zinc-50/70" : "opacity-75"
+                    className={`flex items-start justify-between gap-4 px-4 py-3.5 ${
+                      canEditTarget ? "cursor-pointer hover:bg-neutral-50" : "opacity-75"
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="text-[13px] font-medium text-zinc-900">{info.title}</div>
-                      <p className="mt-0.5 text-xs leading-relaxed text-zinc-500">{info.desc}</p>
+                      <div className="text-sm font-semibold text-neutral-950">{info.title}</div>
+                      <p className="mt-0.5 text-xs leading-relaxed text-neutral-600">{info.desc}</p>
                     </div>
                     <Switch
                       checked={checked}
@@ -282,14 +282,14 @@ export function MemberPermissionDrawer({
         </div>
 
         {/* Drawer footer */}
-        <div className="flex items-center justify-end gap-2 border-t border-zinc-200 bg-zinc-50 px-5 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-neutral-200 bg-neutral-50 px-6 py-3.5">
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={onClose}
             disabled={isSaving}
-            className="h-8 rounded-md border-zinc-200 bg-white px-3 text-xs text-zinc-700"
+            className="h-9 rounded border-neutral-300 bg-white px-3.5 text-sm font-medium text-neutral-800"
           >
             {t.cancel}
           </Button>
@@ -299,7 +299,7 @@ export function MemberPermissionDrawer({
               size="sm"
               disabled={isSaving}
               onClick={() => void handleSubmit()}
-              className="h-8 gap-1.5 rounded-md bg-blue-600 px-3.5 text-xs font-medium text-white hover:bg-blue-700"
+              className="h-9 gap-1.5 rounded bg-[#0a4c95] px-4 text-sm font-medium text-white hover:bg-[#083c78]"
             >
               {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />}
               <span>{t.savePermissions}</span>
