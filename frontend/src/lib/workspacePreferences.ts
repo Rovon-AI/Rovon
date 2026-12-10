@@ -16,7 +16,7 @@ const tutorialListeners = new Set<() => void>();
 let cachedTutorialRaw: string | null | undefined;
 let cachedTutorialDismissed = false;
 
-function getClientTutorialSnapshot(): boolean {
+export function getClientTutorialSnapshot(): boolean {
   if (typeof window === "undefined") {
     return false;
   }

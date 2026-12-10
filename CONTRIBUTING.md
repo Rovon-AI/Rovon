@@ -47,10 +47,16 @@ cd backend && uv run python -m unittest discover -s tests
 
 Tests run against PostgreSQL and isolate each test case inside a rolled-back outer transaction (`SAVEPOINT` per HTTP request).
 
-### Frontend Type Check & Production Build
+### Frontend Type Check, Unit Tests, E2E & Production Build
 
 ```bash
-cd frontend && npx tsc --noEmit && npm run build
+cd frontend && npx tsc --noEmit && npm run test && npm run build
+```
+
+To run the Playwright smoke E2E suite (install Chromium once via `npx playwright install chromium`):
+
+```bash
+cd frontend && npm run test:e2e
 ```
 
 ---
@@ -64,6 +70,6 @@ By submitting a Pull Request or Contribution to **TickLab**, you agree that your
 ## Pull Request Checklist
 
 - [ ] Backend unit/integration tests pass without leaving test artifacts behind.
-- [ ] Frontend passes `npx tsc --noEmit` and `npm run build` with zero errors.
+- [ ] Frontend passes `npx tsc --noEmit`, `npm run test`, `npm run build`, and `npm run test:e2e` with zero errors.
 - [ ] Any user-facing changes (setup, environment variables, shortcuts, or UI primitives) are updated in both `README.md` and `README.ja.md`.
 - [ ] Temporary files, local datasets (`data/datasets/`), and `.env` are not committed.
