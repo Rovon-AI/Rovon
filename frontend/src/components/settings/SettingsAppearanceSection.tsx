@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, Globe, Monitor, Moon, Sun } from "lucide-react";
+import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { SUPPORTED_LOCALES, useLocale } from "@/lib/i18n";
 import { useTickLabSettings, type ThemeMode } from "@/lib/settings";
 
@@ -91,6 +92,7 @@ export function SettingsAppearanceSection() {
                     <span className="inline-flex items-center gap-1.5 text-sm font-bold text-neutral-950">
                       <Icon className="h-4 w-4 text-neutral-600" strokeWidth={1.75} />
                       <span>{option.title}</span>
+                      {option.mode !== "light" && <UnimplementedBadge compact />}
                     </span>
                     {selected && (
                       <Check className="h-4 w-4 text-[#0a4c95]" strokeWidth={2.25} />

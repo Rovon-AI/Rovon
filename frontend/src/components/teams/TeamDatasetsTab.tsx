@@ -23,6 +23,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { useLocale } from "@/lib/i18n";
 import type {
   DatasetSummary,
@@ -278,10 +279,16 @@ export function TeamDatasetsTab({
                   {locale === "ja" ? "データセット名" : "Dataset"}
                 </th>
                 <th className="px-3 py-3 text-right">
-                  {locale === "ja" ? "ディスク使用量" : "Disk Size"}
+                  <span className="inline-flex items-center justify-end gap-1.5">
+                    <span>{locale === "ja" ? "ディスク使用量" : "Disk Size"}</span>
+                    <UnimplementedBadge compact className="normal-case tracking-normal" />
+                  </span>
                 </th>
                 <th className="px-3 py-3">
-                  {locale === "ja" ? "取り込み元" : "Source"}
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>{locale === "ja" ? "取り込み元" : "Source"}</span>
+                    <UnimplementedBadge compact className="normal-case tracking-normal" />
+                  </span>
                 </th>
                 <th className="px-3 py-3">
                   {locale === "ja" ? "レビュー状態" : "Review Status"}

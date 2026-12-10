@@ -8,6 +8,7 @@ import { TeamActivityTab } from "@/components/teams/TeamActivityTab";
 import { TeamDatasetsTab } from "@/components/teams/TeamDatasetsTab";
 import { TeamGeneralTab } from "@/components/teams/TeamGeneralTab";
 import { TeamMembersTab } from "@/components/teams/TeamMembersTab";
+import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -193,9 +194,10 @@ export default function TeamDetailPage() {
             </TabsTrigger>
             <TabsTrigger
               value="activity"
-              className="h-11 rounded-none border-b-2 border-transparent px-1 text-sm font-semibold text-neutral-500 shadow-none data-[active]:border-[#0a4c95] data-[active]:bg-transparent data-[active]:text-neutral-950 data-[active]:shadow-none"
+              className="h-11 gap-1.5 rounded-none border-b-2 border-transparent px-1 text-sm font-semibold text-neutral-500 shadow-none data-[active]:border-[#0a4c95] data-[active]:bg-transparent data-[active]:text-neutral-950 data-[active]:shadow-none"
             >
-              Activity
+              <span>Activity</span>
+              <UnimplementedBadge compact />
             </TabsTrigger>
             <TabsTrigger
               value="general"

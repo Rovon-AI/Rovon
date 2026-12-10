@@ -2,6 +2,7 @@
 
 import { HardDrive, LogOut, MonitorSmartphone, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
 import { useLocale } from "@/lib/i18n";
 import type { AuthSession } from "@/types/ticklab";
@@ -105,10 +106,13 @@ export function SettingsSessionsSection({
         </table>
       </div>
 
-      <div className="rounded border border-neutral-200 bg-neutral-50 px-4 py-3 text-xs text-neutral-600">
-        {isJa
-          ? "他端末のセッション一覧表示および個別強制ログアウト（Revoke）API は次期フェーズで接続予定です。"
-          : "Listing other active devices and remote session revocation APIs will be wired in the next phase."}
+      <div className="flex flex-wrap items-center gap-2 rounded border border-neutral-200 bg-neutral-50 px-4 py-3 text-xs text-neutral-600">
+        <UnimplementedBadge compact />
+        <span>
+          {isJa
+            ? "他端末のセッション一覧表示および個別強制ログアウト（Revoke）API は次期フェーズで接続予定です。"
+            : "Listing other active devices and remote session revocation APIs will be wired in the next phase."}
+        </span>
       </div>
     </div>
   );
@@ -122,9 +126,12 @@ export function SettingsStorageSection() {
   return (
     <div className="space-y-6">
       <div className="border-b border-neutral-200 pb-3">
-        <h2 className="text-xl font-bold tracking-tight text-neutral-950">
-          {isJa ? "ストレージとキャッシュ" : "Storage & Cache"}
-        </h2>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 className="text-xl font-bold tracking-tight text-neutral-950">
+            {isJa ? "ストレージとキャッシュ" : "Storage & Cache"}
+          </h2>
+          <UnimplementedBadge />
+        </div>
         <p className="mt-1 text-sm text-neutral-600">
           {isJa
             ? "データセット格納ボリュームの空き容量と、遅延生成されるプレビューキャッシュを管理します。"
@@ -146,9 +153,7 @@ export function SettingsStorageSection() {
               </p>
             </div>
           </div>
-          <span className="rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-xs font-semibold text-neutral-600">
-            {isJa ? "API 連携予定" : "API Planned"}
-          </span>
+          <UnimplementedBadge />
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-4 border-t border-neutral-200 pt-4 sm:grid-cols-3">
@@ -201,6 +206,7 @@ export function SettingsStorageSection() {
         >
           <Trash2 className="h-4 w-4 text-neutral-600" strokeWidth={1.75} />
           <span>Clear cache</span>
+          <UnimplementedBadge compact />
         </Button>
       </div>
 
