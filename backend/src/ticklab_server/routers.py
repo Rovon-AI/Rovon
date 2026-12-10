@@ -267,7 +267,7 @@ def post_scan(
     db: Session = Depends(get_db),
 ) -> ScanResult:
     """Scan local datasets directory and synchronize PostgreSQL index."""
-    target_ctx = resolve_import_target_team(db, current_user, team_id)
+    target_ctx = resolve_import_target_team(db, current_user, team_id, prefer_default=True)
     result = scan_datasets(
         session=db,
         default_team_id=target_ctx.team.id,

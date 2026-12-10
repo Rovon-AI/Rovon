@@ -668,6 +668,11 @@ def _ensure_team_schema_migrations(conn: Any, inspector: Any) -> None:
             )
 
     if inspector.has_table("users"):
+        auto_join_raw = os.getenv("TICKLAB_DEFAULT_TEAM_AUTO_JOIN", "")
+        auto_join_enabled = auto_join_raw.strip().lower() in ("1", "true", "yes", "on")
+        initial_owner_raw = os.getenv("TICKLAB_INITIAL_OWNER_USERNAME", "").strip().lower()
+        initial_owner = initial_owner_raw or None
+
         has_default_owner = (
             conn.execute(
                 text(
@@ -727,20 +732,30 @@ def _ensure_team_schema_migrations(conn: Any, inspector: Any) -> None:
                 {"tid": personal_id, "uid": user_id, "now": now},
             )
 
-            if personal_created:
-                default_role = "owner" if not has_default_owner else "editor"
+            if initial_owner is not None and uname_norm == initial_owner and not has_default_owner:
                 conn.execute(
                     text(
                         """
                         INSERT INTO team_members (team_id, user_id, role, permissions_json, joined_at)
-                        VALUES (:tid, :uid, :role, NULL, :now)
+                        VALUES (:tid, :uid, 'owner', NULL, :now)
+                        ON CONFLICT (team_id, user_id) DO UPDATE
+                        SET role = 'owner', permissions_json = NULL
+                        """
+                    ),
+                    {"tid": default_team_id, "uid": user_id, "now": now},
+                )
+                has_default_owner = True
+            elif personal_created and auto_join_enabled:
+                conn.execute(
+                    text(
+                        """
+                        INSERT INTO team_members (team_id, user_id, role, permissions_json, joined_at)
+                        VALUES (:tid, :uid, 'viewer', NULL, :now)
                         ON CONFLICT (team_id, user_id) DO NOTHING
                         """
                     ),
-                    {"tid": default_team_id, "uid": user_id, "role": default_role, "now": now},
+                    {"tid": default_team_id, "uid": user_id, "now": now},
                 )
-                if default_role == "owner":
-                    has_default_owner = True
 
 
 def _ensure_schema_migrations(engine: Engine) -> None:
