@@ -581,17 +581,8 @@ def get_workspace_bootstrap(
                     selected_team = next((t for t in teams if t.id == str(ds_team_id)), None)
 
             if selected_team is None and teams:
-                default_team = next((t for t in teams if t.is_default), None)
                 personal_team = next((t for t in teams if t.is_personal), None)
-                if default_team is not None and default_team.dataset_count > 0:
-                    selected_team = default_team
-                elif personal_team is not None and personal_team.dataset_count > 0:
-                    selected_team = personal_team
-                else:
-                    selected_team = next(
-                        (t for t in teams if t.dataset_count > 0),
-                        default_team or teams[0],
-                    )
+                selected_team = personal_team or teams[0]
 
             datasets = (
                 list_datasets(session=db, team_id=uuid.UUID(selected_team.id))

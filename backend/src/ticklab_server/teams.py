@@ -40,6 +40,25 @@ from .models import (
 DEFAULT_TEAM_SLUG = "default"
 DEFAULT_TEAM_NAME = "Default"
 PERSONAL_TEAM_NAME = "Personal"
+ENV_DEFAULT_TEAM_AUTO_JOIN = "TICKLAB_DEFAULT_TEAM_AUTO_JOIN"
+ENV_INITIAL_OWNER_USERNAME = "TICKLAB_INITIAL_OWNER_USERNAME"
+
+
+def is_default_team_auto_join_enabled() -> bool:
+    """Return True only when ``TICKLAB_DEFAULT_TEAM_AUTO_JOIN`` is explicitly enabled."""
+    raw = os.getenv(ENV_DEFAULT_TEAM_AUTO_JOIN)
+    if raw is None or not raw.strip():
+        return False
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def get_initial_default_owner_username() -> str | None:
+    """Return normalized ``TICKLAB_INITIAL_OWNER_USERNAME`` if configured."""
+    raw = os.getenv(ENV_INITIAL_OWNER_USERNAME)
+    if raw is None:
+        return None
+    cleaned = raw.strip().lower()
+    return cleaned or None
 
 _SLUG_SANITIZE_RE = re.compile(r"[^a-z0-9-]+")
 _ROLE_SORT_ORDER: dict[str, int] = {
@@ -161,64 +180,160 @@ def ensure_personal_team(db: Session, user: User) -> tuple[Team, bool]:
 
 
 def ensure_user_initial_teams(db: Session, user: User) -> Team:
-    """Create Personal team and grant initial Default team membership for a new user."""
+    """Create Personal team and apply optional opt-in / explicit-owner Default team membership."""
     personal_team, created = ensure_personal_team(db, user)
     default_team = ensure_default_team(db)
-    if created:
-        has_owner = (
-            db.scalar(
-                select(TeamMember.user_id)
-                .where(TeamMember.team_id == default_team.id, TeamMember.role == "owner")
-                .limit(1)
-            )
-            is not None
+    now = datetime.now(UTC)
+
+    initial_owner = get_initial_default_owner_username()
+    if initial_owner is not None and user.username_normalized == initial_owner:
+        existing_owner = db.scalar(
+            select(TeamMember.user_id)
+            .where(TeamMember.team_id == default_team.id, TeamMember.role == "owner")
+            .limit(1)
         )
-        default_role = "owner" if not has_owner else "editor"
+        if existing_owner is None:
+            stmt = (
+                pg_insert(TeamMember)
+                .values(
+                    team_id=default_team.id,
+                    user_id=user.id,
+                    role="owner",
+                    permissions_json=None,
+                    joined_at=now,
+                )
+                .on_conflict_do_update(
+                    index_elements=[TeamMember.team_id, TeamMember.user_id],
+                    set_={"role": "owner", "permissions_json": None},
+                )
+            )
+            db.execute(stmt)
+            db.flush()
+            return personal_team
+
+    if created and is_default_team_auto_join_enabled():
         db.execute(
             pg_insert(TeamMember)
             .values(
                 team_id=default_team.id,
                 user_id=user.id,
-                role=default_role,
+                role="viewer",
                 permissions_json=None,
-                joined_at=datetime.now(UTC),
+                joined_at=now,
             )
             .on_conflict_do_nothing(index_elements=[TeamMember.team_id, TeamMember.user_id])
         )
         db.flush()
+
     return personal_team
+
+
+def assign_default_team_owner(db: Session, username: str) -> TeamDetailResponse:
+    """Explicitly set ``username`` as the owner of the shared Default team.
+
+    Demotes any previous Default team owner to ``admin`` and promotes or adds the
+    target user as ``owner``. Used by the CLI initialization command and admin setup.
+    """
+    cleaned = username.strip()
+    if not cleaned:
+        raise TeamValidationError("Username is required.")
+
+    target_user = db.scalar(
+        select(User).where(
+            User.username_normalized == cleaned.lower(),
+            User.is_active.is_(True),
+        )
+    )
+    if target_user is None:
+        raise TeamNotFoundError(f"User '{username}' not found.")
+
+    default_team = ensure_default_team(db)
+    existing_owners = list(
+        db.scalars(
+            select(TeamMember).where(
+                TeamMember.team_id == default_team.id,
+                TeamMember.role == "owner",
+                TeamMember.user_id != target_user.id,
+            )
+        ).all()
+    )
+    for prior in existing_owners:
+        prior.role = "admin"
+        prior.permissions_json = None
+
+    stmt = (
+        pg_insert(TeamMember)
+        .values(
+            team_id=default_team.id,
+            user_id=target_user.id,
+            role="owner",
+            permissions_json=None,
+            joined_at=datetime.now(UTC),
+        )
+        .on_conflict_do_update(
+            index_elements=[TeamMember.team_id, TeamMember.user_id],
+            set_={"role": "owner", "permissions_json": None},
+        )
+    )
+    db.execute(stmt)
+    db.flush()
+
+    target_member = db.scalar(
+        select(TeamMember).where(
+            TeamMember.team_id == default_team.id,
+            TeamMember.user_id == target_user.id,
+        )
+    )
+    assert target_member is not None
+    auth_ctx = AuthorizedTeamContext(
+        user=target_user,
+        team=default_team,
+        member=target_member,
+        permissions=resolve_member_permissions(target_member.role, target_member.permissions_json),
+    )
+    return get_team_detail(db, auth_ctx)
 
 
 def resolve_import_target_team(
     db: Session,
     user: User,
     requested_team_id: str | None,
+    *,
+    prefer_default: bool = False,
 ) -> AuthorizedTeamContext:
     """Resolve and authorize the destination team for an import or scan operation."""
     if requested_team_id and requested_team_id.strip():
         return authorize_team_access(db, user, requested_team_id.strip(), "can_import")
 
-    default_row = db.execute(
-        select(Team, TeamMember)
-        .join(TeamMember, TeamMember.team_id == Team.id)
-        .where(Team.slug == DEFAULT_TEAM_SLUG, TeamMember.user_id == user.id)
-    ).first()
-    if default_row is not None:
-        team, member = default_row
+    def _find_default() -> AuthorizedTeamContext | None:
+        row = db.execute(
+            select(Team, TeamMember)
+            .join(TeamMember, TeamMember.team_id == Team.id)
+            .where(Team.slug == DEFAULT_TEAM_SLUG, TeamMember.user_id == user.id)
+        ).first()
+        if row is None:
+            return None
+        team, member = row
         perms = resolve_member_permissions(member.role, member.permissions_json)
-        if perms.can_import:
-            return AuthorizedTeamContext(user=user, team=team, member=member, permissions=perms)
+        return AuthorizedTeamContext(user=user, team=team, member=member, permissions=perms) if perms.can_import else None
 
-    personal_row = db.execute(
-        select(Team, TeamMember)
-        .join(TeamMember, TeamMember.team_id == Team.id)
-        .where(Team.is_personal.is_(True), Team.created_by == user.id, TeamMember.user_id == user.id)
-    ).first()
-    if personal_row is not None:
-        team, member = personal_row
+    def _find_personal() -> AuthorizedTeamContext | None:
+        row = db.execute(
+            select(Team, TeamMember)
+            .join(TeamMember, TeamMember.team_id == Team.id)
+            .where(Team.is_personal.is_(True), Team.created_by == user.id, TeamMember.user_id == user.id)
+        ).first()
+        if row is None:
+            return None
+        team, member = row
         perms = resolve_member_permissions(member.role, member.permissions_json)
-        if perms.can_import:
-            return AuthorizedTeamContext(user=user, team=team, member=member, permissions=perms)
+        return AuthorizedTeamContext(user=user, team=team, member=member, permissions=perms) if perms.can_import else None
+
+    candidates = (_find_default, _find_personal) if prefer_default else (_find_personal, _find_default)
+    for finder in candidates:
+        ctx = finder()
+        if ctx is not None:
+            return ctx
 
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

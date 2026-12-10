@@ -11,12 +11,14 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from ticklab_server.auth import reset_rate_limiters
-from ticklab_server.database import Dataset, EditOperation, Team
+from ticklab_server.database import Dataset, EditOperation, Team, TeamMember, User
 from ticklab_server.export_jobs import export_job_manager
 from ticklab_server.scanner import scan_datasets
+from ticklab_server.team_cli import main as team_cli_main
+from ticklab_server.teams import ensure_default_team
 
 try:
     from .pg_test_base import PostgreSQLTransactionTestCase, asgi_request
@@ -80,6 +82,11 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         return ds_id
 
     def test_personal_and_default_team_provisioning_on_register_and_dev_login(self) -> None:
+        default_team = ensure_default_team(self.db)
+        self.db.execute(delete(TeamMember).where(TeamMember.team_id == default_team.id))
+        self.db.execute(delete(User).where(User.username_normalized == "dev"))
+        self.db.flush()
+
         self.authenticate_test_user("Alice01")
         st_teams, _, body_teams = self.request("GET", "/api/teams")
         self.assertEqual(st_teams, 200)
@@ -88,19 +95,24 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         default = [t for t in teams if t["is_default"]]
         self.assertEqual(len(personal), 1)
         self.assertEqual(personal[0]["my_role"], "owner")
-        self.assertEqual(len(default), 1)
-        self.assertIn(default[0]["my_role"], ("owner", "editor"))
+        # Default auto-join is disabled by default so newly registered users start only on Personal
+        self.assertEqual(len(default), 0)
 
-        # Second user gets own Personal team + Default team
+        st_boot, _, body_boot = self.request("GET", "/api/workspace/bootstrap")
+        self.assertEqual(st_boot, 200)
+        boot = json.loads(body_boot)
+        self.assertEqual(boot["selected_team_id"], personal[0]["id"])
+
+        # Second user gets own Personal team only
         _, bob_headers = self.register_extra_user("Bob02")
         st_bob, _, body_bob = self._req_as(bob_headers, "GET", "/api/teams")
         self.assertEqual(st_bob, 200)
         bob_teams = json.loads(body_bob)
-        bob_personal = [t for t in bob_teams if t["is_personal"]]
-        self.assertEqual(len(bob_personal), 1)
-        self.assertNotEqual(bob_personal[0]["id"], personal[0]["id"])
+        self.assertEqual(len(bob_teams), 1)
+        self.assertTrue(bob_teams[0]["is_personal"])
+        self.assertNotEqual(bob_teams[0]["id"], personal[0]["id"])
 
-        # Dev login also provisions a Personal team cleanly
+        # Dev login also provisions only a Personal team by default
         reset_rate_limiters()
         st_dev, hdrs_dev, _ = self.request("POST", "/api/auth/dev-login")
         self.assertEqual(st_dev, 200)
@@ -108,10 +120,86 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         st_dev_teams, _, body_dev_teams = self._req_as(dev_cookie, "GET", "/api/teams")
         self.assertEqual(st_dev_teams, 200)
         dev_teams = json.loads(body_dev_teams)
-        self.assertTrue(any(t["is_personal"] and t["my_role"] == "owner" for t in dev_teams))
+        self.assertEqual(len(dev_teams), 1)
+        self.assertTrue(dev_teams[0]["is_personal"])
+        self.assertEqual(dev_teams[0]["my_role"], "owner")
+
+    def test_default_team_auto_join_opt_in_grants_viewer_only_and_starts_on_personal(self) -> None:
+        default_team = ensure_default_team(self.db)
+        ds_id = self._seed_dataset_in_team(
+            f"default_ds_{uuid.uuid4().hex[:6]}", str(default_team.id)
+        )
+
+        with patch.dict(os.environ, {"TICKLAB_DEFAULT_TEAM_AUTO_JOIN": "true"}):
+            _, user_headers = self.register_extra_user("OptInUser")
+
+        teams = json.loads(self._req_as(user_headers, "GET", "/api/teams")[2])
+        personal = next(t for t in teams if t["is_personal"])
+        default = next(t for t in teams if t["is_default"])
+        self.assertEqual(personal["my_role"], "owner")
+        self.assertEqual(default["my_role"], "viewer")
+        self.assertFalse(default["my_permissions"]["can_edit"])
+
+        # Initial workspace bootstrap must still land on Personal even though Default has datasets
+        boot = json.loads(self._req_as(user_headers, "GET", "/api/workspace/bootstrap")[2])
+        self.assertEqual(boot["selected_team_id"], personal["id"])
+
+        # Viewer in Default can view episodes but cannot edit them
+        eps = json.loads(
+            self._req_as(user_headers, "GET", f"/api/datasets/{ds_id}/episodes")[2]
+        )
+        self.assertEqual(
+            self._req_as(
+                user_headers,
+                "PATCH",
+                f"/api/episodes/{eps[0]['id']}/task",
+                json_body={"task_text": "blocked"},
+            )[0],
+            403,
+        )
+
+    def test_explicit_initial_owner_env_and_cli_assignment(self) -> None:
+        default_team = ensure_default_team(self.db)
+        self.db.execute(delete(TeamMember).where(TeamMember.team_id == default_team.id))
+        self.db.flush()
+        # First-come user NOT matching TICKLAB_INITIAL_OWNER_USERNAME does NOT become Default owner
+        with patch.dict(os.environ, {"TICKLAB_INITIAL_OWNER_USERNAME": "DesignatedAdmin"}):
+            _, other_headers = self.register_extra_user("FirstArriver")
+            other_teams = json.loads(self._req_as(other_headers, "GET", "/api/teams")[2])
+            self.assertFalse(any(t["is_default"] for t in other_teams))
+
+            # Matching user (case-insensitive) becomes Default owner
+            admin_id, admin_headers = self.register_extra_user("designatedadmin")
+            admin_teams = json.loads(self._req_as(admin_headers, "GET", "/api/teams")[2])
+            admin_default = next(t for t in admin_teams if t["is_default"])
+            self.assertEqual(admin_default["my_role"], "owner")
+
+        # Register another user and reassign Default owner via CLI helper
+        second_id, second_headers = self.register_extra_user("NextOwner")
+        with (
+            patch("ticklab_server.team_cli.init_db"),
+            patch("ticklab_server.team_cli.get_session") as mock_get_session,
+        ):
+            mock_get_session.return_value.__enter__.return_value = self.db
+            mock_get_session.return_value.__exit__.return_value = False
+            exit_code = team_cli_main(["set-default-owner", "NextOwner"])
+            self.assertEqual(exit_code, 0)
+            bad_exit = team_cli_main(["set-default-owner", "MissingUser99"])
+            self.assertEqual(bad_exit, 1)
+
+        second_teams = json.loads(self._req_as(second_headers, "GET", "/api/teams")[2])
+        second_default = next(t for t in second_teams if t["is_default"])
+        self.assertEqual(second_default["my_role"], "owner")
+        # Previous owner was demoted to admin
+        prev_member = self.db.get(TeamMember, (default_team.id, uuid.UUID(admin_id)))
+        self.assertIsNotNone(prev_member)
+        assert prev_member is not None
+        self.assertEqual(prev_member.role, "admin")
+        del second_id
 
     def test_team_crud_and_system_team_guards(self) -> None:
         self.authenticate_test_user("OwnerUser")
+        self.assign_default_team_owner()
         teams = json.loads(self.request("GET", "/api/teams")[2])
         personal_id = next(t["id"] for t in teams if t["is_personal"])
         default_id = next(t["id"] for t in teams if t["is_default"])
