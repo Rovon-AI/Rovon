@@ -43,7 +43,7 @@ TickLab/
 ├── docs/images/              # Documentation images
 ├── backend/                  # FastAPI backend, PostgreSQL ORM, and LeRobot I/O
 ├── frontend/                 # Next.js 16 + React 19 frontend UI
-├── scripts/                  # Dummy dataset generator script
+├── scripts/                  # Script
 └── data/datasets/            # Local datasets directory (ignored by Git)
 ```
 
@@ -137,11 +137,10 @@ DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
   DATABASE_URL=postgresql+psycopg://ticklab:your_password@localhost:5432/ticklab
   ```
 
-### 2. Install Backend Dependencies & Generate Dummy Datasets
+### 2. Install Backend Dependencies
 
 ```bash
 uv sync --project backend
-uv run --project backend python scripts/generate_dummy_dataset.py
 ```
 
 This creates two LeRobot v3.0-compliant sample datasets (`so101_sample` and `lekiwi_sample`) under `./data/datasets/`.

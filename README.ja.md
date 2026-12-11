@@ -43,7 +43,7 @@ TickLab/
 ├── docs/images/              # ドキュメント用画像
 ├── backend/                  # FastAPI バックエンド・PostgreSQL ORM・LeRobot I/O
 ├── frontend/                 # Next.js 16 + React 19 フロントエンド UI
-├── scripts/                  # ダミーデータセット生成スクリプト
+├── scripts/                  # スクリプト
 └── data/datasets/            # データセット格納ディレクトリ（Git 管理対象外）
 ```
 
@@ -137,14 +137,11 @@ DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
   DATABASE_URL=postgresql+psycopg://ticklab:your_password@localhost:5432/ticklab
   ```
 
-### 2. Backend 依存パッケージのインストール & ダミーデータ生成
+### 2. Backend 依存パッケージのインストール
 
 ```bash
 uv sync --project backend
-uv run --project backend python scripts/generate_dummy_dataset.py
 ```
-
-実行すると `./data/datasets/` 配下に 2 種類の LeRobot v3.0 準拠サンプルデータセット（`so101_sample`, `lekiwi_sample`）が生成されます。
 
 ### 3. Backend サーバー起動
 

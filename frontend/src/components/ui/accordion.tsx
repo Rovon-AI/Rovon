@@ -25,7 +25,7 @@ function AccordionItem({
   return (
     <AccordionPrimitive.Item
       data-slot="accordion-item"
-      className={cn("border-b border-slate-200 last:border-b-0", className)}
+      className={cn("border-b border-slate-200 last:border-b-0 dark:border-neutral-800", className)}
       {...props}
     />
   )
@@ -41,13 +41,13 @@ function AccordionTrigger({
       <AccordionPrimitive.Trigger
         data-slot="accordion-trigger"
         className={cn(
-          "group/accordion-trigger flex flex-1 cursor-pointer items-center justify-between gap-2 py-2.5 text-left text-xs font-medium text-slate-900 transition-colors outline-none hover:text-blue-700 disabled:pointer-events-none disabled:opacity-50",
+          "group/accordion-trigger flex flex-1 cursor-pointer items-center justify-between gap-2 py-2.5 text-left text-xs font-medium text-slate-900 transition-colors outline-none hover:text-blue-700 disabled:pointer-events-none disabled:opacity-50 dark:text-neutral-100 dark:hover:text-blue-400",
           className
         )}
         {...props}
       >
         {children}
-        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-150 group-data-[panel-open]/accordion-trigger:rotate-180" />
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-150 group-data-[panel-open]/accordion-trigger:rotate-180 dark:text-neutral-500" />
       </AccordionPrimitive.Trigger>
     </AccordionPrimitive.Header>
   )

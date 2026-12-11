@@ -29,9 +29,9 @@ function LoginPageContent() {
 
   if (authStatus === "checking" || authStatus === "authenticated") {
     return (
-      <div className="flex h-dvh w-screen items-center justify-center bg-zinc-50 text-zinc-600">
+      <div className="flex h-dvh w-screen items-center justify-center bg-zinc-50 text-zinc-600 dark:bg-neutral-950 dark:text-neutral-400">
         <div className="flex items-center gap-2 text-xs">
-          <Loader2 className="h-4 w-4 animate-spin text-zinc-400" strokeWidth={1.75} />
+          <Loader2 className="h-4 w-4 animate-spin text-zinc-400 dark:text-neutral-500" strokeWidth={1.75} />
           <span>{messages.status.checkingAuth}</span>
         </div>
       </div>
@@ -66,7 +66,7 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex h-dvh w-screen items-center justify-center bg-zinc-50 text-zinc-500">
+        <div className="flex h-dvh w-screen items-center justify-center bg-zinc-50 text-zinc-500 dark:bg-neutral-950 dark:text-neutral-400">
           <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
         </div>
       }

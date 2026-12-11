@@ -134,18 +134,18 @@ export function TeamDatasetsTab({
     if (ds.active_episodes === 0 && ds.total_episodes > 0) {
       return {
         label: locale === "ja" ? "全削除済み" : "All deleted",
-        tone: "border-zinc-300 bg-zinc-100 text-zinc-600",
+        tone: "border-zinc-300 bg-zinc-100 text-zinc-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400",
       };
     }
     if (ds.deleted_episodes > 0) {
       return {
         label: locale === "ja" ? "キュレーション中" : "In curation",
-        tone: "border-blue-200 bg-blue-50 text-blue-700",
+        tone: "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800/80 dark:bg-blue-950/60 dark:text-blue-300",
       };
     }
     return {
       label: locale === "ja" ? "未整理" : "Unreviewed",
-      tone: "border-zinc-200 bg-zinc-50 text-zinc-600",
+      tone: "border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400",
     };
   };
 
@@ -153,9 +153,9 @@ export function TeamDatasetsTab({
     <div className="space-y-4">
       {/* Bulk action toolbar */}
       {canBulkAct && datasets.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-neutral-200 bg-neutral-50 px-4 py-3">
-          <div className="flex items-center gap-2 text-sm text-neutral-700">
-            <span className="font-mono font-bold text-neutral-950 tabular-nums">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-neutral-200 bg-neutral-50 px-4 py-3 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300">
+            <span className="font-mono font-bold text-neutral-950 tabular-nums dark:text-neutral-50">
               {selectedIds.length}
             </span>
             <span>
@@ -167,7 +167,7 @@ export function TeamDatasetsTab({
               <button
                 type="button"
                 onClick={() => setSelectedIds([])}
-                className="ml-1 text-sm font-semibold text-[#0a4c95] hover:underline"
+                className="ml-1 text-sm font-semibold text-[#0a4c95] hover:underline dark:text-blue-400"
               >
                 {locale === "ja" ? "選択解除" : "Clear"}
               </button>
@@ -182,7 +182,7 @@ export function TeamDatasetsTab({
                   value={targetTeamId}
                   disabled={isBusy || selectedIds.length === 0}
                   onChange={(event) => setTargetTeamId(event.target.value)}
-                  className="h-9 max-w-[200px] rounded border border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-900 outline-none focus:border-[#0a4c95] disabled:opacity-50"
+                  className="h-9 max-w-[200px] rounded border border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-900 outline-none focus:border-[#0a4c95] disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:focus:border-blue-500"
                 >
                   {destinationTeams.map((dest) => (
                     <option key={dest.id} value={dest.id}>
@@ -196,12 +196,12 @@ export function TeamDatasetsTab({
                   size="sm"
                   disabled={isBusy || selectedIds.length === 0 || !targetTeamId}
                   onClick={() => void handleMove()}
-                  className="h-9 gap-1.5 rounded border-neutral-300 bg-white px-3.5 text-sm font-medium text-neutral-800 hover:bg-neutral-100"
+                  className="h-9 gap-1.5 rounded border-neutral-300 bg-white px-3.5 text-sm font-medium text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-800"
                 >
                   {isBusy ? (
                     <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
                   ) : (
-                    <ArrowRightLeft className="h-4 w-4 text-neutral-500" strokeWidth={1.75} />
+                    <ArrowRightLeft className="h-4 w-4 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
                   )}
                   <span>{locale === "ja" ? "一括移動" : "Move Selected"}</span>
                 </Button>
@@ -217,7 +217,7 @@ export function TeamDatasetsTab({
                       variant="outline"
                       size="sm"
                       disabled={isBusy || selectedIds.length === 0}
-                      className="h-9 gap-1.5 rounded border-rose-300 bg-white px-3.5 text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      className="h-9 gap-1.5 rounded border-rose-300 bg-white px-3.5 text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:bg-neutral-950 dark:text-rose-400 dark:hover:bg-rose-950/60"
                     />
                   }
                 >
@@ -255,16 +255,16 @@ export function TeamDatasetsTab({
 
       {/* Dataset table */}
       {datasets.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-zinc-200 bg-zinc-50/50 py-14 text-center">
-          <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 bg-white">
-            <Database className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
+        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-zinc-200 bg-zinc-50/50 py-14 text-center dark:border-neutral-800 dark:bg-neutral-900/50">
+          <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+            <Database className="h-4 w-4 text-zinc-400 dark:text-neutral-500" strokeWidth={1.75} />
           </div>
-          <p className="text-sm font-medium text-zinc-900">{t.noDatasets}</p>
+          <p className="text-sm font-medium text-zinc-900 dark:text-neutral-100">{t.noDatasets}</p>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded border border-neutral-200 bg-white">
+        <div className="overflow-x-auto rounded border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
           <table className="w-full border-collapse text-left text-sm">
-            <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold tracking-wider text-neutral-600 uppercase">
+            <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold tracking-wider text-neutral-600 uppercase dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
               <tr>
                 {canBulkAct && (
                   <th className="w-10 px-4 py-3">
@@ -301,7 +301,7 @@ export function TeamDatasetsTab({
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-neutral-200">
+            <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
               {datasets.map((ds) => {
                 const displayName = ds.name || ds.id;
                 const checked = selectedIds.includes(ds.id);
@@ -311,7 +311,9 @@ export function TeamDatasetsTab({
                   <tr
                     key={ds.id}
                     className={`transition-colors duration-100 ${
-                      checked ? "bg-blue-50/40" : "hover:bg-neutral-50"
+                      checked
+                        ? "bg-blue-50/40 dark:bg-blue-950/30"
+                        : "hover:bg-neutral-50 dark:hover:bg-neutral-800/60"
                     }`}
                   >
                     {canBulkAct && (
@@ -328,24 +330,24 @@ export function TeamDatasetsTab({
                       <button
                         type="button"
                         onClick={() => router.push(`/datasets/${encodeURIComponent(ds.id)}`)}
-                        className="text-left text-[15px] font-semibold text-neutral-950 hover:text-[#0a4c95]"
+                        className="text-left text-[15px] font-semibold text-neutral-950 hover:text-[#0a4c95] dark:text-neutral-100 dark:hover:text-blue-400"
                       >
                         {displayName}
                       </button>
-                      <div className="mt-0.5 font-mono text-xs text-neutral-500 tabular-nums">
+                      <div className="mt-0.5 font-mono text-xs text-neutral-500 tabular-nums dark:text-neutral-400">
                         {ds.active_episodes.toLocaleString()} ep ·{" "}
                         {ds.total_frames.toLocaleString()} frames · {ds.fps} fps
                       </div>
                     </td>
 
-                    <td className="px-3 py-3.5 text-right font-mono text-[13px] text-neutral-500 tabular-nums">
+                    <td className="px-3 py-3.5 text-right font-mono text-[13px] text-neutral-500 tabular-nums dark:text-neutral-400">
                       —
                     </td>
 
                     <td className="px-3 py-3.5">
                       <Badge
                         variant="outline"
-                        className="rounded border-neutral-300 bg-neutral-50 px-2 py-0.5 font-mono text-xs font-medium text-neutral-700"
+                        className="rounded border-neutral-300 bg-neutral-50 px-2 py-0.5 font-mono text-xs font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
                       >
                         ZIP / Local
                       </Badge>
@@ -360,7 +362,7 @@ export function TeamDatasetsTab({
                       </Badge>
                     </td>
 
-                    <td className="px-3 py-3.5 font-mono text-[13px] text-neutral-700">
+                    <td className="px-3 py-3.5 font-mono text-[13px] text-neutral-700 dark:text-neutral-300">
                       {resolveCreator(ds.created_by)}
                     </td>
 
@@ -370,10 +372,10 @@ export function TeamDatasetsTab({
                         variant="outline"
                         size="sm"
                         onClick={() => router.push(`/datasets/${encodeURIComponent(ds.id)}`)}
-                        className="h-8 gap-1.5 rounded border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-800 hover:bg-neutral-100"
+                        className="h-8 gap-1.5 rounded border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-800"
                       >
                         <span>{messages.home.openStudio}</span>
-                        <ExternalLink className="h-3.5 w-3.5 text-neutral-500" strokeWidth={1.75} />
+                        <ExternalLink className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
                       </Button>
                     </td>
                   </tr>
