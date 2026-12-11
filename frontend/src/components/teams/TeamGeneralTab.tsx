@@ -96,9 +96,9 @@ export function TeamGeneralTab({
   return (
     <div className="max-w-3xl space-y-6">
       {/* Rename team */}
-      <section className="rounded border border-neutral-200 bg-white p-6">
-        <h2 className="text-base font-bold text-neutral-950">{t.renameTeamTitle}</h2>
-        <p className="mt-1 text-sm text-neutral-600">
+      <section className="rounded border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
+        <h2 className="text-base font-bold text-neutral-950 dark:text-neutral-50">{t.renameTeamTitle}</h2>
+        <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
           {isSystemTeam
             ? locale === "ja"
               ? "システム標準の Personal / Default チームは名前を変更できません。"
@@ -114,7 +114,7 @@ export function TeamGeneralTab({
             onChange={(event) => setRenameInput(event.target.value)}
             disabled={isBusy || !canManageTeam}
             maxLength={80}
-            className="h-10 max-w-sm flex-1 rounded border-neutral-300 bg-white text-sm"
+            className="h-10 max-w-sm flex-1 rounded border-neutral-300 bg-white text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
           />
           <Button
             type="submit"
@@ -125,7 +125,7 @@ export function TeamGeneralTab({
               !renameInput.trim() ||
               renameInput.trim() === team.name
             }
-            className="h-10 rounded bg-[#0a4c95] px-4 text-sm font-medium text-white hover:bg-[#083c78]"
+            className="h-10 rounded bg-[#0a4c95] px-4 text-sm font-medium text-white hover:bg-[#083c78] dark:bg-blue-600 dark:hover:bg-blue-500"
           >
             {isBusy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" strokeWidth={1.75} />}
             <span>{t.renameTeamButton}</span>
@@ -134,9 +134,9 @@ export function TeamGeneralTab({
       </section>
 
       {/* Create a new shared team */}
-      <section className="rounded border border-neutral-200 bg-white p-6">
-        <h2 className="text-base font-bold text-neutral-950">{t.createTeamTitle}</h2>
-        <p className="mt-1 text-sm text-neutral-600">
+      <section className="rounded border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
+        <h2 className="text-base font-bold text-neutral-950 dark:text-neutral-50">{t.createTeamTitle}</h2>
+        <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
           {locale === "ja"
             ? "プロジェクトやロボット種別ごとに新しい共有チームを作成できます。作成すると自動的にオーナーとして参加します。"
             : "Create a new shared workspace for a project or robot fleet. You will be assigned as the owner."}
@@ -149,38 +149,38 @@ export function TeamGeneralTab({
             placeholder={t.createTeamPlaceholder}
             disabled={isBusy}
             maxLength={80}
-            className="h-10 max-w-sm flex-1 rounded border-neutral-300 bg-white text-sm"
+            className="h-10 max-w-sm flex-1 rounded border-neutral-300 bg-white text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
           />
           <Button
             type="submit"
             variant="outline"
             size="sm"
             disabled={isBusy || !newTeamInput.trim()}
-            className="h-10 gap-1.5 rounded border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-900 hover:bg-neutral-100"
+            className="h-10 gap-1.5 rounded border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-900 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:hover:bg-neutral-800"
           >
-            <Plus className="h-4 w-4 text-[#0a4c95]" strokeWidth={1.75} />
+            <Plus className="h-4 w-4 text-[#0a4c95] dark:text-blue-400" strokeWidth={1.75} />
             <span>{isBusy ? t.creatingTeam : t.createTeamButton}</span>
           </Button>
         </form>
       </section>
 
       {/* Danger Zone */}
-      <section className="overflow-hidden rounded border border-rose-300 bg-white">
-        <div className="border-b border-rose-200 bg-rose-50 px-6 py-3.5">
-          <h2 className="text-xs font-bold tracking-wider text-rose-900 uppercase">
+      <section className="overflow-hidden rounded border border-rose-300 bg-white dark:border-rose-900/80 dark:bg-neutral-900">
+        <div className="border-b border-rose-200 bg-rose-50 px-6 py-3.5 dark:border-rose-900/80 dark:bg-rose-950/50">
+          <h2 className="text-xs font-bold tracking-wider text-rose-900 uppercase dark:text-rose-300">
             Danger Zone
           </h2>
         </div>
 
-        <div className="divide-y divide-neutral-200">
+        <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
           {/* Transfer ownership */}
           {!team.is_personal && isOwner && (
             <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-5">
               <div className="min-w-0 flex-1">
-                <div className="text-[15px] font-bold text-neutral-950">
+                <div className="text-[15px] font-bold text-neutral-950 dark:text-neutral-50">
                   {t.transferOwnership}
                 </div>
-                <p className="mt-1 text-sm text-neutral-600">
+                <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
                   {transferCandidates.length === 0
                     ? locale === "ja"
                       ? "オーナーを移譲するには、先に他のメンバーを 1 名以上追加してください。"
@@ -197,7 +197,7 @@ export function TeamGeneralTab({
                   value={transferTargetId}
                   disabled={isBusy || transferCandidates.length === 0}
                   onChange={(event) => setTransferTargetId(event.target.value)}
-                  className="h-8 min-w-[160px] rounded-md border border-zinc-200 bg-white px-2.5 text-xs text-zinc-800 outline-none focus:border-blue-600 disabled:opacity-50"
+                  className="h-8 min-w-[160px] rounded-md border border-zinc-200 bg-white px-2.5 text-xs text-zinc-800 outline-none focus:border-blue-600 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:focus:border-blue-500"
                 >
                   {transferCandidates.length === 0 ? (
                     <option value="">—</option>
@@ -218,7 +218,7 @@ export function TeamGeneralTab({
                         variant="outline"
                         size="sm"
                         disabled={isBusy || !transferTargetId}
-                        className="h-8 gap-1.5 rounded-md border-rose-200 bg-white px-3 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                        className="h-8 gap-1.5 rounded-md border-rose-200 bg-white px-3 text-xs font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:bg-neutral-950 dark:text-rose-400 dark:hover:bg-rose-950/60"
                       />
                     }
                   >
@@ -253,8 +253,8 @@ export function TeamGeneralTab({
           {canLeave && (
             <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
               <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-semibold text-zinc-900">{t.leaveTeam}</div>
-                <p className="mt-0.5 text-xs text-zinc-500">
+                <div className="text-[13px] font-semibold text-zinc-900 dark:text-neutral-100">{t.leaveTeam}</div>
+                <p className="mt-0.5 text-xs text-zinc-500 dark:text-neutral-400">
                   {locale === "ja"
                     ? "このチームから退出します。退出後は再度招待されるまでチーム内のデータセットにアクセスできなくなります。"
                     : "Leave this team workspace. You will lose access to its datasets until re-added."}
@@ -269,7 +269,7 @@ export function TeamGeneralTab({
                       variant="outline"
                       size="sm"
                       disabled={isBusy}
-                      className="h-8 gap-1.5 rounded-md border-rose-200 bg-white px-3 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                      className="h-8 gap-1.5 rounded-md border-rose-200 bg-white px-3 text-xs font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:bg-neutral-950 dark:text-rose-400 dark:hover:bg-rose-950/60"
                     />
                   }
                 >
@@ -300,11 +300,11 @@ export function TeamGeneralTab({
           {/* Delete empty team */}
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-semibold text-zinc-900">{t.deleteTeamTitle}</div>
-              <p className="mt-0.5 text-xs text-zinc-500">
+              <div className="text-[13px] font-semibold text-zinc-900 dark:text-neutral-100">{t.deleteTeamTitle}</div>
+              <p className="mt-0.5 text-xs text-zinc-500 dark:text-neutral-400">
                 {t.deleteTeamDescription}
                 {canManageTeam && datasetCount > 0 && (
-                  <span className="ml-1 font-mono text-rose-700 tabular-nums">
+                  <span className="ml-1 font-mono text-rose-700 tabular-nums dark:text-rose-400">
                     ({locale === "ja" ? `現在 ${datasetCount} 件のデータセットあり` : `${datasetCount} datasets remaining`})
                   </span>
                 )}
@@ -319,7 +319,7 @@ export function TeamGeneralTab({
                     variant="outline"
                     size="sm"
                     disabled={isBusy || !canDeleteEmptyTeam}
-                    className="h-8 gap-1.5 rounded-md border-rose-200 bg-white px-3 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                    className="h-8 gap-1.5 rounded-md border-rose-200 bg-white px-3 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:bg-neutral-950 dark:text-rose-400 dark:hover:bg-rose-950/60"
                   />
                 }
               >

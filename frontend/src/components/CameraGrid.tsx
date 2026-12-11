@@ -290,17 +290,17 @@ function CameraVideoTileInner({
 
   return (
     <div
-      className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white"
+      className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-neutral-800 dark:bg-neutral-900"
       style={hasExplicitTileSize ? { width: `${tileWidth}px`, height: `${tileHeight}px` } : undefined}
     >
-      <div className="flex h-7 shrink-0 items-center justify-between border-b border-zinc-200 bg-white px-2.5">
+      <div className="flex h-7 shrink-0 items-center justify-between border-b border-zinc-200 bg-white px-2.5 dark:border-neutral-800 dark:bg-neutral-900">
         <span
           title={cameraInfo.key}
-          className="truncate text-xs font-medium text-zinc-700"
+          className="truncate text-xs font-medium text-zinc-700 dark:text-neutral-200"
         >
           {cameraInfo.label || cameraInfo.key}
         </span>
-        <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-400">
+        <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-400 dark:text-neutral-500">
           {formatResolution(cameraInfo.width, cameraInfo.height)}
         </span>
       </div>
@@ -472,11 +472,11 @@ function CameraGridInner({
   return (
     <div
       ref={panelRef}
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-zinc-50"
+      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-zinc-50 dark:bg-neutral-950"
     >
       {!isLoadingMetadata && isWaitingForSyncBarrier && (
-        <div className="absolute right-2.5 top-2.5 z-20 flex items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700">
-          <Loader2 className="h-3 w-3 animate-spin text-blue-600" />
+        <div className="absolute right-2.5 top-2.5 z-20 flex items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200">
+          <Loader2 className="h-3 w-3 animate-spin text-blue-600 dark:text-blue-400" />
           <span>Syncing clip...</span>
         </div>
       )}
@@ -486,25 +486,25 @@ function CameraGridInner({
           SKELETON_PLACEHOLDER_CAMERAS.map((_, idx) => (
             <div
               key={idx}
-              className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white"
+              className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-neutral-800 dark:bg-neutral-900"
               style={
                 layout
                   ? { width: `${layout.tileWidth}px`, height: `${layout.tileHeight}px` }
                   : undefined
               }
             >
-              <div className="flex h-7 shrink-0 items-center justify-between border-b border-zinc-100 px-2.5">
-                <div className="h-3 w-24 animate-pulse rounded bg-zinc-200" />
-                <div className="h-3 w-14 animate-pulse rounded bg-zinc-100" />
+              <div className="flex h-7 shrink-0 items-center justify-between border-b border-zinc-100 px-2.5 dark:border-neutral-800">
+                <div className="h-3 w-24 animate-pulse rounded bg-zinc-200 dark:bg-neutral-800" />
+                <div className="h-3 w-14 animate-pulse rounded bg-zinc-100 dark:bg-neutral-800" />
               </div>
               <div
                 className={
                   layout
-                    ? "flex min-h-0 flex-1 items-center justify-center bg-zinc-100"
-                    : "flex aspect-video items-center justify-center bg-zinc-100"
+                    ? "flex min-h-0 flex-1 items-center justify-center bg-zinc-100 dark:bg-neutral-950"
+                    : "flex aspect-video items-center justify-center bg-zinc-100 dark:bg-neutral-950"
                 }
               >
-                <Loader2 className="h-5 w-5 animate-spin text-zinc-400" />
+                <Loader2 className="h-5 w-5 animate-spin text-zinc-400 dark:text-neutral-600" />
               </div>
             </div>
           )),
@@ -512,7 +512,7 @@ function CameraGridInner({
         )
       ) : datasetCameras.length === 0 ? (
         <div className="flex h-full w-full items-center justify-center p-4">
-          <div className="rounded-lg border border-zinc-200 bg-white px-6 py-4 text-xs text-zinc-500">
+          <div className="rounded-lg border border-zinc-200 bg-white px-6 py-4 text-xs text-zinc-500 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400">
             No camera streams available for this episode
           </div>
         </div>
