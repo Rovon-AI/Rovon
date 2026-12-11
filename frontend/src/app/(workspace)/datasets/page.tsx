@@ -191,12 +191,12 @@ export default function DatasetsPage() {
 
   const renderSortIcon = (column: SortColumn) => {
     if (sortCol !== column) {
-      return <ArrowUpDown className="h-3 w-3 text-zinc-300" strokeWidth={1.75} />;
+      return <ArrowUpDown className="h-3 w-3 text-zinc-300 dark:text-neutral-600" strokeWidth={1.75} />;
     }
     return sortDir === "asc" ? (
-      <ArrowUp className="h-3 w-3 text-blue-600" strokeWidth={1.75} />
+      <ArrowUp className="h-3 w-3 text-blue-600 dark:text-blue-400" strokeWidth={1.75} />
     ) : (
-      <ArrowDown className="h-3 w-3 text-blue-600" strokeWidth={1.75} />
+      <ArrowDown className="h-3 w-3 text-blue-600 dark:text-blue-400" strokeWidth={1.75} />
     );
   };
 
@@ -205,28 +205,28 @@ export default function DatasetsPage() {
   return (
     <div className="flex h-full flex-col">
       {/* High-contrast page header & action toolbar */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-neutral-200 bg-white px-6 py-5 sm:px-8">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-neutral-200 bg-white px-6 py-5 sm:px-8 dark:border-neutral-800 dark:bg-neutral-950">
         <div className="min-w-0">
           <div className="flex items-baseline gap-3">
-            <h1 className="text-2xl font-bold tracking-tight text-neutral-950">{h.title}</h1>
-            <span className="font-mono text-sm font-semibold text-neutral-500 tabular-nums">
+            <h1 className="text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">{h.title}</h1>
+            <span className="font-mono text-sm font-semibold text-neutral-500 tabular-nums dark:text-neutral-400">
               {formatMessage(h.datasetCount, { count: datasets.length })}
             </span>
           </div>
-          <p className="mt-1 text-sm text-neutral-600">{h.subtitle}</p>
+          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{h.subtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative w-60 sm:w-72">
             <Search
-              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-neutral-400"
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-neutral-400 dark:text-neutral-500"
               strokeWidth={1.75}
             />
             <Input
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={h.searchPlaceholder}
-              className="h-9 rounded border-neutral-300 bg-white pl-9 text-sm text-neutral-950 placeholder:text-neutral-400 focus-visible:border-[#0a4c95]"
+              className="h-9 rounded border-neutral-300 bg-white pl-9 text-sm text-neutral-950 placeholder:text-neutral-400 focus-visible:border-[#0a4c95] dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus-visible:border-blue-500"
             />
           </div>
 
@@ -237,7 +237,7 @@ export default function DatasetsPage() {
               size="sm"
               disabled={isScanning || !selectedTeamId}
               onClick={() => void handleRescan()}
-              className="h-9 gap-2 rounded border-neutral-300 bg-white px-3.5 text-sm font-medium text-neutral-800 hover:bg-neutral-50"
+              className="h-9 gap-2 rounded border-neutral-300 bg-white px-3.5 text-sm font-medium text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
             >
               <RefreshCw
                 className={`h-4 w-4 ${isScanning ? "animate-spin" : ""}`}
@@ -253,7 +253,7 @@ export default function DatasetsPage() {
               size="sm"
               disabled={!selectedTeamId}
               onClick={() => setImportModalOpen(true)}
-              className="h-9 gap-2 rounded bg-[#0a4c95] px-4 text-sm font-medium text-white hover:bg-[#083c78]"
+              className="h-9 gap-2 rounded bg-[#0a4c95] px-4 text-sm font-medium text-white hover:bg-[#083c78] dark:bg-blue-600 dark:hover:bg-blue-500"
             >
               <FolderInput className="h-4 w-4" strokeWidth={1.75} />
               <span>{h.importButton}</span>
@@ -263,7 +263,7 @@ export default function DatasetsPage() {
       </div>
 
       {errorMessage && (
-        <div className="border-b border-rose-200 bg-rose-50 px-5 py-2 text-xs text-rose-700">
+        <div className="border-b border-rose-200 bg-rose-50 px-5 py-2 text-xs text-rose-700 dark:border-rose-900/80 dark:bg-rose-950/50 dark:text-rose-300">
           {errorMessage}
         </div>
       )}
@@ -271,23 +271,23 @@ export default function DatasetsPage() {
       {/* High-density dataset table */}
       <div className="min-h-0 flex-1 overflow-auto">
         {isLoading ? (
-          <div className="flex h-48 items-center justify-center gap-2 text-xs text-zinc-500">
-            <Loader2 className="h-4 w-4 animate-spin text-zinc-400" strokeWidth={1.75} />
+          <div className="flex h-48 items-center justify-center gap-2 text-xs text-zinc-500 dark:text-neutral-400">
+            <Loader2 className="h-4 w-4 animate-spin text-zinc-400 dark:text-neutral-500" strokeWidth={1.75} />
             <span>Loading...</span>
           </div>
         ) : datasets.length === 0 ? (
           <div className="flex h-64 flex-col items-center justify-center px-6 text-center">
-            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50">
-              <Database className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />
+            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 dark:border-neutral-800 dark:bg-neutral-900">
+              <Database className="h-4 w-4 text-zinc-400 dark:text-neutral-500" strokeWidth={1.75} />
             </div>
-            <p className="text-sm font-medium text-zinc-900">{h.emptyTitle}</p>
-            <p className="mt-1 max-w-md text-xs text-zinc-500">{h.emptyDescription}</p>
+            <p className="text-sm font-medium text-zinc-900 dark:text-neutral-100">{h.emptyTitle}</p>
+            <p className="mt-1 max-w-md text-xs text-zinc-500 dark:text-neutral-400">{h.emptyDescription}</p>
             {canImport && (
               <Button
                 type="button"
                 size="sm"
                 onClick={() => setImportModalOpen(true)}
-                className="mt-4 h-8 gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-medium text-white hover:bg-blue-700"
+                className="mt-4 h-8 gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-medium text-white hover:bg-blue-700 dark:hover:bg-blue-500"
               >
                 <FolderInput className="h-3.5 w-3.5" strokeWidth={1.75} />
                 <span>{h.importButton}</span>
@@ -296,18 +296,18 @@ export default function DatasetsPage() {
           </div>
         ) : filteredAndSorted.length === 0 ? (
           <div className="flex h-48 flex-col items-center justify-center px-6 text-center">
-            <p className="text-sm font-medium text-zinc-900">{h.noMatchTitle}</p>
-            <p className="mt-1 text-xs text-zinc-500">{h.noMatchDescription}</p>
+            <p className="text-sm font-medium text-zinc-900 dark:text-neutral-100">{h.noMatchTitle}</p>
+            <p className="mt-1 text-xs text-zinc-500 dark:text-neutral-400">{h.noMatchDescription}</p>
           </div>
         ) : (
           <table className="w-full border-collapse text-left text-sm">
-            <thead className="sticky top-0 z-10 border-b border-neutral-200 bg-neutral-50 text-xs font-semibold tracking-wider text-neutral-600 uppercase">
+            <thead className="sticky top-0 z-10 border-b border-neutral-200 bg-neutral-50 text-xs font-semibold tracking-wider text-neutral-600 uppercase dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400">
               <tr>
                 <th className="px-6 py-3 sm:px-8">
                   <button
                     type="button"
                     onClick={() => handleSort("name")}
-                    className="inline-flex items-center gap-1 hover:text-neutral-950"
+                    className="inline-flex items-center gap-1 hover:text-neutral-950 dark:hover:text-neutral-100"
                   >
                     <span>{h.colName}</span>
                     {renderSortIcon("name")}
@@ -317,7 +317,7 @@ export default function DatasetsPage() {
                   <button
                     type="button"
                     onClick={() => handleSort("robot_type")}
-                    className="inline-flex items-center gap-1 hover:text-neutral-950"
+                    className="inline-flex items-center gap-1 hover:text-neutral-950 dark:hover:text-neutral-100"
                   >
                     <span>{h.colRobot}</span>
                     {renderSortIcon("robot_type")}
@@ -327,7 +327,7 @@ export default function DatasetsPage() {
                   <button
                     type="button"
                     onClick={() => handleSort("active_episodes")}
-                    className="inline-flex items-center justify-end gap-1 hover:text-neutral-950"
+                    className="inline-flex items-center justify-end gap-1 hover:text-neutral-950 dark:hover:text-neutral-100"
                   >
                     <span>{h.colEpisodes}</span>
                     {renderSortIcon("active_episodes")}
@@ -337,7 +337,7 @@ export default function DatasetsPage() {
                   <button
                     type="button"
                     onClick={() => handleSort("total_frames")}
-                    className="inline-flex items-center justify-end gap-1 hover:text-neutral-950"
+                    className="inline-flex items-center justify-end gap-1 hover:text-neutral-950 dark:hover:text-neutral-100"
                   >
                     <span>{h.colFrames}</span>
                     {renderSortIcon("total_frames")}
@@ -347,7 +347,7 @@ export default function DatasetsPage() {
                   <button
                     type="button"
                     onClick={() => handleSort("fps")}
-                    className="inline-flex items-center justify-end gap-1 hover:text-neutral-950"
+                    className="inline-flex items-center justify-end gap-1 hover:text-neutral-950 dark:hover:text-neutral-100"
                   >
                     <span>{h.colFps}</span>
                     {renderSortIcon("fps")}
@@ -358,7 +358,7 @@ export default function DatasetsPage() {
                   <button
                     type="button"
                     onClick={() => handleSort("updated_at")}
-                    className="inline-flex items-center gap-1 hover:text-neutral-950"
+                    className="inline-flex items-center gap-1 hover:text-neutral-950 dark:hover:text-neutral-100"
                   >
                     <span>{h.colUpdated}</span>
                     {renderSortIcon("updated_at")}
@@ -367,7 +367,7 @@ export default function DatasetsPage() {
                 <th className="px-6 py-3 text-right sm:px-8">{h.colActions}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-neutral-200 bg-white">
+            <tbody className="divide-y divide-neutral-200 bg-white dark:divide-neutral-800 dark:bg-neutral-950">
               {filteredAndSorted.map((ds) => {
                 const displayName = ds.name || ds.id;
                 const isDeleting = deletingDatasetId === ds.id;
@@ -375,58 +375,58 @@ export default function DatasetsPage() {
                   <tr
                     key={ds.id}
                     onClick={() => openDatasetStudio(ds.id, ds.team_id)}
-                    className="group cursor-pointer transition-colors duration-100 hover:bg-neutral-50"
+                    className="group cursor-pointer transition-colors duration-100 hover:bg-neutral-50 dark:hover:bg-neutral-900/80"
                   >
                     <td className="px-6 py-3.5 sm:px-8">
                       <div className="flex items-center gap-2.5">
-                        <span className="text-[15px] font-semibold text-neutral-950 group-hover:text-[#0a4c95]">
+                        <span className="text-[15px] font-semibold text-neutral-950 group-hover:text-[#0a4c95] dark:text-neutral-100 dark:group-hover:text-blue-400">
                           {displayName}
                         </span>
-                        <span className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-neutral-600">
+                        <span className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400">
                           {ds.codebase_version}
                         </span>
                       </div>
                     </td>
-                    <td className="px-4 py-3.5 font-mono text-[13px] text-neutral-700">
+                    <td className="px-4 py-3.5 font-mono text-[13px] text-neutral-700 dark:text-neutral-300">
                       {ds.robot_type || "—"}
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono text-sm font-semibold text-neutral-950 tabular-nums">
+                    <td className="px-4 py-3.5 text-right font-mono text-sm font-semibold text-neutral-950 tabular-nums dark:text-neutral-100">
                       <span>{ds.active_episodes.toLocaleString()}</span>
                       {ds.deleted_episodes > 0 && (
-                        <span className="ml-1.5 text-xs font-normal text-neutral-500">
+                        <span className="ml-1.5 text-xs font-normal text-neutral-500 dark:text-neutral-400">
                           ({formatMessage(h.deletedTag, { count: ds.deleted_episodes })})
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono text-[13px] text-neutral-800 tabular-nums">
+                    <td className="px-4 py-3.5 text-right font-mono text-[13px] text-neutral-800 tabular-nums dark:text-neutral-300">
                       {ds.total_frames.toLocaleString()}
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono text-[13px] text-neutral-800 tabular-nums">
+                    <td className="px-4 py-3.5 text-right font-mono text-[13px] text-neutral-800 tabular-nums dark:text-neutral-300">
                       {ds.fps}
                     </td>
                     <td className="hidden px-4 py-3.5 lg:table-cell">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {ds.cameras.length === 0 ? (
-                          <span className="text-xs text-neutral-400">—</span>
+                          <span className="text-xs text-neutral-400 dark:text-neutral-500">—</span>
                         ) : (
                           ds.cameras.slice(0, 3).map((cam) => (
                             <span
                               key={cam.key}
-                              className="inline-flex items-center gap-1 rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-xs text-neutral-700"
+                              className="inline-flex items-center gap-1 rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-xs text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300"
                             >
-                              <Camera className="h-3.5 w-3.5 text-neutral-400" strokeWidth={1.75} />
+                              <Camera className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500" strokeWidth={1.75} />
                               <span>{cam.label}</span>
                             </span>
                           ))
                         )}
                         {ds.cameras.length > 3 && (
-                          <span className="font-mono text-xs text-neutral-500 tabular-nums">
+                          <span className="font-mono text-xs text-neutral-500 tabular-nums dark:text-neutral-400">
                             +{ds.cameras.length - 3}
                           </span>
                         )}
                       </div>
                     </td>
-                    <td className="hidden px-4 py-3.5 font-mono text-[13px] text-neutral-600 tabular-nums xl:table-cell">
+                    <td className="hidden px-4 py-3.5 font-mono text-[13px] text-neutral-600 tabular-nums xl:table-cell dark:text-neutral-400">
                       {formatShortTimestamp(ds.updated_at)}
                     </td>
                     <td
@@ -439,10 +439,10 @@ export default function DatasetsPage() {
                           variant="outline"
                           size="sm"
                           onClick={() => openDatasetStudio(ds.id, ds.team_id)}
-                          className="h-8 gap-1.5 rounded border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-800 hover:border-neutral-400 hover:bg-neutral-50"
+                          className="h-8 gap-1.5 rounded border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-800 hover:border-neutral-400 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:border-neutral-600 dark:hover:bg-neutral-800"
                         >
                           <span>{h.openStudio}</span>
-                          <ExternalLink className="h-3.5 w-3.5 text-neutral-500" strokeWidth={1.75} />
+                          <ExternalLink className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
                         </Button>
 
                         {canDelete && (
@@ -455,7 +455,7 @@ export default function DatasetsPage() {
                                   size="icon"
                                   disabled={isDeleting}
                                   aria-label={messages.team.deleteDatasetButton}
-                                  className="h-7 w-7 rounded-md text-zinc-400 hover:bg-rose-50 hover:text-rose-600"
+                                  className="h-7 w-7 rounded-md text-zinc-400 hover:bg-rose-50 hover:text-rose-600 dark:text-neutral-500 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
                                 />
                               }
                             >

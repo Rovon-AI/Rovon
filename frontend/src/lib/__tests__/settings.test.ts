@@ -51,12 +51,13 @@ describe("settings", () => {
       JSON.stringify({
         defaultPlaybackRate: 3, // unsupported -> fallback 1
         frameSkipStep: 99, // unsupported -> fallback 10
-        themeMode: "sepia", // unsupported -> fallback "light"
+        themeMode: "sepia", // unsupported -> fallback "system"
       }),
     );
     expect(withUnsupported.defaultPlaybackRate).toBe(DEFAULT_TICKLAB_SETTINGS.defaultPlaybackRate);
     expect(withUnsupported.frameSkipStep).toBe(DEFAULT_TICKLAB_SETTINGS.frameSkipStep);
     expect(withUnsupported.themeMode).toBe(DEFAULT_TICKLAB_SETTINGS.themeMode);
+    expect(DEFAULT_TICKLAB_SETTINGS.themeMode).toBe("system");
   });
 
   it("persists updates to localStorage and preserves referential stability when unchanged", () => {

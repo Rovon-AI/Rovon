@@ -21,6 +21,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { useAppSession } from "@/components/AppSessionProvider";
+import { ThemeModeControl } from "@/components/ThemeModeControl";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -87,9 +88,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
   if (authStatus !== "authenticated" || !authSession) {
     return (
-      <div className="flex h-dvh w-screen items-center justify-center bg-white text-neutral-600">
+      <div className="flex h-dvh w-screen items-center justify-center bg-white text-neutral-600 dark:bg-neutral-950 dark:text-neutral-400">
         <div className="flex items-center gap-2.5 text-sm font-medium">
-          <Loader2 className="h-4 w-4 animate-spin text-neutral-400" strokeWidth={1.75} />
+          <Loader2 className="h-4 w-4 animate-spin text-neutral-400 dark:text-neutral-500" strokeWidth={1.75} />
           <span>{messages.status.checkingAuth}</span>
         </div>
       </div>
@@ -154,9 +155,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-white text-neutral-950">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-white text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
       {/* Top workspace header */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-neutral-200 bg-white px-4">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-neutral-200 bg-white px-4 dark:border-neutral-800 dark:bg-neutral-900">
         <div className="flex min-w-0 items-center gap-3">
           {/* Mobile menu toggle */}
           <Button
@@ -164,7 +165,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             size="icon"
             onClick={() => setMobileNavOpen((prev) => !prev)}
             aria-label="Toggle navigation"
-            className="h-9 w-9 rounded text-neutral-700 hover:bg-neutral-100 md:hidden"
+            className="h-9 w-9 rounded text-neutral-700 hover:bg-neutral-100 md:hidden dark:text-neutral-300 dark:hover:bg-neutral-800"
           >
             {mobileNavOpen ? (
               <X className="h-4 w-4" strokeWidth={1.75} />
@@ -181,7 +182,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             title={sidebarCollapsed ? "Expand workspace sidebar" : "Collapse workspace sidebar"}
             aria-label={sidebarCollapsed ? "Expand workspace sidebar" : "Collapse workspace sidebar"}
             aria-pressed={sidebarCollapsed}
-            className="hidden h-9 w-9 rounded text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 md:inline-flex"
+            className="hidden h-9 w-9 rounded text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 md:inline-flex dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} />
@@ -192,23 +193,23 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
           <Link
             href="/home"
-            className="flex shrink-0 items-center rounded px-1 py-1 transition-colors duration-100 hover:bg-neutral-100"
+            className="flex shrink-0 items-center rounded px-1 py-1 transition-colors duration-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
           >
             <img
               src="/images/ticklab-wordmark.png"
               alt="TickLab"
-              className="h-[22px] w-auto object-contain"
+              className="h-[22px] w-auto object-contain dark:invert dark:hue-rotate-180"
             />
           </Link>
 
-          <span className="text-neutral-300">/</span>
+          <span className="text-neutral-300 dark:text-neutral-700">/</span>
 
           <div className="relative flex items-center">
             <select
               aria-label="Team selector"
               value={selectedTeamId}
               onChange={(event) => handleTeamChange(event.target.value)}
-              className="h-9 max-w-[240px] cursor-pointer appearance-none rounded border border-neutral-300 bg-white pr-8 pl-3 text-sm font-medium text-neutral-900 outline-none transition-colors duration-100 hover:border-neutral-400 focus:border-[#0a4c95]"
+              className="h-9 max-w-[240px] cursor-pointer appearance-none rounded border border-neutral-300 bg-white pr-8 pl-3 text-sm font-medium text-neutral-900 outline-none transition-colors duration-100 hover:border-neutral-400 focus:border-[#0a4c95] dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:hover:border-neutral-600 dark:focus:border-blue-500"
             >
               {teams.length === 0 ? (
                 <option value="">{messages.nav.noTeams}</option>
@@ -229,13 +230,13 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               )}
             </select>
             <ChevronDown
-              className="pointer-events-none absolute right-2.5 h-4 w-4 text-neutral-500"
+              className="pointer-events-none absolute right-2.5 h-4 w-4 text-neutral-500 dark:text-neutral-400"
               strokeWidth={1.75}
             />
           </div>
 
           {!canEdit && (
-            <span className="hidden rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900 sm:inline-flex">
+            <span className="hidden rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900 sm:inline-flex dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200">
               {messages.team.readOnlyBadge}
             </span>
           )}
@@ -243,7 +244,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
         <div className="flex shrink-0 items-center gap-2.5">
           {/* Language toggle */}
-          <div className="hidden items-center rounded border border-neutral-300 bg-neutral-50 p-0.5 sm:flex">
+          <div className="hidden items-center rounded border border-neutral-300 bg-neutral-50 p-0.5 sm:flex dark:border-neutral-800 dark:bg-neutral-950">
             {SUPPORTED_LOCALES.map((item) => {
               const active = locale === item.code;
               return (
@@ -253,8 +254,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                   onClick={() => setLocale(item.code)}
                   className={`rounded-xs px-2.5 py-1 text-xs font-semibold transition-colors duration-100 ${
                     active
-                      ? "bg-white text-neutral-950 ring-1 ring-neutral-300"
-                      : "text-neutral-500 hover:text-neutral-900"
+                      ? "bg-white text-neutral-950 ring-1 ring-neutral-300 dark:bg-neutral-800 dark:text-neutral-50 dark:ring-neutral-700"
+                      : "text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100"
                   }`}
                 >
                   {item.code.toUpperCase()}
@@ -270,37 +271,44 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-9 gap-2 rounded border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-900 hover:bg-neutral-50"
+                  className="h-9 gap-2 rounded border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-900 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
                 />
               }
             >
-              <User className="h-4 w-4 text-neutral-600" strokeWidth={1.75} />
+              <User className="h-4 w-4 text-neutral-600 dark:text-neutral-400" strokeWidth={1.75} />
               <span className="max-w-[130px] truncate">{authSession.user.display_name}</span>
             </PopoverTrigger>
             <PopoverContent
               align="end"
               sideOffset={6}
-              className="w-64 rounded-md border-neutral-200 p-3.5 shadow-md"
+              className="w-64 rounded-md border-neutral-200 p-3.5 shadow-md dark:border-neutral-800 dark:bg-neutral-900"
             >
               <div className="space-y-3">
-                <div className="space-y-0.5 border-b border-neutral-200 pb-3">
+                <div className="space-y-0.5 border-b border-neutral-200 pb-3 dark:border-neutral-800">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-semibold text-neutral-950">
+                    <span className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
                       {authSession.user.display_name}
                     </span>
                     {authSession.user.is_dev_account && (
-                      <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                      <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200">
                         {messages.account.devModeBadge}
                       </span>
                     )}
                   </div>
-                  <div className="font-mono text-xs text-neutral-500">
+                  <div className="font-mono text-xs text-neutral-500 dark:text-neutral-400">
                     @{authSession.user.username}
                   </div>
                 </div>
 
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                    {locale === "ja" ? "テーマ" : "Theme"}
+                  </div>
+                  <ThemeModeControl className="w-full" />
+                </div>
+
                 <div className="space-y-1.5 sm:hidden">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-neutral-500">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-neutral-500 dark:text-neutral-400">
                     <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />
                     <span>{messages.account.languageLabel}</span>
                   </div>
@@ -312,8 +320,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                         onClick={() => setLocale(item.code)}
                         className={`rounded border px-2.5 py-1.5 text-xs font-semibold transition-colors duration-100 ${
                           locale === item.code
-                            ? "border-[#0a4c95] bg-blue-50 text-[#0a4c95]"
-                            : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50"
+                            ? "border-[#0a4c95] bg-blue-50 text-[#0a4c95] dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-300"
+                            : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
                         }`}
                       >
                         {item.label}
@@ -322,21 +330,21 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-1 border-t border-neutral-200 pt-2 dark:border-neutral-800">
                   <Link
                     href="/settings"
-                    className="flex h-9 w-full items-center gap-2.5 rounded px-2.5 text-left text-sm font-medium text-neutral-800 transition-colors duration-100 hover:bg-neutral-100"
+                    className="flex h-9 w-full items-center gap-2.5 rounded px-2.5 text-left text-sm font-medium text-neutral-800 transition-colors duration-100 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
                   >
-                    <Settings className="h-4 w-4 text-neutral-500" strokeWidth={1.75} />
+                    <Settings className="h-4 w-4 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
                     <span>{messages.nav.settings}</span>
                   </Link>
 
                   <button
                     type="button"
                     onClick={handleShowTutorial}
-                    className="flex h-9 w-full items-center gap-2.5 rounded px-2.5 text-left text-sm font-medium text-neutral-800 transition-colors duration-100 hover:bg-neutral-100"
+                    className="flex h-9 w-full items-center gap-2.5 rounded px-2.5 text-left text-sm font-medium text-neutral-800 transition-colors duration-100 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
                   >
-                    <BookOpen className="h-4 w-4 text-neutral-500" strokeWidth={1.75} />
+                    <BookOpen className="h-4 w-4 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
                     <span>{messages.nav.showTutorial}</span>
                   </button>
 
@@ -344,7 +352,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                     type="button"
                     disabled={isLoggingOut}
                     onClick={() => void logout()}
-                    className="flex h-9 w-full items-center gap-2.5 rounded px-2.5 text-left text-sm font-medium text-rose-700 transition-colors duration-100 hover:bg-rose-50 disabled:opacity-50"
+                    className="flex h-9 w-full items-center gap-2.5 rounded px-2.5 text-left text-sm font-medium text-rose-700 transition-colors duration-100 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
                   >
                     <LogOut className="h-4 w-4" strokeWidth={1.75} />
                     <span>
@@ -363,12 +371,12 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         <aside
           className={`${
             mobileNavOpen ? "absolute inset-y-0 left-0 z-30 flex w-[264px] shadow-md" : "hidden"
-          } shrink-0 flex-col border-r border-neutral-200 bg-neutral-50 transition-[width] duration-150 md:static md:flex md:shadow-none ${
+          } shrink-0 flex-col border-r border-neutral-200 bg-neutral-50 transition-[width] duration-150 md:static md:flex md:shadow-none dark:border-neutral-800 dark:bg-neutral-900 ${
             sidebarCollapsed ? "md:w-[64px]" : "md:w-[260px]"
           }`}
         >
           {!sidebarCollapsed && (
-            <div className="px-4 pt-5 pb-2 text-[11px] font-bold tracking-widest text-neutral-500 uppercase">
+            <div className="px-4 pt-5 pb-2 text-[11px] font-bold tracking-widest text-neutral-500 uppercase dark:text-neutral-400">
               {messages.nav.workspaceLabel}
             </div>
           )}
@@ -391,12 +399,12 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                         : undefined
                     }
                     aria-disabled="true"
-                    className={`flex h-11 cursor-not-allowed items-center rounded text-[15px] font-medium text-neutral-400 ${
+                    className={`flex h-11 cursor-not-allowed items-center rounded text-[15px] font-medium text-neutral-400 dark:text-neutral-600 ${
                       sidebarCollapsed ? "justify-center px-0" : "justify-between px-3.5"
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-3">
-                      <Icon className="h-[18px] w-[18px] shrink-0 text-neutral-300" strokeWidth={1.75} />
+                      <Icon className="h-[18px] w-[18px] shrink-0 text-neutral-300 dark:text-neutral-600" strokeWidth={1.75} />
                       {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                     </span>
                     {!sidebarCollapsed && item.unimplemented && <UnimplementedBadge compact />}
@@ -414,20 +422,22 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                     sidebarCollapsed ? "justify-center px-0" : "justify-between px-3.5"
                   } ${
                     item.isActive
-                      ? "bg-white font-semibold text-neutral-950 ring-1 ring-neutral-200"
-                      : "font-medium text-neutral-600 hover:bg-neutral-200/60 hover:text-neutral-950"
+                      ? "bg-white font-semibold text-neutral-950 ring-1 ring-neutral-200 dark:bg-neutral-800 dark:text-neutral-50 dark:ring-neutral-700"
+                      : "font-medium text-neutral-600 hover:bg-neutral-200/60 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-800/70 dark:hover:text-neutral-100"
                   }`}
                 >
                   {item.isActive && (
                     <span
-                      className="absolute inset-y-2 left-0 w-[3px] rounded-r bg-[#0a4c95]"
+                      className="absolute inset-y-2 left-0 w-[3px] rounded-r bg-[#0a4c95] dark:bg-blue-500"
                       aria-hidden="true"
                     />
                   )}
                   <span className="flex min-w-0 items-center gap-3">
                     <Icon
                       className={`h-[18px] w-[18px] shrink-0 ${
-                        item.isActive ? "text-[#0a4c95]" : "text-neutral-500"
+                        item.isActive
+                          ? "text-[#0a4c95] dark:text-blue-400"
+                          : "text-neutral-500 dark:text-neutral-400"
                       }`}
                       strokeWidth={1.75}
                     />
@@ -439,26 +449,26 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           </nav>
 
           {activeTeam && !sidebarCollapsed && (
-            <div className="border-t border-neutral-200 px-4 py-4">
-              <div className="truncate text-sm font-semibold text-neutral-950">
+            <div className="border-t border-neutral-200 px-4 py-4 dark:border-neutral-800">
+              <div className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-100">
                 {activeTeam.name}
               </div>
-              <div className="mt-1 flex items-center gap-2 font-mono text-xs text-neutral-600 tabular-nums">
-                <span className="font-semibold text-neutral-800">{activeTeam.my_role}</span>
-                <span className="text-neutral-300">·</span>
+              <div className="mt-1 flex items-center gap-2 font-mono text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
+                <span className="font-semibold text-neutral-800 dark:text-neutral-200">{activeTeam.my_role}</span>
+                <span className="text-neutral-300 dark:text-neutral-700">·</span>
                 <span>{activeTeam.dataset_count} ds</span>
-                <span className="text-neutral-300">·</span>
+                <span className="text-neutral-300 dark:text-neutral-700">·</span>
                 <span>{activeTeam.member_count} mem</span>
               </div>
             </div>
           )}
 
-          <div className="hidden border-t border-neutral-200 p-2.5 md:block">
+          <div className="hidden border-t border-neutral-200 p-2.5 md:block dark:border-neutral-800">
             <button
               type="button"
               onClick={toggleSidebarCollapsed}
               title={sidebarCollapsed ? "Expand workspace sidebar" : "Collapse workspace sidebar"}
-              className={`flex h-9 w-full items-center rounded text-[13px] font-medium text-neutral-600 transition-colors duration-100 hover:bg-neutral-200/70 hover:text-neutral-950 ${
+              className={`flex h-9 w-full items-center rounded text-[13px] font-medium text-neutral-600 transition-colors duration-100 hover:bg-neutral-200/70 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100 ${
                 sidebarCollapsed ? "justify-center px-0" : "gap-2.5 px-2.5"
               }`}
             >
@@ -479,11 +489,11 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             type="button"
             aria-label="Close navigation overlay"
             onClick={() => setMobileNavOpen(false)}
-            className="absolute inset-0 z-20 bg-neutral-950/25 md:hidden"
+            className="absolute inset-0 z-20 bg-neutral-950/25 md:hidden dark:bg-black/60"
           />
         )}
 
-        <main className="min-w-0 flex-1 overflow-y-auto bg-white">{children}</main>
+        <main className="min-w-0 flex-1 overflow-y-auto bg-white dark:bg-neutral-950">{children}</main>
       </div>
     </div>
   );

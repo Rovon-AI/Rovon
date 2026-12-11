@@ -102,29 +102,29 @@ function AxisAccordion({
   onToggle: () => void;
 }) {
   return (
-    <div className="rounded-md border border-slate-200 bg-white">
+    <div className="rounded-md border border-slate-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
       <button
         type="button"
         onClick={onToggle}
-        className="flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors hover:bg-slate-100"
+        className="flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors hover:bg-slate-100 dark:hover:bg-neutral-800"
       >
-        <span className="font-mono font-medium tabular-nums text-slate-900">
+        <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-neutral-100">
           {label} ({info.dimension} dims)
         </span>
         {isOpen ? (
-          <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+          <ChevronDown className="h-3.5 w-3.5 text-slate-500 dark:text-neutral-400" />
         ) : (
-          <ChevronRight className="h-3.5 w-3.5 text-slate-500" />
+          <ChevronRight className="h-3.5 w-3.5 text-slate-500 dark:text-neutral-400" />
         )}
       </button>
 
       {isOpen && (
-        <div className="border-t border-slate-100 bg-slate-50 px-3 py-2">
-          <ul className="space-y-1 font-mono text-xs tabular-nums text-slate-600">
+        <div className="border-t border-slate-100 bg-slate-50 px-3 py-2 dark:border-neutral-800 dark:bg-neutral-950">
+          <ul className="space-y-1 font-mono text-xs tabular-nums text-slate-600 dark:text-neutral-400">
             {info.axis_names.map((axisName, idx) => (
               <li key={`${info.feature_key}:${idx}:${axisName}`} className="truncate">
-                <span className="text-slate-400">[{idx}]</span>{" "}
-                <span className="text-slate-900">{axisName}</span>
+                <span className="text-slate-400 dark:text-neutral-500">[{idx}]</span>{" "}
+                <span className="text-slate-900 dark:text-neutral-100">{axisName}</span>
               </li>
             ))}
           </ul>
@@ -153,19 +153,19 @@ function EpisodeLifecycleSection({
 }) {
   if (isDeleted) {
     return (
-      <section className="space-y-2.5 rounded-md border border-slate-200 bg-slate-50 p-3">
+      <section className="space-y-2.5 rounded-md border border-slate-200 bg-slate-50 p-3 dark:border-neutral-800 dark:bg-neutral-950">
         <div className="flex items-center justify-between gap-2">
-          <Badge variant="outline" className="border-slate-300 bg-white text-slate-600">
+          <Badge variant="outline" className="border-slate-300 bg-white text-slate-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
             Marked as Deleted
           </Badge>
-          <span className="text-xs text-slate-500">Excluded from export</span>
+          <span className="text-xs text-slate-500 dark:text-neutral-400">Excluded from export</span>
         </div>
         <Button
           variant="outline"
           size="sm"
           disabled={isMutating}
           onClick={() => onRestoreEpisode(targetId)}
-          className="h-8 w-full border-slate-200 bg-white text-xs font-medium text-blue-700 hover:bg-blue-50"
+          className="h-8 w-full border-slate-200 bg-white text-xs font-medium text-blue-700 hover:bg-blue-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-blue-400 dark:hover:bg-blue-950/60"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           <span>Restore (Undo)</span>
@@ -182,7 +182,7 @@ function EpisodeLifecycleSection({
           size="sm"
           disabled={isMutating}
           onClick={() => onDeleteEpisode(targetId)}
-          className="h-8 w-full border-rose-200 bg-white text-xs font-medium text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+          className="h-8 w-full border-rose-200 bg-white text-xs font-medium text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:border-rose-900/80 dark:bg-neutral-900 dark:text-rose-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
         >
           <Trash2 className="h-3.5 w-3.5" />
           <span>Delete Episode</span>
@@ -200,26 +200,26 @@ function EpisodeLifecycleSection({
               variant="outline"
               size="sm"
               disabled={isMutating}
-              className="h-8 w-full border-rose-200 bg-white text-xs font-medium text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+              className="h-8 w-full border-rose-200 bg-white text-xs font-medium text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:border-rose-900/80 dark:bg-neutral-900 dark:text-rose-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
             />
           }
         >
           <Trash2 className="h-3.5 w-3.5" />
           <span>Delete Episode</span>
         </AlertDialogTrigger>
-        <AlertDialogContent className="border border-slate-200 bg-white">
+        <AlertDialogContent className="border border-slate-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
           <AlertDialogHeader>
-            <AlertDialogTitle className="text-sm font-semibold text-slate-900">
+            <AlertDialogTitle className="text-sm font-semibold text-slate-900 dark:text-neutral-50">
               Delete Episode #{episodeIndex}?
             </AlertDialogTitle>
-            <AlertDialogDescription className="text-xs leading-relaxed text-slate-500">
+            <AlertDialogDescription className="text-xs leading-relaxed text-slate-500 dark:text-neutral-400">
               This performs a non-destructive logical deletion. Source Parquet and MP4 files
               remain untouched on disk, and you can restore this episode at any time via
               Undo. Deleted episodes are excluded when exporting a clean ZIP.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className="border-t border-slate-100 bg-slate-50">
-            <AlertDialogCancel className="border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-100">
+          <AlertDialogFooter className="border-t border-slate-100 bg-slate-50 dark:border-neutral-800 dark:bg-neutral-950">
+            <AlertDialogCancel className="border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800">
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
@@ -275,40 +275,40 @@ function OverviewTab({
       />
 
       <section>
-        <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-neutral-500">
           Task
         </h3>
-        <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-800">
+        <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-800 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-200">
           {liveTaskSummary}
         </div>
       </section>
 
       <section>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-neutral-500">
           Metadata
         </h3>
-        <div className="grid grid-cols-2 gap-3 rounded-md border border-slate-200 bg-white p-3">
+        <div className="grid grid-cols-2 gap-3 rounded-md border border-slate-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-950">
           <div>
-            <div className="text-xs text-slate-500">Robot</div>
-            <div className="mt-0.5 font-mono text-xs font-medium text-slate-900">
+            <div className="text-xs text-slate-500 dark:text-neutral-400">Robot</div>
+            <div className="mt-0.5 font-mono text-xs font-medium text-slate-900 dark:text-neutral-100">
               {episode.robot_type ?? "unknown"}
             </div>
           </div>
           <div>
-            <div className="text-xs text-slate-500">FPS</div>
-            <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-slate-900">
+            <div className="text-xs text-slate-500 dark:text-neutral-400">FPS</div>
+            <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-neutral-100">
               {episode.fps} Hz
             </div>
           </div>
           <div>
-            <div className="text-xs text-slate-500">Frames</div>
-            <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-slate-900">
+            <div className="text-xs text-slate-500 dark:text-neutral-400">Frames</div>
+            <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-neutral-100">
               {liveLength}
             </div>
           </div>
           <div>
-            <div className="text-xs text-slate-500">Duration</div>
-            <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-slate-900">
+            <div className="text-xs text-slate-500 dark:text-neutral-400">Duration</div>
+            <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-neutral-100">
               {liveDurationS.toFixed(2)}s
             </div>
           </div>
@@ -316,19 +316,19 @@ function OverviewTab({
       </section>
 
       <section>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-neutral-500">
           Cameras
         </h3>
-        <div className="divide-y divide-slate-100 rounded-md border border-slate-200 bg-white px-3 py-1">
+        <div className="divide-y divide-slate-100 rounded-md border border-slate-200 bg-white px-3 py-1 dark:divide-neutral-800 dark:border-neutral-800 dark:bg-neutral-950">
           {episode.cameras.map((cam) => (
             <div
               key={cam.camera_key}
               className="flex items-center justify-between gap-2 py-1.5 text-xs"
             >
-              <span title={cam.camera_key} className="truncate text-slate-700">
+              <span title={cam.camera_key} className="truncate text-slate-700 dark:text-neutral-200">
                 {cam.label || cam.camera_key}
               </span>
-              <span className="shrink-0 font-mono tabular-nums text-slate-500">
+              <span className="shrink-0 font-mono tabular-nums text-slate-500 dark:text-neutral-400">
                 {cam.width && cam.height ? `${cam.width}×${cam.height}` : "—"}
               </span>
             </div>
@@ -338,7 +338,7 @@ function OverviewTab({
 
       {(episode.state_info || episode.action_info) && (
         <section>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-neutral-500">
             State &amp; Action
           </h3>
           <div className="space-y-2">
@@ -421,8 +421,8 @@ function DataTab({
 
   if (isLoading) {
     return (
-      <div className="flex flex-1 items-center justify-center gap-2 text-xs text-slate-500">
-        <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
+      <div className="flex flex-1 items-center justify-center gap-2 text-xs text-slate-500 dark:text-neutral-400">
+        <Loader2 className="h-4 w-4 animate-spin text-slate-400 dark:text-neutral-500" />
         <span>Loading Parquet preview...</span>
       </div>
     );
@@ -431,7 +431,7 @@ function DataTab({
   if (errorMessage) {
     return (
       <div className="p-4">
-        <div className="rounded-md border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+        <div className="rounded-md border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-900/80 dark:bg-rose-950/50 dark:text-rose-300">
           {errorMessage}
         </div>
       </div>
@@ -444,34 +444,34 @@ function DataTab({
   return (
     <div className="flex-1 space-y-5 overflow-y-auto p-4">
       <section>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-neutral-500">
           Parquet Columns
         </h3>
-        <div className="divide-y divide-slate-100 rounded-md border border-slate-200 bg-white px-3 py-1">
+        <div className="divide-y divide-slate-100 rounded-md border border-slate-200 bg-white px-3 py-1 dark:divide-neutral-800 dark:border-neutral-800 dark:bg-neutral-950">
           {columns.map((col) => (
             <div
               key={col.name}
               className="flex items-center justify-between gap-2 py-1.5 font-mono text-xs"
             >
-              <span className="truncate font-medium text-slate-900">{col.name}</span>
-              <span className="shrink-0 text-slate-500">{col.arrow_type}</span>
+              <span className="truncate font-medium text-slate-900 dark:text-neutral-100">{col.name}</span>
+              <span className="shrink-0 text-slate-500 dark:text-neutral-400">{col.arrow_type}</span>
             </div>
           ))}
         </div>
       </section>
 
       <section>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-neutral-500">
           Preview (Top 10 Rows)
         </h3>
         {rows.length === 0 ? (
-          <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">
+          <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
             No preview rows available
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-md border border-slate-200 bg-white">
+          <div className="overflow-x-auto rounded-md border border-slate-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
             <table className="w-full border-collapse text-left font-mono text-xs tabular-nums">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400">
                 <tr>
                   {columns.map((col) => (
                     <th
@@ -483,13 +483,13 @@ function DataTab({
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-neutral-800/80">
                 {rows.map((row, rowIdx) => (
-                  <tr key={rowIdx} className="hover:bg-slate-100">
+                  <tr key={rowIdx} className="hover:bg-slate-100 dark:hover:bg-neutral-900">
                     {columns.map((col) => (
                       <td
                         key={`${rowIdx}:${col.name}`}
-                        className="whitespace-nowrap px-2.5 py-1.5 text-slate-700"
+                        className="whitespace-nowrap px-2.5 py-1.5 text-slate-700 dark:text-neutral-300"
                       >
                         {formatCellValue(row[col.name] ?? null)}
                       </td>
@@ -618,7 +618,7 @@ function EditTab({
   return (
     <div className="flex-1 overflow-y-auto px-4 py-2">
       {!canEdit && (
-        <div className="mb-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+        <div className="mb-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-200">
           Read-only permission: curation edits are disabled for your role.
         </div>
       )}
@@ -634,7 +634,7 @@ function EditTab({
               {activeSummaryTrimmed && (
                 <Badge
                   variant="outline"
-                  className="border-blue-200 bg-blue-50 px-1.5 py-0 text-[10px] text-blue-700"
+                  className="border-blue-200 bg-blue-50 px-1.5 py-0 text-[10px] text-blue-700 dark:border-blue-800/80 dark:bg-blue-950/60 dark:text-blue-300"
                 >
                   Trimmed
                 </Badge>
@@ -644,7 +644,7 @@ function EditTab({
           <AccordionContent className="space-y-3">
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
-                <label className="block text-[11px] text-slate-500">In Frame</label>
+                <label className="block text-[11px] text-slate-500 dark:text-neutral-400">In Frame</label>
                 <Input
                   type="number"
                   min={0}
@@ -652,7 +652,7 @@ function EditTab({
                   value={inFrame}
                   disabled={editDisabled}
                   onChange={(e) => setInFrame(Number(e.target.value))}
-                  className="h-8 border-slate-200 bg-slate-50 font-mono text-xs tabular-nums"
+                  className="h-8 border-slate-200 bg-slate-50 font-mono text-xs tabular-nums dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
                 />
                 <Button
                   type="button"
@@ -660,14 +660,14 @@ function EditTab({
                   size="xs"
                   disabled={editDisabled}
                   onClick={() => setInFrame(playbackStore.getLiveFrame())}
-                  className="w-full border-slate-200 bg-white text-[11px] text-slate-600"
+                  className="w-full border-slate-200 bg-white text-[11px] text-slate-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
                 >
                   <span ref={setInLabelRef}>Set In (#0)</span>
                 </Button>
               </div>
 
               <div className="space-y-1">
-                <label className="block text-[11px] text-slate-500">Out Frame</label>
+                <label className="block text-[11px] text-slate-500 dark:text-neutral-400">Out Frame</label>
                 <Input
                   type="number"
                   min={0}
@@ -675,7 +675,7 @@ function EditTab({
                   value={outFrame}
                   disabled={editDisabled}
                   onChange={(e) => setOutFrame(Number(e.target.value))}
-                  className="h-8 border-slate-200 bg-slate-50 font-mono text-xs tabular-nums"
+                  className="h-8 border-slate-200 bg-slate-50 font-mono text-xs tabular-nums dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
                 />
                 <Button
                   type="button"
@@ -683,7 +683,7 @@ function EditTab({
                   size="xs"
                   disabled={editDisabled}
                   onClick={() => setOutFrame(playbackStore.getLiveFrame())}
-                  className="w-full border-slate-200 bg-white text-[11px] text-slate-600"
+                  className="w-full border-slate-200 bg-white text-[11px] text-slate-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
                 >
                   <span ref={setOutLabelRef}>Set Out (#{maxFrame})</span>
                 </Button>
@@ -696,7 +696,7 @@ function EditTab({
                 size="sm"
                 disabled={!canApplyTrim}
                 onClick={() => onTrimEpisode(episode.id, inFrame, outFrame)}
-                className="h-8 flex-1 bg-blue-600 text-xs text-white hover:bg-blue-700"
+                className="h-8 flex-1 bg-blue-600 text-xs text-white hover:bg-blue-700 dark:hover:bg-blue-500"
               >
                 Apply Trim ({Math.max(0, outFrame - inFrame + 1)}f)
               </Button>
@@ -707,7 +707,7 @@ function EditTab({
                 disabled={editDisabled || !activeSummaryTrimmed}
                 onClick={() => onResetTrim(episode.id)}
                 title="Reset all clips to full source frame range"
-                className="h-8 border-slate-200 bg-white text-xs text-slate-700"
+                className="h-8 border-slate-200 bg-white text-xs text-slate-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>Reset</span>
@@ -725,14 +725,14 @@ function EditTab({
               disabled={editDisabled}
               onChange={(e) => setTaskDraft(e.target.value)}
               placeholder="Enter task instruction..."
-              className="h-8 border-slate-200 bg-slate-50 text-xs text-slate-900 focus-visible:bg-white"
+              className="h-8 border-slate-200 bg-slate-50 text-xs text-slate-900 focus-visible:bg-white dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:focus-visible:bg-neutral-950"
             />
             <Button
               type="button"
               size="sm"
               disabled={!canSaveTask || taskDraft.trim() === activeSummaryTask}
               onClick={() => onUpdateTask(episode.id, taskDraft)}
-              className="h-8 w-full bg-slate-900 text-xs text-white hover:bg-slate-800"
+              className="h-8 w-full bg-slate-900 text-xs text-white hover:bg-slate-800 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
             >
               Save Task
             </Button>
@@ -742,7 +742,7 @@ function EditTab({
         <AccordionItem value="split">
           <AccordionTrigger>Split</AccordionTrigger>
           <AccordionContent className="space-y-2.5">
-            <div className="space-y-1 rounded-md border border-slate-200 bg-slate-50 p-2.5 font-mono text-[11px] text-slate-600">
+            <div className="space-y-1 rounded-md border border-slate-200 bg-slate-50 p-2.5 font-mono text-[11px] text-slate-600 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
               <div ref={splitLine1Ref}>Move playhead to frame 1..{maxFrame} to split.</div>
               <div ref={splitLine2Ref} className="hidden" />
             </div>
@@ -758,7 +758,7 @@ function EditTab({
                   onSplitEpisode(episode.id, target);
                 }
               }}
-              className="h-8 w-full border-slate-200 bg-white text-xs font-medium text-slate-800 hover:bg-slate-100"
+              className="h-8 w-full border-slate-200 bg-white text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
             >
               <Scissors className="h-3.5 w-3.5" />
               <span ref={splitBtnLabelRef}>Split at Frame #0 (S)</span>
@@ -772,7 +772,7 @@ function EditTab({
               <span>Clips / Merge</span>
               <Badge
                 variant="outline"
-                className="border-slate-200 bg-slate-50 px-1.5 py-0 font-mono text-[10px] text-slate-600"
+                className="border-slate-200 bg-slate-50 px-1.5 py-0 font-mono text-[10px] text-slate-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
               >
                 {episode.clips.length}
               </Badge>
@@ -782,13 +782,13 @@ function EditTab({
             {episode.clips.map((clip, idx) => (
               <div
                 key={`${clip.source_episode_id}:${clip.clip_index}:${clip.start_frame}:${clip.end_frame}`}
-                className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2"
+                className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-neutral-800 dark:bg-neutral-950"
               >
                 <div className="min-w-0">
-                  <div className="font-mono text-[11px] font-medium text-slate-900">
+                  <div className="font-mono text-[11px] font-medium text-slate-900 dark:text-neutral-100">
                     Clip #{idx + 1} · Src #{String(clip.source_episode_index).padStart(2, "0")}
                   </div>
-                  <div className="font-mono text-[11px] text-slate-500">
+                  <div className="font-mono text-[11px] text-slate-500 dark:text-neutral-400">
                     [{clip.start_frame}..{clip.end_frame}f] ({clip.frame_count}f)
                   </div>
                 </div>
@@ -803,7 +803,7 @@ function EditTab({
                       onClick={() => moveClip(idx, -1)}
                       title="Move clip up"
                       aria-label={`Move clip ${idx + 1} up`}
-                      className="border-slate-200 bg-white text-slate-600"
+                      className="border-slate-200 bg-white text-slate-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
                     >
                       <ArrowUp className="h-3 w-3" />
                     </Button>
@@ -815,7 +815,7 @@ function EditTab({
                       onClick={() => moveClip(idx, 1)}
                       title="Move clip down"
                       aria-label={`Move clip ${idx + 1} down`}
-                      className="border-slate-200 bg-white text-slate-600"
+                      className="border-slate-200 bg-white text-slate-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
                     >
                       <ArrowDown className="h-3 w-3" />
                     </Button>
@@ -827,7 +827,7 @@ function EditTab({
                       onClick={() => onUnmergeClip(episode.id, idx)}
                       title="Extract clip into a separate episode"
                       aria-label={`Unmerge clip ${idx + 1}`}
-                      className="border-slate-200 bg-white text-slate-600 hover:text-rose-600"
+                      className="border-slate-200 bg-white text-slate-600 hover:text-rose-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-rose-400"
                     >
                       <Unlink className="h-3 w-3" />
                     </Button>
@@ -866,11 +866,11 @@ function InspectorPaneInner({
 
   return (
     <aside
-      className={`flex h-full w-full flex-col border-l border-slate-200 bg-white lg:w-80 lg:shrink-0 ${className}`}
+      className={`flex h-full w-full flex-col border-l border-slate-200 bg-white lg:w-80 lg:shrink-0 dark:border-neutral-800 dark:bg-neutral-900 ${className}`}
     >
       {onClose && (
-        <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200 px-3">
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200 px-3 dark:border-neutral-800">
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-neutral-400">
             Inspector
           </span>
           <Button
@@ -878,7 +878,7 @@ function InspectorPaneInner({
             size="icon-sm"
             onClick={onClose}
             aria-label="Close inspector drawer"
-            className="text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            className="text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
           >
             <X className="h-4 w-4" />
           </Button>
@@ -895,11 +895,11 @@ function InspectorPaneInner({
         </TabsList>
 
         {isLoading ? (
-          <div className="flex flex-1 items-center justify-center text-xs text-slate-500">
+          <div className="flex flex-1 items-center justify-center text-xs text-slate-500 dark:text-neutral-400">
             Loading inspector...
           </div>
         ) : !episode ? (
-          <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-slate-500">
+          <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-slate-500 dark:text-neutral-400">
             Select an episode to inspect metadata and edit clips
           </div>
         ) : (
