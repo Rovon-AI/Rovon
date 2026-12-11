@@ -1980,14 +1980,14 @@ export function CurationStudio({
 
   if (datasetNotFound) {
     return (
-      <div className="flex h-dvh w-full flex-col items-center justify-center bg-zinc-50 px-6 text-center text-zinc-900">
-        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-zinc-200 bg-white">
-          <Database className="h-5 w-5 text-zinc-400" strokeWidth={1.75} />
+      <div className="flex h-dvh w-full flex-col items-center justify-center bg-zinc-50 px-6 text-center text-zinc-900 dark:bg-neutral-950 dark:text-neutral-100">
+        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-zinc-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+          <Database className="h-5 w-5 text-zinc-400 dark:text-neutral-500" strokeWidth={1.75} />
         </div>
-        <h1 className="text-base font-semibold text-zinc-900">
+        <h1 className="text-base font-semibold text-zinc-900 dark:text-neutral-100">
           {messages.studio.datasetNotFoundTitle}
         </h1>
-        <p className="mt-1 max-w-sm text-xs text-zinc-500">
+        <p className="mt-1 max-w-sm text-xs text-zinc-500 dark:text-neutral-400">
           {messages.studio.datasetNotFoundDescription}
         </p>
         <Link href="/datasets" className="mt-5">
@@ -1995,7 +1995,7 @@ export function CurationStudio({
             type="button"
             variant="outline"
             size="sm"
-            className="h-8 gap-1.5 rounded-md border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
+            className="h-8 gap-1.5 rounded-md border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
           >
             <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
             <span>{messages.studio.returnHome}</span>
@@ -2006,7 +2006,7 @@ export function CurationStudio({
   }
 
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden bg-zinc-50 text-zinc-900">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-zinc-50 text-zinc-900 dark:bg-neutral-950 dark:text-neutral-100">
       <HeaderBar
         teamId={selectedTeamId || undefined}
         teamName={selectedTeamSummary?.name}
@@ -2043,7 +2043,7 @@ export function CurationStudio({
       />
 
       {errorMessage && (
-        <div className="shrink-0 border-b border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700 md:hidden">
+        <div className="shrink-0 border-b border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700 md:hidden dark:border-rose-900/80 dark:bg-rose-950/50 dark:text-rose-300">
           {errorMessage}
         </div>
       )}
@@ -2059,7 +2059,7 @@ export function CurationStudio({
           </div>
         )}
 
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-zinc-50">
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-zinc-50 dark:bg-neutral-950">
           <CameraGrid
             datasetId={selectedDatasetId}
             datasetCameras={datasetCameras}
@@ -2111,7 +2111,7 @@ export function CurationStudio({
             <div
               aria-hidden="true"
               onClick={handleCloseDrawer}
-              className="fixed inset-0 z-40 bg-slate-900/35 backdrop-blur-[1px]"
+              className="fixed inset-0 z-40 bg-slate-900/35 backdrop-blur-[1px] dark:bg-black/60"
             />
 
             {mobileDrawer === "episodes" && (

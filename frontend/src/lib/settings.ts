@@ -26,10 +26,10 @@ export const DEFAULT_TICKLAB_SETTINGS: TickLabSettings = Object.freeze({
   defaultPlaybackRate: 1,
   frameSkipStep: 10,
   defaultTelemetryExpanded: true,
-  themeMode: "light",
+  themeMode: "system",
 });
 
-const SETTINGS_STORAGE_KEY = "ticklab.workspace.settings.v1";
+export const SETTINGS_STORAGE_KEY = "ticklab.workspace.settings.v1";
 
 const settingsListeners = new Set<() => void>();
 let cachedRawSettings: string | null | undefined;
