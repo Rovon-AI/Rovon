@@ -13,7 +13,7 @@ function Checkbox({
     <CheckboxPrimitive.Root
       data-slot="checkbox"
       className={cn(
-        "peer flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded border border-slate-300 bg-white text-white transition-colors outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50 data-checked:border-blue-600 data-checked:bg-blue-600",
+        "peer flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded border border-slate-300 bg-white text-white transition-colors outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50 data-checked:border-blue-600 data-checked:bg-blue-600 dark:border-neutral-600 dark:bg-neutral-900 dark:data-checked:border-blue-500 dark:data-checked:bg-blue-600",
         className
       )}
       {...props}

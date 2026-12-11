@@ -21,7 +21,7 @@ function Progress({
     >
       <ProgressPrimitive.Track
         data-slot="progress-track"
-        className="relative h-2 w-full overflow-hidden rounded-full bg-slate-200"
+        className="relative h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-neutral-800"
       >
         <ProgressPrimitive.Indicator
           data-slot="progress-indicator"

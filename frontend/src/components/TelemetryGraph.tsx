@@ -18,6 +18,7 @@ import {
   toggleDimensionSelection,
 } from "@/lib/telemetry";
 import type { ScrubTelemetrySnapshot, TelemetryBlockStore } from "@/lib/telemetryBlockStore";
+import { useResolvedTheme } from "@/lib/theme";
 import type { EpisodeTelemetryResponse } from "@/types/ticklab";
 
 const TELEMETRY_CACHE_CAPACITY = 64;
@@ -131,6 +132,7 @@ function TelemetryGraphInner({
   telemetryBlockStore,
   visible,
 }: TelemetryGraphProps) {
+  const resolvedTheme = useResolvedTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const plotRef = useRef<uPlot | null>(null);
   const mountedSeriesKeyRef = useRef<string>("");
@@ -403,7 +405,8 @@ function TelemetryGraphInner({
       return;
     }
 
-    if (plotRef.current && mountedSeriesKeyRef.current === seriesKey) {
+    const mountKey = `${resolvedTheme}|${seriesKey}`;
+    if (plotRef.current && mountedSeriesKeyRef.current === mountKey) {
       plotRef.current.setData(alignedData, true);
       plotRef.current.setScale("x", { min: 0, max: xMax });
       return;
@@ -463,6 +466,11 @@ function TelemetryGraphInner({
       const initialWidth = Math.max(200, container.clientWidth);
       const initialHeight = Math.max(76, container.clientHeight || DEFAULT_CHART_HEIGHT_PX);
 
+      const isDarkTheme = resolvedTheme === "dark";
+      const axisStroke = isDarkTheme ? "#a1a1aa" : "#94a3b8";
+      const gridStroke = isDarkTheme ? "#262626" : "#f1f5f9";
+      const tickStroke = isDarkTheme ? "#404040" : "#e2e8f0";
+
       const opts: uPlot.Options = {
         width: initialWidth,
         height: initialHeight,
@@ -485,17 +493,17 @@ function TelemetryGraphInner({
         },
         axes: [
           {
-            stroke: "#94a3b8",
-            grid: { stroke: "#f1f5f9", width: 1 },
-            ticks: { stroke: "#e2e8f0", size: 4 },
+            stroke: axisStroke,
+            grid: { stroke: gridStroke, width: 1 },
+            ticks: { stroke: tickStroke, size: 4 },
             font: "10px ui-monospace, monospace",
             size: 20,
             values: (_u, splits) => splits.map((v) => String(Math.round(v))),
           },
           {
-            stroke: "#94a3b8",
-            grid: { stroke: "#f1f5f9", width: 1 },
-            ticks: { stroke: "#e2e8f0", size: 4 },
+            stroke: axisStroke,
+            grid: { stroke: gridStroke, width: 1 },
+            ticks: { stroke: tickStroke, size: 4 },
             font: "10px ui-monospace, monospace",
             size: 46,
             values: (_u, splits) => splits.map((v) => (Number.isFinite(v) ? v.toFixed(2) : "")),
@@ -507,7 +515,7 @@ function TelemetryGraphInner({
 
       const plot = new UPlotCtor(opts, alignedData, container);
       plotRef.current = plot;
-      mountedSeriesKeyRef.current = seriesKey;
+      mountedSeriesKeyRef.current = mountKey;
 
       const over = plot.over;
       over.style.touchAction = "none";
@@ -581,7 +589,7 @@ function TelemetryGraphInner({
     return () => {
       cancelled = true;
     };
-  }, [visible, activeTelemetry, plottedAxes, playbackStore, destroyPlot]);
+  }, [visible, activeTelemetry, plottedAxes, playbackStore, destroyPlot, resolvedTheme]);
 
   // Immediately populate readout spans whenever telemetry or readout filter changes while paused.
   useEffect(() => {
@@ -620,26 +628,26 @@ function TelemetryGraphInner({
   return (
     <section
       aria-label="Telemetry waveform graph"
-      className="flex shrink-0 flex-col border-t border-slate-200 bg-white"
+      className="flex shrink-0 flex-col border-t border-slate-200 bg-white dark:border-neutral-800 dark:bg-neutral-900"
     >
-      <div className="flex h-8 items-center justify-between gap-2 border-b border-slate-100 px-3 sm:px-4">
+      <div className="flex h-8 items-center justify-between gap-2 border-b border-slate-100 px-3 sm:px-4 dark:border-neutral-800">
         <div className="flex min-w-0 flex-1 items-center gap-3 text-xs">
-          <span className="shrink-0 font-semibold tracking-tight text-slate-700">Telemetry</span>
+          <span className="shrink-0 font-semibold tracking-tight text-slate-700 dark:text-neutral-200">Telemetry</span>
           {hasAnyState && (
-            <span className="hidden shrink-0 items-center gap-1 text-[11px] text-slate-500 sm:flex">
-              <span className="inline-block h-0.5 w-3 bg-slate-600" />
+            <span className="hidden shrink-0 items-center gap-1 text-[11px] text-slate-500 sm:flex dark:text-neutral-400">
+              <span className="inline-block h-0.5 w-3 bg-slate-600 dark:bg-neutral-300" />
               <span>state</span>
             </span>
           )}
           {hasAnyAction && (
-            <span className="hidden shrink-0 items-center gap-1 text-[11px] text-slate-500 sm:flex">
-              <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-slate-400" />
+            <span className="hidden shrink-0 items-center gap-1 text-[11px] text-slate-500 sm:flex dark:text-neutral-400">
+              <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-slate-400 dark:border-neutral-500" />
               <span>action</span>
             </span>
           )}
-          {isLoading && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-slate-400" />}
+          {isLoading && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-slate-400 dark:text-neutral-500" />}
           {errorMessage && (
-            <span title={errorMessage} className="min-w-0 truncate text-[11px] text-rose-600">
+            <span title={errorMessage} className="min-w-0 truncate text-[11px] text-rose-600 dark:text-rose-400">
               {errorMessage}
             </span>
           )}
@@ -649,7 +657,7 @@ function TelemetryGraphInner({
           <div
             role="group"
             aria-label="Live value display scope"
-            className="inline-flex h-6 items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px]"
+            className="inline-flex h-6 items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px] dark:border-neutral-700 dark:bg-neutral-950"
           >
             <button
               type="button"
@@ -659,8 +667,8 @@ function TelemetryGraphInner({
               title="すべての次元の現在値を表示"
               className={`cursor-pointer rounded px-1.5 py-0.5 leading-none transition-colors disabled:cursor-default disabled:opacity-50 ${
                 readoutMode === "all"
-                  ? "bg-white font-medium text-slate-900 shadow-xs"
-                  : "text-slate-500 hover:text-slate-800"
+                  ? "bg-white font-medium text-slate-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50"
+                  : "text-slate-500 hover:text-slate-800 dark:text-neutral-400 dark:hover:text-neutral-100"
               }`}
             >
               All
@@ -673,8 +681,8 @@ function TelemetryGraphInner({
               title="グラフ表示中の軸の現在値のみ表示"
               className={`cursor-pointer rounded px-1.5 py-0.5 leading-none transition-colors disabled:cursor-default disabled:opacity-50 ${
                 readoutMode === "plotted"
-                  ? "bg-white font-medium text-slate-900 shadow-xs"
-                  : "text-slate-500 hover:text-slate-800"
+                  ? "bg-white font-medium text-slate-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50"
+                  : "text-slate-500 hover:text-slate-800 dark:text-neutral-400 dark:hover:text-neutral-100"
               }`}
             >
               Graph
@@ -703,7 +711,7 @@ function TelemetryGraphInner({
       <div className="relative h-24 w-full min-w-0 overflow-hidden sm:h-28">
         <div ref={containerRef} className="h-full w-full min-w-0 overflow-hidden" />
         {emptyMessage && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white text-xs text-slate-400">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white text-xs text-slate-400 dark:bg-neutral-900 dark:text-neutral-500">
             {emptyMessage}
           </div>
         )}
