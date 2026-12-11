@@ -309,21 +309,21 @@ export function ImportDatasetModal({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="border border-slate-200 bg-white sm:max-w-lg">
+      <DialogContent className="border border-slate-200 bg-white sm:max-w-lg dark:border-neutral-800 dark:bg-neutral-900">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+          <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-neutral-50">
             <span>データセットのインポート</span>
             {teamName && (
-              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
                 {teamName}
               </span>
             )}
           </DialogTitle>
-          <DialogDescription className="text-xs text-slate-500">
-            <span className="font-mono text-slate-700">meta/info.json</span>・
-            <span className="font-mono text-slate-700">meta/episodes/</span>・
-            <span className="font-mono text-slate-700">data/</span>・
-            <span className="font-mono text-slate-700">videos/</span> を含む LeRobot v3.0+
+          <DialogDescription className="text-xs text-slate-500 dark:text-neutral-400">
+            <span className="font-mono text-slate-700 dark:text-neutral-200">meta/info.json</span>・
+            <span className="font-mono text-slate-700 dark:text-neutral-200">meta/episodes/</span>・
+            <span className="font-mono text-slate-700 dark:text-neutral-200">data/</span>・
+            <span className="font-mono text-slate-700 dark:text-neutral-200">videos/</span> を含む LeRobot v3.0+
             データセットを取り込みます。
           </DialogDescription>
         </DialogHeader>
@@ -374,17 +374,17 @@ export function ImportDatasetModal({
                 onDrop={handleDrop}
                 className={`flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors ${
                   isImporting
-                    ? "cursor-not-allowed border-slate-200 bg-slate-50/70 opacity-60"
+                    ? "cursor-not-allowed border-slate-200 bg-slate-50/70 opacity-60 dark:border-neutral-800 dark:bg-neutral-950/60"
                     : isDragOver
-                      ? "cursor-copy border-blue-500 bg-blue-50/80"
-                      : "cursor-pointer border-slate-300 bg-slate-50/70 hover:border-slate-400 hover:bg-slate-100/80"
+                      ? "cursor-copy border-blue-500 bg-blue-50/80 dark:border-blue-500 dark:bg-blue-950/40"
+                      : "cursor-pointer border-slate-300 bg-slate-50/70 hover:border-slate-400 hover:bg-slate-100/80 dark:border-neutral-700 dark:bg-neutral-950/60 dark:hover:border-neutral-600 dark:hover:bg-neutral-800/60"
                 }`}
               >
                 <span
                   className={`flex h-10 w-10 items-center justify-center rounded-full border ${
                     isDragOver
-                      ? "border-blue-300 bg-blue-100 text-blue-600"
-                      : "border-slate-200 bg-white text-slate-500"
+                      ? "border-blue-300 bg-blue-100 text-blue-600 dark:border-blue-700 dark:bg-blue-950 dark:text-blue-400"
+                      : "border-slate-200 bg-white text-slate-500 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400"
                   }`}
                 >
                   <FileArchive className="h-5 w-5" />
@@ -392,19 +392,19 @@ export function ImportDatasetModal({
 
                 {selectedFile ? (
                   <span className="flex max-w-full flex-col items-center gap-0.5">
-                    <span className="max-w-full truncate text-xs font-medium text-slate-900">
+                    <span className="max-w-full truncate text-xs font-medium text-slate-900 dark:text-neutral-100">
                       {selectedFile.name}
                     </span>
-                    <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                    <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-neutral-400">
                       {formatByteSize(selectedFile.size)}
                     </span>
                   </span>
                 ) : (
                   <span className="flex flex-col items-center gap-0.5">
-                    <span className="text-xs font-medium text-slate-700">
+                    <span className="text-xs font-medium text-slate-700 dark:text-neutral-200">
                       .zip ファイルをドラッグ＆ドロップ、またはクリックして選択
                     </span>
-                    <span className="text-[11px] text-slate-400">
+                    <span className="text-[11px] text-slate-400 dark:text-neutral-500">
                       同一ボリューム上で高速ストリーミング展開します
                     </span>
                   </span>
@@ -414,7 +414,7 @@ export function ImportDatasetModal({
               <div className="space-y-1.5">
                 <label
                   htmlFor="ticklab-import-zip-name"
-                  className="block text-xs font-medium text-slate-700"
+                  className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   データセット ID（任意）
                 </label>
@@ -425,15 +425,15 @@ export function ImportDatasetModal({
                   disabled={isImporting}
                   onChange={(event) => setZipDatasetName(event.target.value)}
                   placeholder="例: so101_run_01"
-                  className="h-8 border-slate-200 bg-slate-50 text-xs text-slate-900 placeholder:text-slate-400 focus-visible:bg-white"
+                  className="h-8 border-slate-200 bg-slate-50 text-xs text-slate-900 placeholder:text-slate-400 focus-visible:bg-white dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus-visible:bg-neutral-950"
                 />
               </div>
 
               {isImporting && (
-                <div className="space-y-2 rounded-md border border-blue-200 bg-blue-50/60 p-3">
-                  <div className="flex items-center justify-between gap-2 text-xs text-slate-800">
+                <div className="space-y-2 rounded-md border border-blue-200 bg-blue-50/60 p-3 dark:border-blue-900/80 dark:bg-blue-950/40">
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-800 dark:text-neutral-200">
                     {isPhaseTwoProcessing ? (
-                      <span className="flex items-center gap-1.5 font-medium text-blue-700">
+                      <span className="flex items-center gap-1.5 font-medium text-blue-700 dark:text-blue-300">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         <span>サーバーで展開・メタデータ検証中...</span>
                       </span>
@@ -456,7 +456,7 @@ export function ImportDatasetModal({
               <div className="space-y-1.5">
                 <label
                   htmlFor="ticklab-import-local-path"
-                  className="block text-xs font-medium text-slate-700"
+                  className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   ローカルフォルダパス
                 </label>
@@ -467,12 +467,12 @@ export function ImportDatasetModal({
                   disabled={isImporting}
                   onChange={(event) => setLocalSourcePath(event.target.value)}
                   placeholder="/home/user/datasets/my_lerobot_dataset"
-                  className="h-8 border-slate-200 bg-slate-50 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus-visible:bg-white"
+                  className="h-8 border-slate-200 bg-slate-50 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus-visible:bg-white dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus-visible:bg-neutral-950"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <span className="block text-xs font-medium text-slate-700">取り込み方式</span>
+                <span className="block text-xs font-medium text-slate-700 dark:text-neutral-300">取り込み方式</span>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -480,14 +480,14 @@ export function ImportDatasetModal({
                     onClick={() => setLocalMode("link")}
                     className={`flex cursor-pointer items-start gap-2 rounded-md border p-2.5 text-left transition-colors ${
                       localMode === "link"
-                        ? "border-blue-500 bg-blue-50/70 text-blue-900"
-                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        ? "border-blue-500 bg-blue-50/70 text-blue-900 dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-200"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
                     }`}
                   >
                     <Link2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span className="flex flex-col gap-0.5">
                       <span className="text-xs font-semibold">リンク (symlink)</span>
-                      <span className="text-[11px] text-slate-500">複製ゼロで即座に登録</span>
+                      <span className="text-[11px] text-slate-500 dark:text-neutral-400">複製ゼロで即座に登録</span>
                     </span>
                   </button>
 
@@ -497,14 +497,14 @@ export function ImportDatasetModal({
                     onClick={() => setLocalMode("copy")}
                     className={`flex cursor-pointer items-start gap-2 rounded-md border p-2.5 text-left transition-colors ${
                       localMode === "copy"
-                        ? "border-blue-500 bg-blue-50/70 text-blue-900"
-                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        ? "border-blue-500 bg-blue-50/70 text-blue-900 dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-200"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
                     }`}
                   >
                     <Copy className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span className="flex flex-col gap-0.5">
                       <span className="text-xs font-semibold">コピー (copy)</span>
-                      <span className="text-[11px] text-slate-500">管理ディレクトリへ複製</span>
+                      <span className="text-[11px] text-slate-500 dark:text-neutral-400">管理ディレクトリへ複製</span>
                     </span>
                   </button>
                 </div>
@@ -513,7 +513,7 @@ export function ImportDatasetModal({
               <div className="space-y-1.5">
                 <label
                   htmlFor="ticklab-import-local-name"
-                  className="block text-xs font-medium text-slate-700"
+                  className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   データセット ID（任意）
                 </label>
@@ -524,12 +524,12 @@ export function ImportDatasetModal({
                   disabled={isImporting}
                   onChange={(event) => setLocalDatasetName(event.target.value)}
                   placeholder={deriveDatasetIdFromPath(localSourcePath) || "省略時はフォルダ名を使用"}
-                  className="h-8 border-slate-200 bg-slate-50 text-xs text-slate-900 placeholder:text-slate-400 focus-visible:bg-white"
+                  className="h-8 border-slate-200 bg-slate-50 text-xs text-slate-900 placeholder:text-slate-400 focus-visible:bg-white dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus-visible:bg-neutral-950"
                 />
               </div>
 
               {isImporting && (
-                <div className="flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50/60 p-3 text-xs font-medium text-blue-700">
+                <div className="flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50/60 p-3 text-xs font-medium text-blue-700 dark:border-blue-900/80 dark:bg-blue-950/40 dark:text-blue-300">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   <span>ローカルフォルダを検証・登録しています...</span>
                 </div>
@@ -538,19 +538,19 @@ export function ImportDatasetModal({
           </Tabs>
 
           {errorMessage && (
-            <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
+            <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700 dark:border-rose-900/80 dark:bg-rose-950/50 dark:text-rose-300">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{errorMessage}</span>
             </div>
           )}
 
-          <DialogFooter className="border-t border-slate-100 bg-slate-50">
+          <DialogFooter className="border-t border-slate-100 bg-slate-50 dark:border-neutral-800 dark:bg-neutral-950">
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={handleCancelOrClose}
-              className="border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-100"
+              className="border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
             >
               キャンセル
             </Button>
@@ -561,7 +561,7 @@ export function ImportDatasetModal({
                 isImporting ||
                 (activeTab === "zip" ? !selectedFile : !localSourcePath.trim())
               }
-              className="bg-blue-600 text-xs text-white hover:bg-blue-700"
+              className="bg-blue-600 text-xs text-white hover:bg-blue-700 dark:hover:bg-blue-500"
             >
               {isImporting ? (
                 <>

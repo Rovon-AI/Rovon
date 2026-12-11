@@ -14,6 +14,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { useState } from "react";
+import { ThemeModeControl } from "@/components/ThemeModeControl";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,13 +57,15 @@ function RuleRow({ satisfied, label }: { satisfied: boolean; label: string }) {
   return (
     <div
       className={`flex items-center gap-1.5 text-xs ${
-        satisfied ? "text-emerald-700" : "text-slate-500"
+        satisfied
+          ? "text-emerald-700 dark:text-emerald-400"
+          : "text-slate-500 dark:text-neutral-400"
       }`}
     >
       {satisfied ? (
-        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
       ) : (
-        <Circle className="h-3.5 w-3.5 shrink-0 text-slate-300" />
+        <Circle className="h-3.5 w-3.5 shrink-0 text-slate-300 dark:text-neutral-600" />
       )}
       <span>{label}</span>
     </div>
@@ -256,16 +259,17 @@ export function AuthGate({
   const bannerError = resolveErrorBanner();
 
   return (
-    <div className="flex min-h-dvh w-full items-center justify-center bg-zinc-50 px-4 py-8 text-zinc-900">
+    <div className="flex min-h-dvh w-full items-center justify-center bg-zinc-50 px-4 py-8 text-zinc-900 dark:bg-neutral-950 dark:text-neutral-100">
       <div className="w-full max-w-md space-y-4">
-        <div className="flex justify-end">
-          <label className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-600">
-            <Globe className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.75} />
+        <div className="flex items-center justify-end gap-2">
+          <ThemeModeControl compact />
+          <label className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
+            <Globe className="h-3.5 w-3.5 text-zinc-400 dark:text-neutral-500" strokeWidth={1.75} />
             <select
               aria-label={messages.auth.languageLabel}
               value={locale}
               onChange={(event) => setLocale(event.target.value as Locale)}
-              className="cursor-pointer bg-transparent text-xs font-medium text-zinc-700 outline-none"
+              className="cursor-pointer bg-transparent text-xs font-medium text-zinc-700 outline-none dark:bg-neutral-900 dark:text-neutral-200"
             >
               {SUPPORTED_LOCALES.map((item) => (
                 <option key={item.code} value={item.code}>
@@ -280,13 +284,13 @@ export function AuthGate({
           <img
             src="/images/ticklab-logo.png"
             alt="TickLab"
-            className="mb-2 h-11 w-auto object-contain"
+            className="mb-2 h-11 w-auto object-contain dark:invert dark:hue-rotate-180"
           />
-          <p className="text-xs text-zinc-500">{messages.auth.subtitle}</p>
+          <p className="text-xs text-zinc-500 dark:text-neutral-400">{messages.auth.subtitle}</p>
         </div>
 
         {noticeMessage && (
-          <div className="flex items-start justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
+          <div className="flex items-start justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-200">
             <div className="flex items-start gap-2">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{noticeMessage}</span>
@@ -298,7 +302,7 @@ export function AuthGate({
                 size="sm"
                 disabled={isBusy}
                 onClick={onRetryConnection}
-                className="h-7 shrink-0 border-amber-300 bg-white px-2 text-xs text-amber-900 hover:bg-amber-100"
+                className="h-7 shrink-0 border-amber-300 bg-white px-2 text-xs text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-neutral-900 dark:text-amber-200 dark:hover:bg-amber-950/80"
               >
                 <RefreshCw className="h-3 w-3" />
                 <span>{messages.auth.retryConnection}</span>
@@ -307,14 +311,14 @@ export function AuthGate({
           </div>
         )}
 
-        <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white p-5">
-          <div className="mb-4 border-b border-zinc-100 pb-3">
-            <h2 className="text-sm font-semibold text-zinc-900">
+        <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="mb-4 border-b border-zinc-100 pb-3 dark:border-neutral-800">
+            <h2 className="text-sm font-semibold text-zinc-900 dark:text-neutral-50">
               {view === "login"
                 ? messages.auth.loginTitle
                 : messages.auth.registerTitle}
             </h2>
-            <p className="mt-0.5 text-xs text-zinc-500">
+            <p className="mt-0.5 text-xs text-zinc-500 dark:text-neutral-400">
               {view === "login"
                 ? messages.auth.loginDescription
                 : messages.auth.registerDescription}
@@ -326,7 +330,7 @@ export function AuthGate({
               <div className="space-y-1.5">
                 <label
                   htmlFor="ticklab-login-username"
-                  className="block text-xs font-medium text-slate-700"
+                  className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   {messages.auth.usernameLabel}
                 </label>
@@ -340,10 +344,10 @@ export function AuthGate({
                   onChange={(event) => setLoginUsername(event.target.value)}
                   placeholder={messages.auth.usernamePlaceholder}
                   aria-invalid={Boolean(loginUsernameError)}
-                  className="h-9 border-slate-200 bg-slate-50 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:bg-white"
+                  className="h-9 border-slate-200 bg-slate-50 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:bg-white dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus-visible:bg-neutral-950"
                 />
                 {loginUsernameError && (
-                  <p className="text-xs text-rose-600">{loginUsernameError}</p>
+                  <p className="text-xs text-rose-600 dark:text-rose-400">{loginUsernameError}</p>
                 )}
               </div>
 
@@ -351,11 +355,11 @@ export function AuthGate({
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor="ticklab-login-password"
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                   >
                     {messages.auth.passwordLabel}
                   </label>
-                  <span className="text-xs text-slate-400">
+                  <span className="text-xs text-slate-400 dark:text-neutral-500">
                     {formatMessage(messages.auth.passwordHint, {
                       min: minLen,
                       max: maxLen,
@@ -375,7 +379,7 @@ export function AuthGate({
                       max: maxLen,
                     })}
                     aria-invalid={Boolean(loginPasswordError)}
-                    className="h-9 border-slate-200 bg-slate-50 pr-9 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus-visible:bg-white"
+                    className="h-9 border-slate-200 bg-slate-50 pr-9 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus-visible:bg-white dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus-visible:bg-neutral-950"
                   />
                   <button
                     type="button"
@@ -386,7 +390,7 @@ export function AuthGate({
                         ? messages.auth.hidePasswordAria
                         : messages.auth.showPasswordAria
                     }
-                    className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400 hover:text-slate-600"
+                    className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400 hover:text-slate-600 dark:text-neutral-500 dark:hover:text-neutral-300"
                   >
                     {showLoginPassword ? (
                       <EyeOff className="h-4 w-4" />
@@ -396,12 +400,12 @@ export function AuthGate({
                   </button>
                 </div>
                 {loginPasswordError && (
-                  <p className="text-xs text-rose-600">{loginPasswordError}</p>
+                  <p className="text-xs text-rose-600 dark:text-rose-400">{loginPasswordError}</p>
                 )}
               </div>
 
               {bannerError && (
-                <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
+                <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700 dark:border-rose-900/80 dark:bg-rose-950/50 dark:text-rose-300">
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>{bannerError}</span>
                 </div>
@@ -410,7 +414,7 @@ export function AuthGate({
               <Button
                 type="submit"
                 disabled={isBusy}
-                className="h-9 w-full bg-blue-600 text-xs font-medium text-white hover:bg-blue-700"
+                className="h-9 w-full bg-blue-600 text-xs font-medium text-white hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500"
               >
                 {isSubmitting ? (
                   <>
@@ -426,7 +430,7 @@ export function AuthGate({
               </Button>
             </form>
           ) : !config.registration_enabled ? (
-            <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+            <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
               {messages.auth.registrationDisabled}
             </div>
           ) : (
@@ -434,7 +438,7 @@ export function AuthGate({
               <div className="space-y-1.5">
                 <label
                   htmlFor="ticklab-reg-username"
-                  className="block text-xs font-medium text-slate-700"
+                  className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   {messages.auth.usernameRegisterLabel}
                 </label>
@@ -451,23 +455,23 @@ export function AuthGate({
                     max: userMaxLen,
                   })}
                   aria-invalid={Boolean(regUsernameError)}
-                  className="h-9 border-slate-200 bg-slate-50 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:bg-white"
+                  className="h-9 border-slate-200 bg-slate-50 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:bg-white dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus-visible:bg-neutral-950"
                 />
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-400 dark:text-neutral-500">
                   {formatMessage(messages.auth.usernameHint, {
                     min: userMinLen,
                     max: userMaxLen,
                   })}
                 </p>
                 {regUsernameError && (
-                  <p className="text-xs text-rose-600">{regUsernameError}</p>
+                  <p className="text-xs text-rose-600 dark:text-rose-400">{regUsernameError}</p>
                 )}
               </div>
 
               <div className="space-y-1.5">
                 <label
                   htmlFor="ticklab-reg-password"
-                  className="block text-xs font-medium text-slate-700"
+                  className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   {messages.auth.passwordRegisterLabel}
                 </label>
@@ -484,7 +488,7 @@ export function AuthGate({
                       { min: minLen, max: maxLen },
                     )}
                     aria-invalid={Boolean(regPasswordError)}
-                    className="h-9 border-slate-200 bg-slate-50 pr-9 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus-visible:bg-white"
+                    className="h-9 border-slate-200 bg-slate-50 pr-9 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus-visible:bg-white dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus-visible:bg-neutral-950"
                   />
                   <button
                     type="button"
@@ -495,7 +499,7 @@ export function AuthGate({
                         ? messages.auth.hidePasswordAria
                         : messages.auth.showPasswordAria
                     }
-                    className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400 hover:text-slate-600"
+                    className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400 hover:text-slate-600 dark:text-neutral-500 dark:hover:text-neutral-300"
                   >
                     {showRegPassword ? (
                       <EyeOff className="h-4 w-4" />
@@ -505,14 +509,14 @@ export function AuthGate({
                   </button>
                 </div>
                 {regPasswordError && (
-                  <p className="text-xs text-rose-600">{regPasswordError}</p>
+                  <p className="text-xs text-rose-600 dark:text-rose-400">{regPasswordError}</p>
                 )}
               </div>
 
               <div className="space-y-1.5">
                 <label
                   htmlFor="ticklab-reg-confirm-password"
-                  className="block text-xs font-medium text-slate-700"
+                  className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   {messages.auth.confirmPasswordLabel}
                 </label>
@@ -526,7 +530,7 @@ export function AuthGate({
                     onChange={(event) => setRegConfirmPassword(event.target.value)}
                     placeholder={messages.auth.confirmPasswordPlaceholder}
                     aria-invalid={regTouched && !regPasswordsMatch}
-                    className="h-9 border-slate-200 bg-slate-50 pr-9 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus-visible:bg-white"
+                    className="h-9 border-slate-200 bg-slate-50 pr-9 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus-visible:bg-white dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus-visible:bg-neutral-950"
                   />
                   <button
                     type="button"
@@ -537,7 +541,7 @@ export function AuthGate({
                         ? messages.auth.hideConfirmPasswordAria
                         : messages.auth.showConfirmPasswordAria
                     }
-                    className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400 hover:text-slate-600"
+                    className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400 hover:text-slate-600 dark:text-neutral-500 dark:hover:text-neutral-300"
                   >
                     {showRegConfirm ? (
                       <EyeOff className="h-4 w-4" />
@@ -548,7 +552,7 @@ export function AuthGate({
                 </div>
               </div>
 
-              <div className="space-y-1 rounded-md border border-slate-100 bg-slate-50 px-3 py-2.5">
+              <div className="space-y-1 rounded-md border border-slate-100 bg-slate-50 px-3 py-2.5 dark:border-neutral-800 dark:bg-neutral-950">
                 <RuleRow
                   satisfied={regPasswordCheck.validLength}
                   label={formatMessage(messages.auth.ruleLength, {
@@ -569,7 +573,7 @@ export function AuthGate({
               </div>
 
               {bannerError && (
-                <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
+                <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700 dark:border-rose-900/80 dark:bg-rose-950/50 dark:text-rose-300">
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>{bannerError}</span>
                 </div>
@@ -578,7 +582,7 @@ export function AuthGate({
               <Button
                 type="submit"
                 disabled={isBusy}
-                className="h-9 w-full bg-blue-600 text-xs font-medium text-white hover:bg-blue-700"
+                className="h-9 w-full bg-blue-600 text-xs font-medium text-white hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500"
               >
                 {isSubmitting ? (
                   <>
@@ -597,7 +601,7 @@ export function AuthGate({
         </div>
 
         {/* Navigation link below the card box */}
-        <div className="text-center text-xs text-slate-600">
+        <div className="text-center text-xs text-slate-600 dark:text-neutral-400">
           {view === "login" ? (
             config.registration_enabled ? (
               <p>
@@ -606,13 +610,13 @@ export function AuthGate({
                   type="button"
                   disabled={isBusy}
                   onClick={() => switchView("register")}
-                  className="cursor-pointer font-medium text-blue-600 underline-offset-2 hover:text-blue-700 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                  className="cursor-pointer font-medium text-blue-600 underline-offset-2 hover:text-blue-700 hover:underline disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-400 dark:hover:text-blue-300"
                 >
                   {messages.auth.goToRegisterLink}
                 </button>
               </p>
             ) : (
-              <p className="text-slate-500">{messages.auth.registrationDisabled}</p>
+              <p className="text-slate-500 dark:text-neutral-500">{messages.auth.registrationDisabled}</p>
             )
           ) : (
             <p>
@@ -621,7 +625,7 @@ export function AuthGate({
                 type="button"
                 disabled={isBusy}
                 onClick={() => switchView("login")}
-                className="cursor-pointer font-medium text-blue-600 underline-offset-2 hover:text-blue-700 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                className="cursor-pointer font-medium text-blue-600 underline-offset-2 hover:text-blue-700 hover:underline disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-400 dark:hover:text-blue-300"
               >
                 {messages.auth.goToLoginLink}
               </button>
@@ -630,22 +634,22 @@ export function AuthGate({
         </div>
 
         {config.dev_mode_enabled && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-4">
+          <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-800/80 dark:bg-amber-950/40">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Terminal className="h-4 w-4 text-amber-700" />
-                <span className="text-xs font-semibold text-amber-900">
+                <Terminal className="h-4 w-4 text-amber-700 dark:text-amber-400" />
+                <span className="text-xs font-semibold text-amber-900 dark:text-amber-200">
                   {messages.auth.devModeTitle}
                 </span>
               </div>
               <Badge
                 variant="outline"
-                className="border-amber-300 bg-amber-100 text-xs font-semibold text-amber-800"
+                className="border-amber-300 bg-amber-100 text-xs font-semibold text-amber-800 dark:border-amber-700 dark:bg-amber-950/80 dark:text-amber-300"
               >
                 {messages.auth.devModeBadge}
               </Badge>
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-amber-800">
+            <p className="mt-1.5 text-xs leading-relaxed text-amber-800 dark:text-amber-300/90">
               {messages.auth.devModeDescription}
             </p>
             <Button
@@ -653,7 +657,7 @@ export function AuthGate({
               variant="outline"
               disabled={isBusy}
               onClick={handleDevLogin}
-              className="mt-3 h-8 w-full border-amber-300 bg-white text-xs font-medium text-amber-900 hover:bg-amber-100/70"
+              className="mt-3 h-8 w-full border-amber-300 bg-white text-xs font-medium text-amber-900 hover:bg-amber-100/70 dark:border-amber-700 dark:bg-neutral-900 dark:text-amber-200 dark:hover:bg-amber-950/80"
             >
               {isDevLoggingIn ? (
                 <>
