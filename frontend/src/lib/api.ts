@@ -3,6 +3,7 @@ import type {
   AuthConfig,
   AuthSession,
   DatasetSummary,
+  DeleteAccountResponse,
   DeleteDatasetResponse,
   DeleteTeamResponse,
   EditHistoryState,
@@ -276,6 +277,14 @@ export async function logoutAccount(): Promise<LogoutResponse> {
   return requestJson<LogoutResponse>(
     "/api/auth/logout",
     { method: "POST" },
+    AUTH_MUTATION_TIMEOUT_MS,
+  );
+}
+
+export async function deleteAccount(password: string): Promise<DeleteAccountResponse> {
+  return requestJson<DeleteAccountResponse>(
+    "/api/auth/delete-account",
+    jsonRequestInit("POST", { password }),
     AUTH_MUTATION_TIMEOUT_MS,
   );
 }

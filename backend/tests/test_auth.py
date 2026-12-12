@@ -5,8 +5,11 @@ from __future__ import annotations
 from http.cookies import SimpleCookie
 import json
 import os
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
+import uuid
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -14,6 +17,7 @@ from sqlalchemy import select
 from starlette.requests import Request
 
 from ticklab_server.auth import (
+    DELETE_ACCOUNT_MAX_ATTEMPTS_PER_USER,
     DEV_NON_LOGINABLE_HASH,
     SESSION_COOKIE_NAME,
     SlidingWindowRateLimiter,
@@ -23,8 +27,9 @@ from ticklab_server.auth import (
     verify_password,
     verify_same_origin_request,
 )
-from ticklab_server.database import UserSession
+from ticklab_server.database import Dataset, Team, TeamMember, User, UserSession
 from ticklab_server.models import (
+    DeleteAccountRequest,
     LoginRequest,
     RegisterRequest,
     validate_password_format,
@@ -179,6 +184,13 @@ class AuthUnitTests(unittest.TestCase):
                 )
             )
         self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_delete_account_request_validation(self) -> None:
+        self.assertEqual(DeleteAccountRequest(password="Pass1234").password, "Pass1234")
+        with self.assertRaises(ValidationError):
+            DeleteAccountRequest(password="")
+        with self.assertRaises(ValidationError):
+            DeleteAccountRequest(password="a" * 129)
 
 
 class AuthIntegrationTests(PostgreSQLTransactionTestCase):
@@ -361,6 +373,306 @@ class AuthIntegrationTests(PostgreSQLTransactionTestCase):
                 json_body={"username": "dev", "password": "Pass1234"},
             )
             self.assertEqual(status_code, 401)
+
+    def _register_user(self, username: str, password: str = "Pass1234") -> tuple[str, str]:
+        status_code, headers, body = self.request(
+            "POST",
+            "/api/auth/register",
+            json_body={"username": username, "password": password},
+        )
+        self.assertEqual(status_code, 201)
+        token = _extract_session_cookie(headers)
+        self.assertIsNotNone(token)
+        assert token is not None
+        user_id = json.loads(body.decode("utf-8"))["user"]["id"]
+        return user_id, token
+
+    def _insert_dummy_dataset(
+        self,
+        *,
+        dataset_id: str,
+        team_id: uuid.UUID,
+        created_by: uuid.UUID,
+        root_path: str,
+    ) -> Dataset:
+        ds = Dataset(
+            id=dataset_id,
+            name=dataset_id,
+            team_id=team_id,
+            created_by=created_by,
+            root_path=root_path,
+            codebase_version="v3.0",
+            robot_type="so101",
+            fps=30,
+            total_episodes=1,
+            total_frames=10,
+            total_tasks=1,
+            chunks_size=1000,
+            data_path_template="data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet",
+            video_path_template=None,
+            cameras_json="[]",
+            state_info_json=None,
+            action_info_json=None,
+            updated_at="2026-12-12T00:00:00Z",
+        )
+        self.db.add(ds)
+        self.db.flush()
+        return ds
+
+    def test_delete_account_physical_deletion_cleanup_and_re_registration(self) -> None:
+        owner_id_str, owner_token = self._register_user("SharedOwner01")
+        alice_id_str, alice_token_1 = self._register_user("AliceDel01", "Pass1234")
+        alice_uuid = uuid.UUID(alice_id_str)
+        owner_uuid = uuid.UUID(owner_id_str)
+
+        # Create a second active session for Alice
+        status_code, login_headers, _ = self.request(
+            "POST",
+            "/api/auth/login",
+            json_body={"username": "AliceDel01", "password": "Pass1234"},
+        )
+        self.assertEqual(status_code, 200)
+        alice_token_2 = _extract_session_cookie(login_headers)
+        self.assertIsNotNone(alice_token_2)
+        assert alice_token_2 is not None
+
+        # Create a shared team owned by SharedOwner01 and add Alice as editor
+        status_code, _, team_body = self.request(
+            "POST",
+            "/api/teams",
+            headers={"cookie": f"{SESSION_COOKIE_NAME}={owner_token}"},
+            json_body={"name": "SharedLab"},
+        )
+        self.assertEqual(status_code, 201)
+        shared_team_id = uuid.UUID(json.loads(team_body.decode("utf-8"))["id"])
+        status_code, _, _ = self.request(
+            "POST",
+            f"/api/teams/{shared_team_id}/members",
+            headers={"cookie": f"{SESSION_COOKIE_NAME}={owner_token}"},
+            json_body={"username": "AliceDel01", "role": "editor"},
+        )
+        self.assertEqual(status_code, 201)
+
+        personal_team = self.db.scalar(
+            select(Team).where(Team.is_personal.is_(True), Team.created_by == alice_uuid)
+        )
+        self.assertIsNotNone(personal_team)
+        assert personal_team is not None
+        personal_team_id = personal_team.id
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_root = Path(tmp_dir)
+            datasets_dir = tmp_root / "datasets"
+            cache_dir = tmp_root / "cache"
+            external_target = tmp_root / "external_source_dataset"
+            external_target.mkdir(parents=True, exist_ok=True)
+            (external_target / "marker.txt").write_text("keep-me", encoding="utf-8")
+
+            personal_dir = datasets_dir / str(personal_team_id)
+            personal_dir.mkdir(parents=True, exist_ok=True)
+            copied_ds_dir = personal_dir / "ds-copied"
+            copied_ds_dir.mkdir(parents=True, exist_ok=True)
+            (copied_ds_dir / "info.json").write_text("{}", encoding="utf-8")
+            linked_ds_path = personal_dir / "ds-linked"
+            linked_ds_path.symlink_to(external_target, target_is_directory=True)
+
+            self._insert_dummy_dataset(
+                dataset_id="ds-copied",
+                team_id=personal_team_id,
+                created_by=alice_uuid,
+                root_path=f"{personal_team_id}/ds-copied",
+            )
+            self._insert_dummy_dataset(
+                dataset_id="ds-linked",
+                team_id=personal_team_id,
+                created_by=alice_uuid,
+                root_path=f"{personal_team_id}/ds-linked",
+            )
+            self._insert_dummy_dataset(
+                dataset_id="ds-shared-by-alice",
+                team_id=shared_team_id,
+                created_by=alice_uuid,
+                root_path=f"{shared_team_id}/ds-shared-by-alice",
+            )
+
+            with patch.dict(
+                os.environ,
+                {
+                    "TICKLAB_DATASETS_DIR": str(datasets_dir),
+                    "TICKLAB_CACHE_DIR": str(cache_dir),
+                },
+            ):
+                status_code, headers, body = self.request(
+                    "POST",
+                    "/api/auth/delete-account",
+                    headers={"cookie": f"{SESSION_COOKIE_NAME}={alice_token_2}"},
+                    json_body={"password": "Pass1234"},
+                )
+
+            self.assertEqual(status_code, 200)
+            resp_json = json.loads(body.decode("utf-8"))
+            self.assertTrue(resp_json["ok"])
+            self.assertEqual(resp_json["deleted_username"], "AliceDel01")
+            self.assertEqual(resp_json["deleted_personal_datasets"], 2)
+            self.assertEqual(_extract_session_cookie(headers), "")
+
+            # Copied dataset & symlink removed, external target intact
+            self.assertFalse(copied_ds_dir.exists())
+            self.assertFalse(linked_ds_path.is_symlink())
+            self.assertTrue((external_target / "marker.txt").exists())
+
+        self.db.expire_all()
+        # Physical deletion checks in PostgreSQL
+        self.assertIsNone(self.db.get(User, alice_uuid))
+        self.assertIsNone(self.db.get(Team, personal_team_id))
+        self.assertEqual(
+            self.db.scalars(select(UserSession).where(UserSession.user_id == alice_uuid)).all(),
+            [],
+        )
+        self.assertEqual(
+            self.db.scalars(select(TeamMember).where(TeamMember.user_id == alice_uuid)).all(),
+            [],
+        )
+        self.assertIsNone(self.db.get(Dataset, "ds-copied"))
+        self.assertIsNone(self.db.get(Dataset, "ds-linked"))
+
+        # Shared dataset survives with created_by set to NULL
+        shared_ds = self.db.get(Dataset, "ds-shared-by-alice")
+        self.assertIsNotNone(shared_ds)
+        assert shared_ds is not None
+        self.assertIsNone(shared_ds.created_by)
+        self.assertIsNotNone(self.db.get(User, owner_uuid))
+
+        # Both old sessions are rejected and login fails
+        for tok in (alice_token_1, alice_token_2):
+            status_code, _, _ = self.request(
+                "GET", "/api/auth/me", headers={"cookie": f"{SESSION_COOKIE_NAME}={tok}"}
+            )
+            self.assertEqual(status_code, 401)
+        status_code, _, _ = self.request(
+            "POST",
+            "/api/auth/login",
+            json_body={"username": "AliceDel01", "password": "Pass1234"},
+        )
+        self.assertEqual(status_code, 401)
+
+        # Same username can be re-registered cleanly after physical deletion
+        re_user_id, _ = self._register_user("AliceDel01", "NewPass99")
+        self.assertNotEqual(re_user_id, alice_id_str)
+
+    def test_delete_account_guards_wrong_password_csrf_owned_team_dev_and_rate_limit(self) -> None:
+        # Unauthenticated request returns 401
+        status_code, _, _ = self.request(
+            "POST",
+            "/api/auth/delete-account",
+            json_body={"password": "Pass1234"},
+        )
+        self.assertEqual(status_code, 401)
+
+        alice_id_str, alice_token = self._register_user("GuardUser01", "Pass1234")
+        bob_id_str, _ = self._register_user("GuardPeer01", "Pass1234")
+        alice_uuid = uuid.UUID(alice_id_str)
+
+        # Cross-site CSRF check returns 403
+        status_code, _, _ = self.request(
+            "POST",
+            "/api/auth/delete-account",
+            headers={
+                "cookie": f"{SESSION_COOKIE_NAME}={alice_token}",
+                "origin": "https://evil.example",
+                "sec-fetch-site": "cross-site",
+            },
+            json_body={"password": "Pass1234"},
+        )
+        self.assertEqual(status_code, 403)
+
+        # Wrong password returns 403 and preserves user
+        status_code, _, _ = self.request(
+            "POST",
+            "/api/auth/delete-account",
+            headers={"cookie": f"{SESSION_COOKIE_NAME}={alice_token}"},
+            json_body={"password": "Wrong999"},
+        )
+        self.assertEqual(status_code, 403)
+        self.db.expire_all()
+        self.assertIsNotNone(self.db.get(User, alice_uuid))
+
+        # Owned shared team blocks deletion with 409 until ownership is transferred
+        status_code, _, team_body = self.request(
+            "POST",
+            "/api/teams",
+            headers={"cookie": f"{SESSION_COOKIE_NAME}={alice_token}"},
+            json_body={"name": "OwnedTeam"},
+        )
+        self.assertEqual(status_code, 201)
+        team_id = json.loads(team_body.decode("utf-8"))["id"]
+        status_code, _, _ = self.request(
+            "POST",
+            f"/api/teams/{team_id}/members",
+            headers={"cookie": f"{SESSION_COOKIE_NAME}={alice_token}"},
+            json_body={"username": "GuardPeer01", "role": "admin"},
+        )
+        self.assertEqual(status_code, 201)
+
+        status_code, _, _ = self.request(
+            "POST",
+            "/api/auth/delete-account",
+            headers={"cookie": f"{SESSION_COOKIE_NAME}={alice_token}"},
+            json_body={"password": "Pass1234"},
+        )
+        self.assertEqual(status_code, 409)
+
+        # Transfer ownership -> deletion now succeeds
+        status_code, _, _ = self.request(
+            "POST",
+            f"/api/teams/{team_id}/transfer-ownership",
+            headers={"cookie": f"{SESSION_COOKIE_NAME}={alice_token}"},
+            json_body={"target_user_id": bob_id_str},
+        )
+        self.assertEqual(status_code, 200)
+
+        status_code, _, _ = self.request(
+            "POST",
+            "/api/auth/delete-account",
+            headers={"cookie": f"{SESSION_COOKIE_NAME}={alice_token}"},
+            json_body={"password": "Pass1234"},
+        )
+        self.assertEqual(status_code, 200)
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(User, alice_uuid))
+
+        # Dev account cannot be deleted
+        with patch.dict(os.environ, {"TICKLAB_DEV_AUTH_MODE": "true"}):
+            status_code, dev_headers, _ = self.request("POST", "/api/auth/dev-login")
+            self.assertEqual(status_code, 200)
+            dev_token = _extract_session_cookie(dev_headers)
+            assert dev_token is not None
+            status_code, _, _ = self.request(
+                "POST",
+                "/api/auth/delete-account",
+                headers={"cookie": f"{SESSION_COOKIE_NAME}={dev_token}"},
+                json_body={"password": "anything"},
+            )
+            self.assertEqual(status_code, 403)
+
+        # Rate limit blocks repeated delete-account attempts
+        _, rate_token = self._register_user("RateUser01", "Pass1234")
+        for _ in range(DELETE_ACCOUNT_MAX_ATTEMPTS_PER_USER):
+            status_code, _, _ = self.request(
+                "POST",
+                "/api/auth/delete-account",
+                headers={"cookie": f"{SESSION_COOKIE_NAME}={rate_token}"},
+                json_body={"password": "Wrong999"},
+            )
+            self.assertEqual(status_code, 403)
+        status_code, rate_headers, _ = self.request(
+            "POST",
+            "/api/auth/delete-account",
+            headers={"cookie": f"{SESSION_COOKIE_NAME}={rate_token}"},
+            json_body={"password": "Pass1234"},
+        )
+        self.assertEqual(status_code, 429)
+        self.assertIn("retry-after", {k.lower(): v for k, v in rate_headers.items()})
 
 
 if __name__ == "__main__":

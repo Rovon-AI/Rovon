@@ -84,6 +84,7 @@ export interface AppMessages {
     sessionExpired: string;
     authCheckTimeout: string;
     connectionFailed: string;
+    accountDeleted: string;
   };
   apiErrors: {
     invalidCredentials: string;
@@ -100,6 +101,9 @@ export interface AppMessages {
     usernameFormatInvalid: string;
     displayNameTooLong: string;
     displayNameControlChars: string;
+    currentPasswordIncorrect: string;
+    devAccountDeleteForbidden: string;
+    ownedSharedTeamsBlocking: string;
   };
   team: {
     personalTag: string;
@@ -342,6 +346,7 @@ const MESSAGES: Record<Locale, AppMessages> = {
       authCheckTimeout:
         "認証状態の確認がタイムアウトしました。バックエンドサーバーが起動しているか確認して再試行してください。",
       connectionFailed: "サーバー接続または認証状態の確認に失敗しました: {detail}",
+      accountDeleted: "アカウントを完全に削除しました。",
     },
     apiErrors: {
       invalidCredentials: "名前またはパスワードが正しくありません。",
@@ -360,6 +365,10 @@ const MESSAGES: Record<Locale, AppMessages> = {
         "名前は半角英数字（A-Z, a-z, 0-9）の 3〜32 文字で入力してください（記号不可）。",
       displayNameTooLong: "表示名は 64 文字以内で入力してください。",
       displayNameControlChars: "表示名に使用できない制御文字が含まれています。",
+      currentPasswordIncorrect: "現在のパスワードが正しくありません。",
+      devAccountDeleteForbidden: "開発モードアカウント（dev）は削除できません。",
+      ownedSharedTeamsBlocking:
+        "アカウントを削除する前に、オーナーを務めている共有チームの権限を移譲するか、空チームを削除してください。",
     },
     team: {
       personalTag: "個人",
@@ -601,6 +610,7 @@ const MESSAGES: Record<Locale, AppMessages> = {
       authCheckTimeout:
         "Authentication check timed out. Make sure the backend server is running and try again.",
       connectionFailed: "Failed to verify server connection or session: {detail}",
+      accountDeleted: "Your account has been permanently deleted.",
     },
     apiErrors: {
       invalidCredentials: "Invalid username or password.",
@@ -619,6 +629,10 @@ const MESSAGES: Record<Locale, AppMessages> = {
         "Username must be 3 to 32 half-width alphanumeric characters (A-Z, a-z, 0-9; symbols are not allowed).",
       displayNameTooLong: "Display name must be at most 64 characters.",
       displayNameControlChars: "Display name contains invalid control characters.",
+      currentPasswordIncorrect: "Current password is incorrect.",
+      devAccountDeleteForbidden: "The development account cannot be deleted.",
+      ownedSharedTeamsBlocking:
+        "Transfer ownership of or delete shared teams you own before deleting your account.",
     },
     team: {
       personalTag: "Personal",
@@ -908,6 +922,18 @@ export function translateAuthApiError(rawMessage: string, locale: Locale): strin
   }
   if (trimmed === "Display name contains invalid control characters.") {
     return m.displayNameControlChars;
+  }
+  if (trimmed === "Current password is incorrect.") {
+    return m.currentPasswordIncorrect;
+  }
+  if (trimmed === "Development account cannot be deleted.") {
+    return m.devAccountDeleteForbidden;
+  }
+  if (
+    trimmed ===
+    "Transfer ownership of or delete shared teams you own before deleting your account."
+  ) {
+    return m.ownedSharedTeamsBlocking;
   }
 
   const reservedMatch = /^Username '(.+?)' is reserved and cannot be registered\.$/.exec(trimmed);

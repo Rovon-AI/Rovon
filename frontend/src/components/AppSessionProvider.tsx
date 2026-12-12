@@ -13,6 +13,7 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import {
   ApiError,
+  deleteAccount as deleteAccountApi,
   fetchAuthConfig,
   fetchCurrentSession,
   fetchTeams,
@@ -21,7 +22,12 @@ import {
   RequestTimeoutError,
   setUnauthorizedHandler,
 } from "@/lib/api";
-import type { AuthConfig, AuthSession, TeamSummary } from "@/types/ticklab";
+import type {
+  AuthConfig,
+  AuthSession,
+  DeleteAccountResponse,
+  TeamSummary,
+} from "@/types/ticklab";
 
 const AUTH_BOOTSTRAP_TIMEOUT_MS = 10_000;
 const SELECTED_TEAM_STORAGE_PREFIX = "ticklab.selected_team.v1";
@@ -36,7 +42,7 @@ const DEFAULT_AUTH_CONFIG: AuthConfig = {
 };
 
 export type AuthStatus = "checking" | "unauthenticated" | "authenticated";
-export type AuthNoticeKind = "none" | "expired" | "timeout" | "connection";
+export type AuthNoticeKind = "none" | "expired" | "timeout" | "connection" | "deleted";
 
 function getSelectedTeamStorageKey(userId: string): string {
   return `${SELECTED_TEAM_STORAGE_PREFIX}.${userId}`;
@@ -59,6 +65,17 @@ function writeStoredTeamId(userId: string, teamId: string): void {
   }
   try {
     window.localStorage.setItem(getSelectedTeamStorageKey(userId), teamId);
+  } catch {
+    // Ignore storage quota or private-mode exceptions.
+  }
+}
+
+function clearStoredTeamId(userId: string): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.localStorage.removeItem(getSelectedTeamStorageKey(userId));
   } catch {
     // Ignore storage quota or private-mode exceptions.
   }
@@ -113,6 +130,8 @@ interface AppSessionContextValue {
   onAuthenticated: (session: AuthSession) => Promise<void>;
   logout: () => Promise<void>;
   isLoggingOut: boolean;
+  deleteAccount: (password: string) => Promise<DeleteAccountResponse>;
+  isDeletingAccount: boolean;
 }
 
 const AppSessionContext = createContext<AppSessionContextValue | null>(null);
@@ -133,6 +152,7 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
   const [teamsLoading, setTeamsLoading] = useState<boolean>(false);
   const [selectedTeamId, setSelectedTeamId] = useState<string>("");
   const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState<boolean>(false);
 
   const authSessionRef = useRef<AuthSession | null>(null);
   authSessionRef.current = authSession;
@@ -291,6 +311,43 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
     }
   }, [router]);
 
+  const deleteAccount = useCallback(
+    async (password: string): Promise<DeleteAccountResponse> => {
+      setIsDeletingAccount(true);
+      try {
+        const result = await deleteAccountApi(password);
+        const deletedUserId = authSessionRef.current?.user.id;
+        if (deletedUserId) {
+          clearStoredTeamId(deletedUserId);
+        }
+        setAuthSession(null);
+        setTeams([]);
+        setSelectedTeamId("");
+        setAuthNoticeKind("deleted");
+        setAuthStatus("unauthenticated");
+        router.replace("/login");
+        return result;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          setAuthSession(null);
+          setTeams([]);
+          setSelectedTeamId("");
+          setAuthNoticeKind("expired");
+          setAuthStatus("unauthenticated");
+          router.replace("/login");
+        } else if (error instanceof ApiError && error.status === 409) {
+          void refreshTeams().catch(() => {
+            // Keep original 409 conflict error visible in the dialog if team refresh fails.
+          });
+        }
+        throw error;
+      } finally {
+        setIsDeletingAccount(false);
+      }
+    },
+    [refreshTeams, router],
+  );
+
   const activeTeam = useMemo(
     () => teams.find((team) => team.id === selectedTeamId) ?? teams[0] ?? null,
     [selectedTeamId, teams],
@@ -312,6 +369,8 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
       onAuthenticated,
       logout,
       isLoggingOut,
+      deleteAccount,
+      isDeletingAccount,
     }),
     [
       activeTeam,
@@ -319,6 +378,8 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
       authNoticeKind,
       authSession,
       authStatus,
+      deleteAccount,
+      isDeletingAccount,
       isLoggingOut,
       logout,
       onAuthenticated,
