@@ -1,4 +1,4 @@
-"""HTTP API route handlers for TickLab team workspaces and membership management."""
+"""HTTP API route handlers for Rovon team workspaces and membership management."""
 
 from __future__ import annotations
 

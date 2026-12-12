@@ -33,7 +33,7 @@ import { Input } from "@/components/ui/input";
 import { deleteDataset, fetchDatasets, triggerScan } from "@/lib/api";
 import { formatMessage, useLocale } from "@/lib/i18n";
 import { recordRecentDataset } from "@/lib/workspacePreferences";
-import type { DatasetSummary, ImportDatasetResult } from "@/types/ticklab";
+import type { DatasetSummary, ImportDatasetResult } from "@/types/rovon";
 
 type SortColumn = "name" | "robot_type" | "active_episodes" | "total_frames" | "fps" | "updated_at";
 type SortDirection = "asc" | "desc";

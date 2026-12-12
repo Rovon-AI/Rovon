@@ -20,7 +20,7 @@ from .database import get_psycopg_conninfo
 
 logger = logging.getLogger(__name__)
 
-DATASET_EVENTS_CHANNEL = "ticklab_dataset_events"
+DATASET_EVENTS_CHANNEL = "rovon_dataset_events"
 SUBSCRIBER_QUEUE_MAXSIZE = 128
 SSE_HEARTBEAT_INTERVAL_S = 15.0
 PG_LISTEN_TIMEOUT_S = 1.0
@@ -81,7 +81,7 @@ def emit_access_change_in_tx(
     }
     serialized = json.dumps(payload, separators=(",", ":"))
     db.execute(select(func.pg_notify(DATASET_EVENTS_CHANNEL, serialized)))
-    pending = db.info.setdefault("_ticklab_pending_access_events", [])
+    pending = db.info.setdefault("_rovon_pending_access_events", [])
     if isinstance(pending, list):
         pending.append(payload)
     return payload
@@ -261,7 +261,7 @@ class DatasetEventHub:
             self._stop_event.clear()
             self._listener_thread = threading.Thread(
                 target=self._listen_loop,
-                name="ticklab-pg-listen",
+                name="rovon-pg-listen",
                 daemon=True,
             )
             self._listener_thread.start()
@@ -280,7 +280,7 @@ dataset_event_hub = DatasetEventHub()
 
 @event.listens_for(Session, "after_commit")
 def _flush_pending_access_events_after_commit(session: Session) -> None:
-    pending = session.info.pop("_ticklab_pending_access_events", None)
+    pending = session.info.pop("_rovon_pending_access_events", None)
     if not pending:
         return
     for payload in pending:
@@ -289,4 +289,4 @@ def _flush_pending_access_events_after_commit(session: Session) -> None:
 
 @event.listens_for(Session, "after_rollback")
 def _discard_pending_access_events_after_rollback(session: Session) -> None:
-    session.info.pop("_ticklab_pending_access_events", None)
+    session.info.pop("_rovon_pending_access_events", None)

@@ -46,7 +46,7 @@ import { useLocale } from "@/lib/i18n";
 import { PlaybackStore } from "@/lib/playbackStore";
 import { SpritePreviewStore } from "@/lib/spritePreviewStore";
 import { TelemetryBlockStore } from "@/lib/telemetryBlockStore";
-import { useTickLabSettings } from "@/lib/settings";
+import { useRovonSettings } from "@/lib/settings";
 import { useIsDesktop } from "@/lib/useViewport";
 import { recordRecentDataset } from "@/lib/workspacePreferences";
 import type {
@@ -62,11 +62,11 @@ import type {
   PaginatedDatasetEpisodesResponse,
   TeamPermissions,
   TeamSummary,
-} from "@/types/ticklab";
+} from "@/types/rovon";
 
 type MobileDrawer = "none" | "episodes" | "inspector";
 
-const SELECTED_TEAM_STORAGE_KEY = "ticklab.selected_team_id";
+const SELECTED_TEAM_STORAGE_KEY = "rovon.selected_team_id";
 const EPISODE_PAGE_SIZE = 200;
 const EPISODE_DETAIL_CACHE_CAPACITY = 256;
 const SEARCH_DEBOUNCE_MS = 200;
@@ -223,7 +223,7 @@ export function CurationStudio({
 }: CurationStudioProps) {
   const router = useRouter();
   const { messages } = useLocale();
-  const { settings, setShowDeleted, setConfirmBeforeDelete, setAutoPlay } = useTickLabSettings();
+  const { settings, setShowDeleted, setConfirmBeforeDelete, setAutoPlay } = useRovonSettings();
 
   const [teams, setTeams] = useState<TeamSummary[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<string>("");

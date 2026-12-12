@@ -14,11 +14,11 @@ from unittest.mock import patch
 
 from sqlalchemy import select
 
-from ticklab_server.database import CuratedEpisode, EditOperation
-from ticklab_server.editor import MAX_HISTORY_GENERATIONS
-from ticklab_server.order_key import validate_order_key
-from ticklab_server.realtime import dataset_event_hub
-from ticklab_server.scanner import scan_datasets
+from rovon_server.database import CuratedEpisode, EditOperation
+from rovon_server.editor import MAX_HISTORY_GENERATIONS
+from rovon_server.order_key import validate_order_key
+from rovon_server.realtime import dataset_event_hub
+from rovon_server.scanner import scan_datasets
 
 try:
     from .pg_test_base import PostgreSQLTransactionTestCase, asgi_request
@@ -35,14 +35,14 @@ ACTOR_BOB = "actor-bob"
 class TestConcurrentEditing(PostgreSQLTransactionTestCase):
     def setUp(self) -> None:
         super().setUp()
-        self.tmp_dir = tempfile.TemporaryDirectory(prefix="ticklab_pg_concurrent_")
+        self.tmp_dir = tempfile.TemporaryDirectory(prefix="rovon_pg_concurrent_")
         self.datasets_dir = Path(self.tmp_dir.name) / "datasets"
         self.dataset_id = f"concurrent_ds_{uuid.uuid4().hex[:8]}"
         _create_real_lerobot_dataset(self.datasets_dir, self.dataset_id, (24, 20, 16), TEST_FPS)
 
         self.env_patch = patch.dict(
             os.environ,
-            {"TICKLAB_DATASETS_DIR": str(self.datasets_dir)},
+            {"ROVON_DATASETS_DIR": str(self.datasets_dir)},
         )
         self.env_patch.start()
         scan_datasets(datasets_dir=self.datasets_dir, session=self.db)
@@ -55,7 +55,7 @@ class TestConcurrentEditing(PostgreSQLTransactionTestCase):
         super().tearDown()
 
     def _actor_headers(self, actor_id: str) -> dict[str, str]:
-        return {"X-TickLab-Actor-Id": actor_id}
+        return {"X-Rovon-Actor-Id": actor_id}
 
     def _list_episodes(self, actor_id: str | None = None) -> list[dict[str, object]]:
         headers = self._actor_headers(actor_id) if actor_id else None

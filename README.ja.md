@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="./docs/images/ticklab-banner.png" alt="TickLab" width="720" />
+  <img src="./docs/images/rovon-logo.png" alt="Rovon" width="560" />
 </p>
 
-# TickLab
+# Rovon
 
 [English](./README.md) | 日本語
 
-**TickLab** は、**PaisyaluAI**（`PaisyaluAI/ticklab`）が開発する異種ロボット・フィジカル AI 向けデータセット統合閲覧・キュレーションプラットフォームです。
+**Rovon** は、**PaisyaluAI**（`PaisyaluAI/rovon`）が開発する異種ロボット・フィジカル AI 向けデータセット統合閲覧・キュレーションプラットフォームです。
 ローカルの **LeRobot v3.0+** データセットの高速インデックス化、マルチカメラ動画の 60fps 同期再生、時系列波形グラフ表示、および非破壊でのデータセット編集・エクスポートを提供します。
 
 ---
@@ -18,7 +18,7 @@
 - **ゼロレイテンシ切り替え & 60fps 同期再生**:
   - 単一ブートストラップリクエスト・PostgreSQL 側の SQL 集計・200 件単位のページング取得・近傍先読み・サイドバー仮想スクロール（$O(1)$ DOM）により、1,000〜10 万エピソード規模でも初期表示と矢印キー長押し操作を軽快に保ちます。
   - 100 エピソード単位の遅延生成・ディスクキャッシュ付き WebP スプライトシート（`10×10`）と `TLB1` バイナリテレメトリブロック、高速キーフレームフォールバック、React 再描画なしの直接 `<canvas>` / `uPlot` 更新（`SpritePreviewStore`, `TelemetryBlockStore`）、および即時 Task メタデータ追従（`InspectorPane`）を組み合わせ、長押し高速移動中のプレビュー・波形・タスク表示と `preload="metadata"` 動画再生を滑らかに両立します。
-- **認証画面 & 開発用モード**: PostgreSQL セッション管理（`HttpOnly` Cookie、`scrypt` パスワードハッシュ、半角英数字 5〜20 文字・記号不可ポリシー、`TICKLAB_DEV_AUTH_MODE=true` 時のみ有効になるローカル開発専用モード）を搭載しています。
+- **認証画面 & 開発用モード**: PostgreSQL セッション管理（`HttpOnly` Cookie、`scrypt` パスワードハッシュ、半角英数字 5〜20 文字・記号不可ポリシー、`ROVON_DEV_AUTH_MODE=true` 時のみ有効になるローカル開発専用モード）を搭載しています。
 - **チームワークスペース & 柔軟な権限管理（RBAC + 個別権限）**: すべてのデータセットがチームに所属する統一 `Team → Dataset` モデルを採用。登録時の `Personal` チーム自動作成、共有 `Default` チームへの自動移行、ユーザー名指定でのメンバー追加、4 段階ロール（`owner` / `admin` / `editor` / `viewer`）＋ `custom` ロールとメンバー単位の個別権限オーバーライド（`can_edit`, `can_import`, `can_export`, `can_delete_dataset`, `can_move_dataset`, `can_manage_members`）、データセットのチーム間移動、シンボリックリンク先を消さない安全削除、および REST・動画・スプライト・`TLB1`・SSE・エクスポート全 API の認可保護を備えています。
 - **レスポンシブ 3 ペイン解析 UI**（PC 3 ペイン表示 ＆ モバイル／タブレット向けドロワー対応）:
   - **ヘッダー**: チーム切替、チーム設定モーダル起動、閲覧専用バッジ、データセット切替、Undo / Redo（最大 30 世代）、再スキャン、キーボードショートカット一覧、再生設定（自動再生・削除済み表示・削除確認）、アカウント・ログアウトメニュー。
@@ -34,7 +34,7 @@
 ## ディレクトリ構成
 
 ```text
-TickLab/
+Rovon/
 ├── README.md                 # 英語版ドキュメント
 ├── README.ja.md              # 日本語版ドキュメント
 ├── CONTRIBUTING.md           # 開発・コントリビュートガイド
@@ -59,7 +59,7 @@ TickLab/
 
 ## クイックスタート
 
-特記がない限り、コマンドは `TickLab/` ディレクトリ直下で実行してください（パスはスクリプト自身の位置を基準に実行時解決されるため、別ディレクトリから実行しても動作します）。
+特記がない限り、コマンドは `Rovon/` ディレクトリ直下で実行してください（パスはスクリプト自身の位置を基準に実行時解決されるため、別ディレクトリから実行しても動作します）。
 
 ### 1. PostgreSQL の導入と接続設定（`DATABASE_URL`）
 
@@ -85,19 +85,19 @@ TickLab/
   ```
 - **Docker（ローカル環境へ直接インストールしたくない場合）**:
   ```bash
-  docker run -d --name ticklab-postgres \
-    -e POSTGRES_USER=ticklab \
+  docker run -d --name rovon-postgres \
+    -e POSTGRES_USER=rovon \
     -e POSTGRES_PASSWORD=your_password \
-    -e POSTGRES_DB=ticklab \
+    -e POSTGRES_DB=rovon \
     -p 5432:5432 \
-    -v ticklab_pgdata:/var/lib/postgresql/data \
+    -v rovon_pgdata:/var/lib/postgresql/data \
     postgres:16
   ```
   ※ Docker で起動した場合はユーザー・DB も同時に作成されるため、次の **1-2** はスキップできます。
 
 #### 1-2. ユーザーとデータベースの作成
 
-OS へ直接インストールした場合は、`psql` に接続して TickLab 用のユーザーとデータベースを作成します（テーブル自体はサーバー起動時に自動作成されます）。
+OS へ直接インストールした場合は、`psql` に接続して Rovon 用のユーザーとデータベースを作成します（テーブル自体はサーバー起動時に自動作成されます）。
 
 ```bash
 # Ubuntu / Debian の場合
@@ -110,8 +110,8 @@ psql postgres
 `psql` プロンプト上で以下を実行します（`'your_password'` は任意のパスワードに変更してください）：
 
 ```sql
-CREATE USER ticklab WITH PASSWORD 'your_password';
-CREATE DATABASE ticklab OWNER ticklab;
+CREATE USER rovon WITH PASSWORD 'your_password';
+CREATE DATABASE rovon OWNER rovon;
 \q
 ```
 
@@ -134,7 +134,7 @@ DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
   ```
 - **`.env` の記述例**:
   ```dotenv
-  DATABASE_URL=postgresql+psycopg://ticklab:your_password@localhost:5432/ticklab
+  DATABASE_URL=postgresql+psycopg://rovon:your_password@localhost:5432/rovon
   ```
 
 ### 2. Backend 依存パッケージのインストール
@@ -147,10 +147,10 @@ uv sync --project backend
 
 ```bash
 # 推奨: ローカル待ち受け（Next.js が /api/* を 127.0.0.1:8000 へ自動転送）
-uv run --project backend uvicorn ticklab_server.main:app --host 127.0.0.1 --port 8000
+uv run --project backend uvicorn rovon_server.main:app --host 127.0.0.1 --port 8000
 
 # 任意: Backend の API ドキュメント（/docs）も LAN 内から直接開きたい場合
-uv run --project backend uvicorn ticklab_server.main:app --host 0.0.0.0 --port 8000
+uv run --project backend uvicorn rovon_server.main:app --host 0.0.0.0 --port 8000
 ```
 
 ### 4. Frontend サーバー起動
@@ -166,18 +166,18 @@ npm run dev
 npm run build && npm run start
 ```
 
-Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリクエストをローカルの Backend（`TICKLAB_BACKEND_URL`、デフォルト `http://127.0.0.1:8000`）へ転送します。同一ネットワーク内の PC から `http://<サーバIP>:3000` をそのまま開けます（外部公開が必要なポートは `3000` 番のみです）。
+Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリクエストをローカルの Backend（`ROVON_BACKEND_URL`、デフォルト `http://127.0.0.1:8000`）へ転送します。同一ネットワーク内の PC から `http://<サーバIP>:3000` をそのまま開けます（外部公開が必要なポートは `3000` 番のみです）。
 
 ### 5. アクセス URL
 
 | 画面 / API | ローカル PC | 社内 LAN / 共有サーバー | 備考 |
 | :--- | :--- | :--- | :--- |
-| **TickLab Web 画面** | `http://localhost:3000` | `http://<サーバIP>:3000` | メインの 3 ペイン画面（ポート `3000` のみ開放） |
+| **Rovon Web 画面** | `http://localhost:3000` | `http://<サーバIP>:3000` | メインの 3 ペイン画面（ポート `3000` のみ開放） |
 | **Backend API ドキュメント (Swagger UI)** | `http://localhost:8000/docs` | `http://<サーバIP>:8000/docs` | 全 REST API 仕様を確認可能（LAN 直接アクセス時は `--host 0.0.0.0`） |
 | **Backend ヘルスチェック** | `http://localhost:8000/health` | `http://<サーバIP>:8000/health` | `{"status": "ok"}` を返却 |
 
 - **運用中のデータセット更新とチーム別ディレクトリ分離**: インポートしたデータセットはチーム単位の UUID パス（`./data/datasets/<team_id>/<dataset_id>`）へ分離保存されるため、個人・チーム・共有ワークスペースで同名データセットを衝突や他チーム存在漏洩なく独立して管理できます。`./data/datasets/` 配下の追加・削除・更新も **サーバー再起動は不要** で、ヘッダー右上の **Rescan** ボタン（または `POST /api/scan?team_id=...`）で即時リフレッシュされます。
-- **既存 DB への自動マイグレーションと Default チーム運用**: 既存の PostgreSQL DB を使用している場合でも、サーバー起動時に `teams` / `team_members` テーブル作成、共有 `Default` チーム作成、既存データセットの移行、および既存ユーザーの `Personal` チーム作成が自動実行されます。新規登録ユーザーは原則 `Personal` チームから開始し、`Default` チームには自動参加しません（`TICKLAB_DEFAULT_TEAM_AUTO_JOIN=true` 指定時のみ `viewer` 権限で自動参加）。`Default` チームのオーナーは環境変数 `TICKLAB_INITIAL_OWNER_USERNAME` または CLI（`uv run --project backend python -m ticklab_server.team_cli set-default-owner <username>`）で明示指定します。
+- **既存 DB への自動マイグレーションと Default チーム運用**: 既存の PostgreSQL DB を使用している場合でも、サーバー起動時に `teams` / `team_members` テーブル作成、共有 `Default` チーム作成、既存データセットの移行、および既存ユーザーの `Personal` チーム作成が自動実行されます。新規登録ユーザーは原則 `Personal` チームから開始し、`Default` チームには自動参加しません（`ROVON_DEFAULT_TEAM_AUTO_JOIN=true` 指定時のみ `viewer` 権限で自動参加）。`Default` チームのオーナーは環境変数 `ROVON_INITIAL_OWNER_USERNAME` または CLI（`uv run --project backend python -m rovon_server.team_cli set-default-owner <username>`）で明示指定します。
 - **Hugging Face データセットの取得（Git LFS）**: Hugging Face Hub から `git clone` した場合は `git lfs pull` を実行するか `hf download` で取得し、`.parquet` / `.mp4` がポインタファイルのままにならないようにしてください。
 
 ---
@@ -187,19 +187,19 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 | 変数名 | 必須 / デフォルト値 | 説明 |
 | :--- | :--- | :--- |
 | `DATABASE_URL` | **必須** | PostgreSQL 接続 URL（`postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>`） |
-| `TICKLAB_DATASETS_DIR` | `<repo>/data/datasets` | データセット格納ディレクトリ（相対パスはリポジトリルート基準） |
-| `TICKLAB_CACHE_DIR` | `<repo>/data/.ticklab_cache` | 遅延生成されるカメラ用スプライトシートおよびバイナリテレメトリブロックのキャッシュディレクトリ |
-| `TICKLAB_BACKEND_URL` | `http://127.0.0.1:8000` | Next.js の `/api/*` プロキシが転送する Backend の URL |
-| `TICKLAB_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | 許可する CORS オリジン（Backend へ直接接続する場合のみ使用） |
+| `ROVON_DATASETS_DIR` | `<repo>/data/datasets` | データセット格納ディレクトリ（相対パスはリポジトリルート基準） |
+| `ROVON_CACHE_DIR` | `<repo>/data/.rovon_cache` | 遅延生成されるカメラ用スプライトシートおよびバイナリテレメトリブロックのキャッシュディレクトリ |
+| `ROVON_BACKEND_URL` | `http://127.0.0.1:8000` | Next.js の `/api/*` プロキシが転送する Backend の URL |
+| `ROVON_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | 許可する CORS オリジン（Backend へ直接接続する場合のみ使用） |
 | `NEXT_PUBLIC_API_URL` | `""`（同一オリジン `/api/*` プロキシ） | Frontend と Backend を別オリジンで直接接続する場合のみ指定 |
-| `TICKLAB_DEV_AUTH_MODE` | `false` | ローカル開発専用のワンクリックログイン（`POST /api/auth/dev-login`、無効時は `404` を返却）を有効化（共有・本番環境では `false` 推奨） |
-| `TICKLAB_ALLOW_REGISTRATION` | `true` | ログイン画面からの新規アカウント作成を許可するかどうか |
-| `TICKLAB_SESSION_TTL_HOURS` | `168` | 通常ログインセッションの有効期限（時間、`1`〜`720`） |
-| `TICKLAB_DEV_SESSION_TTL_HOURS` | `24` | 開発モードセッションの有効期限（時間、`1`〜`168`） |
-| `TICKLAB_COOKIE_SECURE` | `auto` | セッション Cookie の `Secure` 属性制御（`auto` は HTTPS / `X-Forwarded-Proto: https` で `true`、HTTP では `false`） |
-| `TICKLAB_DEFAULT_TEAM_AUTO_JOIN` | `false` | `true` の場合のみ、新規ユーザーを共有 `Default` チームへ `viewer` ロールで自動参加させる |
-| `TICKLAB_INITIAL_OWNER_USERNAME` | `""` | 共有 `Default` チームのオーナー未設定時に `owner` を付与するユーザー名（大文字・小文字無視）を明示指定 |
-| `TICKLAB_ALLOWED_DEV_ORIGINS` | `""` | `next dev` で追加許可するホスト名／IP のカンマ区切りリスト（ホストの LAN IP は自動検出） |
+| `ROVON_DEV_AUTH_MODE` | `false` | ローカル開発専用のワンクリックログイン（`POST /api/auth/dev-login`、無効時は `404` を返却）を有効化（共有・本番環境では `false` 推奨） |
+| `ROVON_ALLOW_REGISTRATION` | `true` | ログイン画面からの新規アカウント作成を許可するかどうか |
+| `ROVON_SESSION_TTL_HOURS` | `168` | 通常ログインセッションの有効期限（時間、`1`〜`720`） |
+| `ROVON_DEV_SESSION_TTL_HOURS` | `24` | 開発モードセッションの有効期限（時間、`1`〜`168`） |
+| `ROVON_COOKIE_SECURE` | `auto` | セッション Cookie の `Secure` 属性制御（`auto` は HTTPS / `X-Forwarded-Proto: https` で `true`、HTTP では `false`） |
+| `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | `true` の場合のみ、新規ユーザーを共有 `Default` チームへ `viewer` ロールで自動参加させる |
+| `ROVON_INITIAL_OWNER_USERNAME` | `""` | 共有 `Default` チームのオーナー未設定時に `owner` を付与するユーザー名（大文字・小文字無視）を明示指定 |
+| `ROVON_ALLOWED_DEV_ORIGINS` | `""` | `next dev` で追加許可するホスト名／IP のカンマ区切りリスト（ホストの LAN IP は自動検出） |
 
 ---
 
@@ -230,11 +230,11 @@ cd frontend && npm run test:e2e
 
 ## ライセンス
 
-**TickLab** 本体のソースコードは **[Apache License, Version 2.0](./LICENSE)** の下で公開されています（Copyright 2026 PaisyaluAI）。
+**Rovon** 本体のソースコードは **[Apache License, Version 2.0](./LICENSE)** の下で公開されています（Copyright 2026 PaisyaluAI）。
 
 ### サードパーティコンポーネント
 
-TickLab のアプリケーション本体は、公開された LeRobot v3.0+ データセット仕様に準拠してフルスクラッチで開発されています。リポジトリ内に直接配置しているサードパーティ製の汎用 UI コンポーネントは以下のとおりです：
+Rovon のアプリケーション本体は、公開された LeRobot v3.0+ データセット仕様に準拠してフルスクラッチで開発されています。リポジトリ内に直接配置しているサードパーティ製の汎用 UI コンポーネントは以下のとおりです：
 
 - **`frontend/src/components/ui/`**（`accordion.tsx`、`alert-dialog.tsx`、`badge.tsx`、`button.tsx`、`checkbox.tsx`、`dialog.tsx`、`input.tsx`、`popover.tsx`、`progress.tsx`、`switch.tsx`、`tabs.tsx`、`tooltip.tsx`）および **`frontend/src/app/globals.css`** のベーステーマ CSS 変数:
   - **[shadcn/ui](https://ui.shadcn.com/)**（MIT License）により生成された標準 UI コンポーネント群です。

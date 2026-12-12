@@ -42,7 +42,7 @@ from sqlalchemy.orm import (
 from .order_key import generate_initial_keys
 
 DEFAULT_DATASETS_REL_PATH = Path("data") / "datasets"
-DEFAULT_CACHE_REL_PATH = Path("data") / ".ticklab_cache"
+DEFAULT_CACHE_REL_PATH = Path("data") / ".rovon_cache"
 
 _engine: Engine | None = None
 _engine_url: str | None = None
@@ -53,7 +53,7 @@ def get_project_root() -> Path:
     """Resolve the repository root dynamically from this module's file location.
 
     Anchoring paths to ``Path(__file__)`` rather than the current working directory
-    or hardcoded OS paths ensures TickLab works identically regardless of where
+    or hardcoded OS paths ensures Rovon works identically regardless of where
     the repo is cloned or which directory the process is launched from.
     """
     return Path(__file__).resolve().parents[3]
@@ -82,12 +82,12 @@ def _resolve_configured_path(env_var: str, default_relative: Path) -> Path:
 
 def get_datasets_dir() -> Path:
     """Return the runtime datasets root directory."""
-    return _resolve_configured_path("TICKLAB_DATASETS_DIR", DEFAULT_DATASETS_REL_PATH)
+    return _resolve_configured_path("ROVON_DATASETS_DIR", DEFAULT_DATASETS_REL_PATH)
 
 
 def get_cache_dir() -> Path:
     """Return the runtime cache root directory for generated thumbnail sprites."""
-    return _resolve_configured_path("TICKLAB_CACHE_DIR", DEFAULT_CACHE_REL_PATH)
+    return _resolve_configured_path("ROVON_CACHE_DIR", DEFAULT_CACHE_REL_PATH)
 
 
 def resolve_dataset_root(stored_root_path: str, datasets_dir: Path | None = None) -> Path:
@@ -155,7 +155,7 @@ def get_psycopg_conninfo(database_url: str | None = None) -> str:
 
 
 class Base(DeclarativeBase):
-    """SQLAlchemy declarative base for TickLab PostgreSQL tables."""
+    """SQLAlchemy declarative base for Rovon PostgreSQL tables."""
 
 
 class Dataset(Base):
@@ -346,7 +346,7 @@ class EditOperation(Base):
 
 
 class User(Base):
-    """Registered TickLab user account (or system dev account) for session auth."""
+    """Registered Rovon user account (or system dev account) for session auth."""
 
     __tablename__ = "users"
 
@@ -684,9 +684,9 @@ def _ensure_team_schema_migrations(conn: Any, inspector: Any) -> None:
         )
 
     if inspector.has_table("users"):
-        auto_join_raw = os.getenv("TICKLAB_DEFAULT_TEAM_AUTO_JOIN", "")
+        auto_join_raw = os.getenv("ROVON_DEFAULT_TEAM_AUTO_JOIN", "")
         auto_join_enabled = auto_join_raw.strip().lower() in ("1", "true", "yes", "on")
-        initial_owner_raw = os.getenv("TICKLAB_INITIAL_OWNER_USERNAME", "").strip().lower()
+        initial_owner_raw = os.getenv("ROVON_INITIAL_OWNER_USERNAME", "").strip().lower()
         initial_owner = initial_owner_raw or None
 
         has_default_owner = (
@@ -855,7 +855,7 @@ def _ensure_schema_migrations(engine: Engine) -> None:
 
 
 def init_db(database_url: str | None = None) -> None:
-    """Create all TickLab tables (including auth and team tables) in PostgreSQL and run idempotent migrations."""
+    """Create all Rovon tables (including auth and team tables) in PostgreSQL and run idempotent migrations."""
     engine = get_engine(database_url)
     # Run team/dataset pre-migration first if legacy datasets exists without team_id;
     # create_all only creates missing tables and does not add columns to existing ones.

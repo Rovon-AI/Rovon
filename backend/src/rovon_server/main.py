@@ -1,4 +1,4 @@
-"""FastAPI application entrypoint for TickLab."""
+"""FastAPI application entrypoint for Rovon."""
 
 from __future__ import annotations
 
@@ -29,8 +29,8 @@ DEFAULT_CORS_ORIGINS = [
 
 
 def _get_cors_origins() -> list[str]:
-    """Read allowed CORS origins from ``TICKLAB_CORS_ORIGINS`` or use local dev defaults."""
-    raw = os.getenv("TICKLAB_CORS_ORIGINS", "")
+    """Read allowed CORS origins from ``ROVON_CORS_ORIGINS`` or use local dev defaults."""
+    raw = os.getenv("ROVON_CORS_ORIGINS", "")
     if not raw.strip():
         return DEFAULT_CORS_ORIGINS
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
@@ -56,8 +56,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(
-    title="TickLab API",
-    description="PaisyaluAI TickLab MVP API for LeRobot v3.0+ dataset inspection",
+    title="Rovon API",
+    description="PaisyaluAI Rovon MVP API for LeRobot v3.0+ dataset inspection",
     version="0.1.0",
     lifespan=lifespan,
 )
@@ -73,14 +73,14 @@ app.add_middleware(
         "Content-Range",
         "Content-Length",
         "ETag",
-        "X-TickLab-Sprite-Cols",
-        "X-TickLab-Sprite-Rows",
-        "X-TickLab-Sprite-Tile-Width",
-        "X-TickLab-Sprite-Tile-Height",
-        "X-TickLab-Telemetry-Slots",
-        "X-TickLab-Telemetry-Samples",
-        "X-TickLab-Telemetry-State-Dim",
-        "X-TickLab-Telemetry-Action-Dim",
+        "X-Rovon-Sprite-Cols",
+        "X-Rovon-Sprite-Rows",
+        "X-Rovon-Sprite-Tile-Width",
+        "X-Rovon-Sprite-Tile-Height",
+        "X-Rovon-Telemetry-Slots",
+        "X-Rovon-Telemetry-Samples",
+        "X-Rovon-Telemetry-State-Dim",
+        "X-Rovon-Telemetry-Action-Dim",
     ],
 )
 

@@ -1,4 +1,4 @@
-"""HTTP API route handlers for TickLab.
+"""HTTP API route handlers for Rovon.
 
 Kept intentionally thin: all Parquet parsing, database queries, curation mutations,
 export rebuilding, and HTTP Range calculations live in dedicated service modules.
@@ -145,22 +145,22 @@ from .video_sprites import (
 
 router = APIRouter(
     prefix="/api",
-    tags=["ticklab"],
+    tags=["rovon"],
     dependencies=[Depends(require_authenticated_user)],
 )
 
 DISCONNECT_POLL_INTERVAL_S = 0.25
 CLIENT_CLOSED_REQUEST_STATUS = 499
-ACTOR_ID_HEADER = "X-TickLab-Actor-Id"
+ACTOR_ID_HEADER = "X-Rovon-Actor-Id"
 _T = TypeVar("_T")
 
 
 def get_actor_id(
     current_user: User = Depends(require_authenticated_user),
-    x_ticklab_actor_id: str | None = Header(default=None, alias=ACTOR_ID_HEADER),
+    x_rovon_actor_id: str | None = Header(default=None, alias=ACTOR_ID_HEADER),
 ) -> str:
     """Bind the per-tab client actor identifier to the authenticated user for isolated Undo/Redo."""
-    return build_scoped_actor_id(current_user.id, x_ticklab_actor_id)
+    return build_scoped_actor_id(current_user.id, x_rovon_actor_id)
 
 
 async def _watch_client_disconnect(
@@ -1266,10 +1266,10 @@ async def get_dataset_camera_sprite(
         headers={
             "Cache-Control": "private, max-age=86400",
             "ETag": etag,
-            "X-TickLab-Sprite-Cols": str(sprite.cols),
-            "X-TickLab-Sprite-Rows": str(sprite.rows),
-            "X-TickLab-Sprite-Tile-Width": str(sprite.tile_width),
-            "X-TickLab-Sprite-Tile-Height": str(sprite.tile_height),
+            "X-Rovon-Sprite-Cols": str(sprite.cols),
+            "X-Rovon-Sprite-Rows": str(sprite.rows),
+            "X-Rovon-Sprite-Tile-Width": str(sprite.tile_width),
+            "X-Rovon-Sprite-Tile-Height": str(sprite.tile_height),
         },
     )
 
@@ -1334,10 +1334,10 @@ async def get_dataset_telemetry_block(
         headers={
             "Cache-Control": "private, max-age=86400",
             "ETag": etag,
-            "X-TickLab-Telemetry-Slots": str(block.slot_count),
-            "X-TickLab-Telemetry-Samples": str(block.samples_per_slot),
-            "X-TickLab-Telemetry-State-Dim": str(block.state_dim),
-            "X-TickLab-Telemetry-Action-Dim": str(block.action_dim),
+            "X-Rovon-Telemetry-Slots": str(block.slot_count),
+            "X-Rovon-Telemetry-Samples": str(block.samples_per_slot),
+            "X-Rovon-Telemetry-State-Dim": str(block.state_dim),
+            "X-Rovon-Telemetry-Action-Dim": str(block.action_dim),
         },
     )
 

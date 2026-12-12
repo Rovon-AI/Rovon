@@ -1,4 +1,4 @@
-"""Pydantic API schemas for TickLab backend responses and curation requests."""
+"""Pydantic API schemas for Rovon backend responses and curation requests."""
 
 from __future__ import annotations
 
@@ -654,7 +654,7 @@ def _validate_strict_custom_permissions_input(value: object) -> object:
 
 
 class AddTeamMemberRequest(BaseModel):
-    """Payload for adding an existing TickLab user to a team by username."""
+    """Payload for adding an existing Rovon user to a team by username."""
 
     username: str = Field(min_length=1, max_length=64)
     role: AssignableTeamRole = "viewer"

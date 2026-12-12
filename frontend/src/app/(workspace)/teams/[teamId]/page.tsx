@@ -30,7 +30,7 @@ import type {
   DatasetSummary,
   OverridablePermissionKey,
   TeamDetailResponse,
-} from "@/types/ticklab";
+} from "@/types/rovon";
 
 type TeamTabValue = "members" | "datasets" | "activity" | "general";
 

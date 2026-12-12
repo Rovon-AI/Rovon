@@ -25,7 +25,7 @@ import type {
   OverridablePermissionKey,
   TeamMemberSummary,
   TeamSummary,
-} from "@/types/ticklab";
+} from "@/types/rovon";
 
 interface TeamMembersTabProps {
   team: TeamSummary;
@@ -106,8 +106,8 @@ export function TeamMembersTab({
               <h2 className="text-base font-bold text-neutral-950 dark:text-neutral-50">{t.addMemberTitle}</h2>
               <p className="mt-0.5 text-sm text-neutral-600 dark:text-neutral-400">
                 {locale === "ja"
-                  ? "既存の TickLab ユーザー名を指定してチームへ追加します。"
-                  : "Add an existing TickLab user directly by username."}
+                  ? "既存の Rovon ユーザー名を指定してチームへ追加します。"
+                  : "Add an existing Rovon user directly by username."}
               </p>
             </div>
             <Button
