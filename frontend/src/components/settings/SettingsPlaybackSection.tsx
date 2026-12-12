@@ -5,7 +5,7 @@ import { useLocale } from "@/lib/i18n";
 import {
   SUPPORTED_FRAME_SKIP_STEPS,
   SUPPORTED_PLAYBACK_RATES,
-  useTickLabSettings,
+  useRovonSettings,
 } from "@/lib/settings";
 
 export function SettingsPlaybackSection() {
@@ -18,7 +18,7 @@ export function SettingsPlaybackSection() {
     setFrameSkipStep,
     setShowDeleted,
     setConfirmBeforeDelete,
-  } = useTickLabSettings();
+  } = useRovonSettings();
 
   const shortcuts: ReadonlyArray<{ keys: string; action: string }> = isJa
     ? [

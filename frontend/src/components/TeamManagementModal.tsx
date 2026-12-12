@@ -59,7 +59,7 @@ import type {
   TeamPermissions,
   TeamRole,
   TeamSummary,
-} from "@/types/ticklab";
+} from "@/types/rovon";
 
 type ModalTab = "members" | "datasets" | "settings";
 

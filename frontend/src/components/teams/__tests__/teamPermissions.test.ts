@@ -6,7 +6,7 @@ import {
   OVERRIDABLE_PERMISSION_KEYS,
   ROLE_DEFAULT_FLAGS,
 } from "@/components/teams/teamPermissions";
-import type { OverridablePermissionKey, TeamPermissions } from "@/types/ticklab";
+import type { OverridablePermissionKey, TeamPermissions } from "@/types/rovon";
 
 describe("teamPermissions", () => {
   it("extracts only the 6 overridable permission flags as booleans", () => {

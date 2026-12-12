@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { installMockTickLabApi } from "./helpers/mockTickLabApi";
+import { installMockRovonApi } from "./helpers/mockRovonApi";
 
 test("searches and sorts /datasets, opens studio, edits episode task, and undoes the edit", async ({
   page,
 }) => {
-  await installMockTickLabApi(page, { initialUser: "alice01" });
+  await installMockRovonApi(page, { initialUser: "alice01" });
 
   await page.goto("/datasets");
 

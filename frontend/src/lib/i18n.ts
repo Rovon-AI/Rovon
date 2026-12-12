@@ -11,7 +11,7 @@ export const SUPPORTED_LOCALES: ReadonlyArray<{ code: Locale; label: string }> =
   { code: "en", label: "English" },
 ];
 
-const LOCALE_STORAGE_KEY = "ticklab.locale.v1";
+const LOCALE_STORAGE_KEY = "rovon.locale.v1";
 
 export interface AppMessages {
   auth: {
@@ -270,7 +270,7 @@ const MESSAGES: Record<Locale, AppMessages> = {
       loginTitle: "ログイン",
       loginDescription: "アカウント情報を入力してサインインしてください。",
       registerTitle: "アカウント作成",
-      registerDescription: "新しい TickLab アカウントを作成します。",
+      registerDescription: "新しい Rovon アカウントを作成します。",
       usernameLabel: "名前（ユーザー名）",
       usernameRegisterLabel: "名前（ユーザー名）",
       usernamePlaceholder: "例: alice01（半角英数字のみ）",
@@ -301,11 +301,11 @@ const MESSAGES: Record<Locale, AppMessages> = {
       hasAccountPrompt: "すでにアカウントをお持ちですか？",
       goToLoginLink: "ログインはこちら",
       registrationDisabled:
-        "現在、新規アカウント登録はサーバー設定（TICKLAB_ALLOW_REGISTRATION）により無効化されています。",
+        "現在、新規アカウント登録はサーバー設定（ROVON_ALLOW_REGISTRATION）により無効化されています。",
       devModeTitle: "開発用モード",
       devModeBadge: "DEV ONLY",
       devModeDescription:
-        "ローカル開発・動作確認専用です（TICKLAB_DEV_AUTH_MODE=true）。共有環境や本番運用では無効化してください。",
+        "ローカル開発・動作確認専用です（ROVON_DEV_AUTH_MODE=true）。共有環境や本番運用では無効化してください。",
       devModeButton: "開発モードでログイン",
       devModeLoggingIn: "開発モードでログイン中...",
       retryConnection: "再試行",
@@ -487,7 +487,7 @@ const MESSAGES: Record<Locale, AppMessages> = {
       passwordChangeTitle: "パスワード変更",
       passwordChangePlanned: "パスワード変更 API は今後のアップデートで実装予定です。",
       tokensTitle: "個人用 API トークン",
-      tokensDescription: "CLI や外部スクリプトから TickLab API へアクセスするためのトークン管理領域です。",
+      tokensDescription: "CLI や外部スクリプトから Rovon API へアクセスするためのトークン管理領域です。",
       plannedBadge: "今後対応予定",
       tokensPlannedNotice: "トークン発行・失効のバックエンド API は次期フェーズで実装予定です。",
     },
@@ -529,7 +529,7 @@ const MESSAGES: Record<Locale, AppMessages> = {
       loginTitle: "Sign In",
       loginDescription: "Enter your account credentials to continue.",
       registerTitle: "Create Account",
-      registerDescription: "Create a new TickLab account.",
+      registerDescription: "Create a new Rovon account.",
       usernameLabel: "Username",
       usernameRegisterLabel: "Username",
       usernamePlaceholder: "e.g. alice01 (alphanumeric only)",
@@ -560,11 +560,11 @@ const MESSAGES: Record<Locale, AppMessages> = {
       hasAccountPrompt: "Already have an account?",
       goToLoginLink: "Sign in",
       registrationDisabled:
-        "New account registration is currently disabled by server configuration (TICKLAB_ALLOW_REGISTRATION).",
+        "New account registration is currently disabled by server configuration (ROVON_ALLOW_REGISTRATION).",
       devModeTitle: "Development Mode",
       devModeBadge: "DEV ONLY",
       devModeDescription:
-        "For local development and verification only (TICKLAB_DEV_AUTH_MODE=true). Keep disabled in shared or production environments.",
+        "For local development and verification only (ROVON_DEV_AUTH_MODE=true). Keep disabled in shared or production environments.",
       devModeButton: "Sign in with Dev Mode",
       devModeLoggingIn: "Signing in with Dev Mode...",
       retryConnection: "Retry",
@@ -746,7 +746,7 @@ const MESSAGES: Record<Locale, AppMessages> = {
       passwordChangeTitle: "Password Change",
       passwordChangePlanned: "Password update API is scheduled for a future release.",
       tokensTitle: "Personal API Tokens",
-      tokensDescription: "Scoped tokens for accessing TickLab APIs from CLI tools or scripts.",
+      tokensDescription: "Scoped tokens for accessing Rovon APIs from CLI tools or scripts.",
       plannedBadge: "Planned",
       tokensPlannedNotice: "Backend APIs for issuing and revoking personal tokens will be added in a follow-up phase.",
     },

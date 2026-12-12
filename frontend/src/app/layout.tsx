@@ -6,7 +6,7 @@ import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "TickLab — Physical AI Dataset Inspector | PaisyaluAI",
+  title: "Rovon — Physical AI Dataset Inspector | PaisyaluAI",
   description: "Multi-camera LeRobot v3.0+ robotics dataset inspection platform by PaisyaluAI",
 };
 

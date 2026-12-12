@@ -1,4 +1,4 @@
-"""Unit and integration tests for TickLab authentication and security controls."""
+"""Unit and integration tests for Rovon authentication and security controls."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from starlette.requests import Request
 
-from ticklab_server.auth import (
+from rovon_server.auth import (
     DEV_NON_LOGINABLE_HASH,
     SESSION_COOKIE_NAME,
     SlidingWindowRateLimiter,
@@ -23,8 +23,8 @@ from ticklab_server.auth import (
     verify_password,
     verify_same_origin_request,
 )
-from ticklab_server.database import UserSession
-from ticklab_server.models import (
+from rovon_server.database import UserSession
+from rovon_server.models import (
     LoginRequest,
     RegisterRequest,
     validate_password_format,
@@ -317,7 +317,7 @@ class AuthIntegrationTests(PostgreSQLTransactionTestCase):
     def test_dev_mode_opt_in_and_password_login_isolation(self) -> None:
         # Unset environment variable must fail closed (404 Not Found).
         with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("TICKLAB_DEV_AUTH_MODE", None)
+            os.environ.pop("ROVON_DEV_AUTH_MODE", None)
             status_code, _, body = self.request("GET", "/api/auth/config")
             self.assertEqual(status_code, 200)
             self.assertFalse(json.loads(body.decode("utf-8"))["dev_mode_enabled"])
@@ -325,7 +325,7 @@ class AuthIntegrationTests(PostgreSQLTransactionTestCase):
             status_code, _, _ = self.request("POST", "/api/auth/dev-login")
             self.assertEqual(status_code, 404)
 
-        with patch.dict(os.environ, {"TICKLAB_DEV_AUTH_MODE": "false"}):
+        with patch.dict(os.environ, {"ROVON_DEV_AUTH_MODE": "false"}):
             status_code, _, body = self.request("GET", "/api/auth/config")
             self.assertEqual(status_code, 200)
             self.assertFalse(json.loads(body.decode("utf-8"))["dev_mode_enabled"])
@@ -333,7 +333,7 @@ class AuthIntegrationTests(PostgreSQLTransactionTestCase):
             status_code, _, _ = self.request("POST", "/api/auth/dev-login")
             self.assertEqual(status_code, 404)
 
-        with patch.dict(os.environ, {"TICKLAB_DEV_AUTH_MODE": "true"}):
+        with patch.dict(os.environ, {"ROVON_DEV_AUTH_MODE": "true"}):
             status_code, _, body = self.request("GET", "/api/auth/config")
             self.assertEqual(status_code, 200)
             self.assertTrue(json.loads(body.decode("utf-8"))["dev_mode_enabled"])

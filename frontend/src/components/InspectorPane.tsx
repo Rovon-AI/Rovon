@@ -44,7 +44,7 @@ import type {
   EpisodeSummary,
   ParquetCellValue,
   ParquetPreviewResponse,
-} from "@/types/ticklab";
+} from "@/types/rovon";
 
 type InspectorTab = "overview" | "data" | "edit";
 

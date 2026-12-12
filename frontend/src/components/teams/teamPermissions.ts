@@ -2,7 +2,7 @@ import type {
   AssignableTeamRole,
   OverridablePermissionKey,
   TeamPermissions,
-} from "@/types/ticklab";
+} from "@/types/rovon";
 
 export const OVERRIDABLE_PERMISSION_KEYS: readonly OverridablePermissionKey[] = [
   "can_edit",
