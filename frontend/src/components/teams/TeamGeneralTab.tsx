@@ -16,7 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatMessage, useLocale } from "@/lib/i18n";
-import type { TeamMemberSummary, TeamSummary } from "@/types/ticklab";
+import type { TeamMemberSummary, TeamSummary } from "@/types/rovon";
 
 interface TeamGeneralTabProps {
   team: TeamSummary;

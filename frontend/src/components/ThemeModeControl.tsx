@@ -2,7 +2,7 @@
 
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useLocale } from "@/lib/i18n";
-import { type ThemeMode, useTickLabSettings } from "@/lib/settings";
+import { type ThemeMode, useRovonSettings } from "@/lib/settings";
 
 interface ThemeModeControlProps {
   compact?: boolean;
@@ -25,7 +25,7 @@ const THEME_ITEMS: ReadonlyArray<{
  */
 export function ThemeModeControl({ compact = false, className = "" }: ThemeModeControlProps) {
   const { locale } = useLocale();
-  const { settings, setThemeMode } = useTickLabSettings();
+  const { settings, setThemeMode } = useRovonSettings();
   const isJa = locale === "ja";
 
   return (

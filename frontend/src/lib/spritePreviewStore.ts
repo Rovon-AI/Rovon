@@ -8,7 +8,7 @@ import {
   FAST_SCRUB_FRAME_MAX_WIDTH,
 } from "@/lib/clipPlayback";
 import { LruCache } from "@/lib/lruCache";
-import type { CameraInfo, EpisodeSummary } from "@/types/ticklab";
+import type { CameraInfo, EpisodeSummary } from "@/types/rovon";
 
 export const SPRITE_BLOCK_SIZE = 100;
 export const SPRITE_COLUMNS = 10;

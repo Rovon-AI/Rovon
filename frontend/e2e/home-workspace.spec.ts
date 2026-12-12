@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { installMockTickLabApi } from "./helpers/mockTickLabApi";
+import { installMockRovonApi } from "./helpers/mockRovonApi";
 
 test("dismisses tutorial, restores it from account menu, and launches a recent dataset from /home", async ({
   page,
 }) => {
-  await installMockTickLabApi(page, { initialUser: "alice01" });
+  await installMockRovonApi(page, { initialUser: "alice01" });
 
   await page.goto("/home");
 
-  const tutorialHeading = page.getByRole("heading", { name: "はじめての TickLab ガイド" });
+  const tutorialHeading = page.getByRole("heading", { name: "はじめての Rovon ガイド" });
   await expect(tutorialHeading).toBeVisible();
 
   // Dismiss tutorial permanently and verify persistence across reload.

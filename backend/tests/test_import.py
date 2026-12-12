@@ -25,7 +25,7 @@ try:
 except ImportError:
     from pg_test_base import PostgreSQLTransactionTestCase, asgi_request
 
-from ticklab_server.importer import (
+from rovon_server.importer import (
     ImportCancelledError,
     ZIP_UPLOAD_FILENAME,
     create_import_staging_dir,
@@ -144,7 +144,7 @@ def _encode_multipart_upload(
     dataset_name: str | None = None,
 ) -> tuple[dict[str, str], bytes]:
     """Encode an RFC 7578 multipart/form-data request body without extra HTTP client deps."""
-    boundary = f"----TickLabBoundary{uuid.uuid4().hex}"
+    boundary = f"----RovonBoundary{uuid.uuid4().hex}"
     parts: list[bytes] = [
         (
             f"--{boundary}\r\n"
@@ -171,7 +171,7 @@ def _encode_multipart_upload(
 class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
     def setUp(self) -> None:
         super().setUp()
-        self.tmp_dir = tempfile.TemporaryDirectory(prefix="ticklab_import_test_")
+        self.tmp_dir = tempfile.TemporaryDirectory(prefix="rovon_import_test_")
         self.root = Path(self.tmp_dir.name)
         self.datasets_dir = self.root / "datasets"
         self.datasets_dir.mkdir(parents=True, exist_ok=True)
@@ -180,7 +180,7 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
 
         self.env_patch = patch.dict(
             os.environ,
-            {"TICKLAB_DATASETS_DIR": str(self.datasets_dir)},
+            {"ROVON_DATASETS_DIR": str(self.datasets_dir)},
         )
         self.env_patch.start()
         self.authenticate_test_user()
@@ -323,7 +323,7 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
         self.assertFalse(copy_dest.is_symlink())
         self._assert_no_staging_leftovers()
 
-        # Guard against importing a subdirectory already inside TICKLAB_DATASETS_DIR.
+        # Guard against importing a subdirectory already inside ROVON_DATASETS_DIR.
         st_loop, _, _ = self.request(
             "POST",
             "/api/datasets/import-local",
@@ -382,7 +382,7 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
         self.assertNotIn("unscanned_sibling", listed_names)
 
         # Missing multipart 'file' part must return 400 and remove staging dir.
-        boundary = f"----TickLabNoFile{uuid.uuid4().hex}"
+        boundary = f"----RovonNoFile{uuid.uuid4().hex}"
         no_file_body = (
             f"--{boundary}\r\n"
             'Content-Disposition: form-data; name="dataset_name"\r\n\r\n'

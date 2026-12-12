@@ -2,12 +2,12 @@
 
 import { Check, Globe, Monitor, Moon, Sun } from "lucide-react";
 import { SUPPORTED_LOCALES, useLocale } from "@/lib/i18n";
-import { useTickLabSettings, type ThemeMode } from "@/lib/settings";
+import { useRovonSettings, type ThemeMode } from "@/lib/settings";
 import { useResolvedTheme } from "@/lib/theme";
 
 export function SettingsAppearanceSection() {
   const { locale, setLocale } = useLocale();
-  const { settings, setThemeMode, setDefaultTelemetryExpanded } = useTickLabSettings();
+  const { settings, setThemeMode, setDefaultTelemetryExpanded } = useRovonSettings();
   const resolvedTheme = useResolvedTheme();
   const isJa = locale === "ja";
 
@@ -106,8 +106,8 @@ export function SettingsAppearanceSection() {
           </div>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
             {isJa
-              ? "TickLab の表示テーマを選択します。設定はブラウザに保存され、全画面へ即座に反映されます。"
-              : "Choose how TickLab looks. Preference is saved in your browser and applied immediately."}
+              ? "Rovon の表示テーマを選択します。設定はブラウザに保存され、全画面へ即座に反映されます。"
+              : "Choose how Rovon looks. Preference is saved in your browser and applied immediately."}
           </p>
         </div>
 

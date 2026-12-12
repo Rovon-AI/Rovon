@@ -2,11 +2,11 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
-import type { PlaybackRate } from "@/types/ticklab";
+import type { PlaybackRate } from "@/types/rovon";
 
 export type ThemeMode = "system" | "light" | "dark";
 
-export interface TickLabSettings {
+export interface RovonSettings {
   showDeleted: boolean;
   confirmBeforeDelete: boolean;
   autoPlay: boolean;
@@ -19,7 +19,7 @@ export interface TickLabSettings {
 export const SUPPORTED_PLAYBACK_RATES: readonly PlaybackRate[] = [0.5, 1, 1.5, 2] as const;
 export const SUPPORTED_FRAME_SKIP_STEPS = [5, 10, 15, 30] as const;
 
-export const DEFAULT_TICKLAB_SETTINGS: TickLabSettings = Object.freeze({
+export const DEFAULT_ROVON_SETTINGS: RovonSettings = Object.freeze({
   showDeleted: true,
   confirmBeforeDelete: true,
   autoPlay: true,
@@ -29,57 +29,57 @@ export const DEFAULT_TICKLAB_SETTINGS: TickLabSettings = Object.freeze({
   themeMode: "system",
 });
 
-export const SETTINGS_STORAGE_KEY = "ticklab.workspace.settings.v1";
+export const SETTINGS_STORAGE_KEY = "rovon.workspace.settings.v1";
 
 const settingsListeners = new Set<() => void>();
 let cachedRawSettings: string | null | undefined;
-let cachedSettingsSnapshot: TickLabSettings = DEFAULT_TICKLAB_SETTINGS;
+let cachedSettingsSnapshot: RovonSettings = DEFAULT_ROVON_SETTINGS;
 
 function isValidThemeMode(value: unknown): value is ThemeMode {
   return value === "system" || value === "light" || value === "dark";
 }
 
-export function parseStoredSettings(raw: string | null): TickLabSettings {
+export function parseStoredSettings(raw: string | null): RovonSettings {
   if (!raw) {
-    return DEFAULT_TICKLAB_SETTINGS;
+    return DEFAULT_ROVON_SETTINGS;
   }
   try {
-    const parsed = JSON.parse(raw) as Partial<TickLabSettings>;
+    const parsed = JSON.parse(raw) as Partial<RovonSettings>;
     return {
       showDeleted:
         typeof parsed.showDeleted === "boolean"
           ? parsed.showDeleted
-          : DEFAULT_TICKLAB_SETTINGS.showDeleted,
+          : DEFAULT_ROVON_SETTINGS.showDeleted,
       confirmBeforeDelete:
         typeof parsed.confirmBeforeDelete === "boolean"
           ? parsed.confirmBeforeDelete
-          : DEFAULT_TICKLAB_SETTINGS.confirmBeforeDelete,
+          : DEFAULT_ROVON_SETTINGS.confirmBeforeDelete,
       autoPlay:
         typeof parsed.autoPlay === "boolean"
           ? parsed.autoPlay
-          : DEFAULT_TICKLAB_SETTINGS.autoPlay,
+          : DEFAULT_ROVON_SETTINGS.autoPlay,
       defaultPlaybackRate:
         typeof parsed.defaultPlaybackRate === "number" &&
         SUPPORTED_PLAYBACK_RATES.includes(parsed.defaultPlaybackRate as PlaybackRate)
           ? (parsed.defaultPlaybackRate as PlaybackRate)
-          : DEFAULT_TICKLAB_SETTINGS.defaultPlaybackRate,
+          : DEFAULT_ROVON_SETTINGS.defaultPlaybackRate,
       frameSkipStep:
         typeof parsed.frameSkipStep === "number" &&
         SUPPORTED_FRAME_SKIP_STEPS.includes(
           parsed.frameSkipStep as (typeof SUPPORTED_FRAME_SKIP_STEPS)[number],
         )
           ? parsed.frameSkipStep
-          : DEFAULT_TICKLAB_SETTINGS.frameSkipStep,
+          : DEFAULT_ROVON_SETTINGS.frameSkipStep,
       defaultTelemetryExpanded:
         typeof parsed.defaultTelemetryExpanded === "boolean"
           ? parsed.defaultTelemetryExpanded
-          : DEFAULT_TICKLAB_SETTINGS.defaultTelemetryExpanded,
+          : DEFAULT_ROVON_SETTINGS.defaultTelemetryExpanded,
       themeMode: isValidThemeMode(parsed.themeMode)
         ? parsed.themeMode
-        : DEFAULT_TICKLAB_SETTINGS.themeMode,
+        : DEFAULT_ROVON_SETTINGS.themeMode,
     };
   } catch {
-    return DEFAULT_TICKLAB_SETTINGS;
+    return DEFAULT_ROVON_SETTINGS;
   }
 }
 
@@ -89,9 +89,9 @@ export function parseStoredSettings(raw: string | null): TickLabSettings {
  * Why: React 19 `useSyncExternalStore` requires `getSnapshot` to return the same object
  * reference when underlying storage has not changed, otherwise it triggers a render loop.
  */
-export function getClientSettingsSnapshot(): TickLabSettings {
+export function getClientSettingsSnapshot(): RovonSettings {
   if (typeof window === "undefined") {
-    return DEFAULT_TICKLAB_SETTINGS;
+    return DEFAULT_ROVON_SETTINGS;
   }
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -99,16 +99,16 @@ export function getClientSettingsSnapshot(): TickLabSettings {
       return cachedSettingsSnapshot;
     }
     cachedRawSettings = raw;
-    cachedSettingsSnapshot = raw ? parseStoredSettings(raw) : DEFAULT_TICKLAB_SETTINGS;
+    cachedSettingsSnapshot = raw ? parseStoredSettings(raw) : DEFAULT_ROVON_SETTINGS;
     return cachedSettingsSnapshot;
   } catch {
-    return DEFAULT_TICKLAB_SETTINGS;
+    return DEFAULT_ROVON_SETTINGS;
   }
 }
 
-function getServerSettingsSnapshot(): TickLabSettings {
+function getServerSettingsSnapshot(): RovonSettings {
   // Why: Keep SSR and initial client hydration markup identical before post-mount store sync.
-  return DEFAULT_TICKLAB_SETTINGS;
+  return DEFAULT_ROVON_SETTINGS;
 }
 
 function subscribeSettings(onStoreChange: () => void): () => void {
@@ -132,7 +132,7 @@ function subscribeSettings(onStoreChange: () => void): () => void {
   };
 }
 
-function writeSettings(next: TickLabSettings): void {
+function writeSettings(next: RovonSettings): void {
   const serialized = JSON.stringify(next);
   cachedRawSettings = serialized;
   cachedSettingsSnapshot = next;
@@ -146,9 +146,9 @@ function writeSettings(next: TickLabSettings): void {
   settingsListeners.forEach((listener) => listener());
 }
 
-export function updateTickLabSetting<K extends keyof TickLabSettings>(
+export function updateRovonSetting<K extends keyof RovonSettings>(
   key: K,
-  value: TickLabSettings[K],
+  value: RovonSettings[K],
 ): void {
   const current = getClientSettingsSnapshot();
   if (current[key] === value) {
@@ -157,7 +157,7 @@ export function updateTickLabSetting<K extends keyof TickLabSettings>(
   writeSettings({ ...current, [key]: value });
 }
 
-export function useTickLabSettings() {
+export function useRovonSettings() {
   const settings = useSyncExternalStore(
     subscribeSettings,
     getClientSettingsSnapshot,
@@ -165,8 +165,8 @@ export function useTickLabSettings() {
   );
 
   const updateSetting = useCallback(
-    <K extends keyof TickLabSettings>(key: K, value: TickLabSettings[K]) => {
-      updateTickLabSetting(key, value);
+    <K extends keyof RovonSettings>(key: K, value: RovonSettings[K]) => {
+      updateRovonSetting(key, value);
     },
     [],
   );

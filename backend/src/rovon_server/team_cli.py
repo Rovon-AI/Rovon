@@ -1,4 +1,4 @@
-"""CLI administrative commands for TickLab team initialization."""
+"""CLI administrative commands for Rovon team initialization."""
 
 from __future__ import annotations
 
@@ -11,10 +11,10 @@ from .teams import TeamNotFoundError, TeamValidationError, assign_default_team_o
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Execute TickLab team CLI subcommands and return process exit status."""
+    """Execute Rovon team CLI subcommands and return process exit status."""
     parser = argparse.ArgumentParser(
-        prog="python -m ticklab_server.team_cli",
-        description="TickLab team workspace administration CLI.",
+        prog="python -m rovon_server.team_cli",
+        description="Rovon team workspace administration CLI.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -24,7 +24,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     owner_parser.add_argument(
         "username",
-        help="Existing TickLab username (case-insensitive) to assign as Default team owner.",
+        help="Existing Rovon username (case-insensitive) to assign as Default team owner.",
     )
 
     args = parser.parse_args(list(argv) if argv is not None else None)

@@ -13,12 +13,12 @@ from unittest.mock import patch
 
 from sqlalchemy import delete, select
 
-from ticklab_server.auth import reset_rate_limiters
-from ticklab_server.database import Dataset, EditOperation, Team, TeamMember, User
-from ticklab_server.export_jobs import export_job_manager
-from ticklab_server.scanner import scan_datasets
-from ticklab_server.team_cli import main as team_cli_main
-from ticklab_server.teams import ensure_default_team
+from rovon_server.auth import reset_rate_limiters
+from rovon_server.database import Dataset, EditOperation, Team, TeamMember, User
+from rovon_server.export_jobs import export_job_manager
+from rovon_server.scanner import scan_datasets
+from rovon_server.team_cli import main as team_cli_main
+from rovon_server.teams import ensure_default_team
 
 try:
     from .pg_test_base import PostgreSQLTransactionTestCase, asgi_request
@@ -31,7 +31,7 @@ except ImportError:
 class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
     def setUp(self) -> None:
         super().setUp()
-        self.tmp_dir = tempfile.TemporaryDirectory(prefix="ticklab_pg_teams_")
+        self.tmp_dir = tempfile.TemporaryDirectory(prefix="rovon_pg_teams_")
         self.datasets_dir = Path(self.tmp_dir.name) / "datasets"
         self.cache_dir = Path(self.tmp_dir.name) / "cache"
         self.external_dir = Path(self.tmp_dir.name) / "external_source"
@@ -41,9 +41,9 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         self.env_patch = patch.dict(
             os.environ,
             {
-                "TICKLAB_DATASETS_DIR": str(self.datasets_dir),
-                "TICKLAB_CACHE_DIR": str(self.cache_dir),
-                "TICKLAB_DEV_AUTH_MODE": "true",
+                "ROVON_DATASETS_DIR": str(self.datasets_dir),
+                "ROVON_CACHE_DIR": str(self.cache_dir),
+                "ROVON_DEV_AUTH_MODE": "true",
             },
         )
         self.env_patch.start()
@@ -87,7 +87,7 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         self.db.execute(delete(User).where(User.username_normalized == "dev"))
         self.db.flush()
 
-        with patch.dict(os.environ, {"TICKLAB_DEFAULT_TEAM_AUTO_JOIN": "false"}):
+        with patch.dict(os.environ, {"ROVON_DEFAULT_TEAM_AUTO_JOIN": "false"}):
             self.authenticate_test_user("Alice01")
             st_teams, _, body_teams = self.request("GET", "/api/teams")
             self.assertEqual(st_teams, 200)
@@ -131,7 +131,7 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
             f"default_ds_{uuid.uuid4().hex[:6]}", str(default_team.id)
         )
 
-        with patch.dict(os.environ, {"TICKLAB_DEFAULT_TEAM_AUTO_JOIN": "true"}):
+        with patch.dict(os.environ, {"ROVON_DEFAULT_TEAM_AUTO_JOIN": "true"}):
             _, user_headers = self.register_extra_user("OptInUser")
 
         teams = json.loads(self._req_as(user_headers, "GET", "/api/teams")[2])
@@ -163,12 +163,12 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         default_team = ensure_default_team(self.db)
         self.db.execute(delete(TeamMember).where(TeamMember.team_id == default_team.id))
         self.db.flush()
-        # First-come user NOT matching TICKLAB_INITIAL_OWNER_USERNAME does NOT become Default owner
+        # First-come user NOT matching ROVON_INITIAL_OWNER_USERNAME does NOT become Default owner
         with patch.dict(
             os.environ,
             {
-                "TICKLAB_INITIAL_OWNER_USERNAME": "DesignatedAdmin",
-                "TICKLAB_DEFAULT_TEAM_AUTO_JOIN": "false",
+                "ROVON_INITIAL_OWNER_USERNAME": "DesignatedAdmin",
+                "ROVON_DEFAULT_TEAM_AUTO_JOIN": "false",
             },
         ):
             _, other_headers = self.register_extra_user("FirstArriver")
@@ -184,8 +184,8 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         # Register another user and reassign Default owner via CLI helper
         second_id, second_headers = self.register_extra_user("NextOwner")
         with (
-            patch("ticklab_server.team_cli.init_db"),
-            patch("ticklab_server.team_cli.get_session") as mock_get_session,
+            patch("rovon_server.team_cli.init_db"),
+            patch("rovon_server.team_cli.get_session") as mock_get_session,
         ):
             mock_get_session.return_value.__enter__.return_value = self.db
             mock_get_session.return_value.__exit__.return_value = False
@@ -532,7 +532,7 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         ep0_id = eps[0]["id"]
         ep1_id = eps[1]["id"]
 
-        same_tab_header = {"X-TickLab-Actor-Id": "shared-tab-1"}
+        same_tab_header = {"X-Rovon-Actor-Id": "shared-tab-1"}
         self.assertEqual(
             self._req_as(
                 alice_headers,
@@ -678,7 +678,7 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         shared_team = json.loads(
             self._req_as(alice_headers, "POST", "/api/teams", json_body={"name": "SharedLab"})[2]
         )["id"]
-        from ticklab_server.teams import assign_default_team_owner
+        from rovon_server.teams import assign_default_team_owner
 
         assign_default_team_owner(self.db, "IsoAlice")
         self.db.flush()
@@ -740,7 +740,7 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         self.assertEqual(st_move_dup, 409)
 
     def test_strict_boolean_permissions_json_rejects_string_coercion(self) -> None:
-        from ticklab_server.authorization import resolve_member_permissions
+        from rovon_server.authorization import resolve_member_permissions
 
         _, alice_headers = self.register_extra_user("PermAlice")
         bob_id, _ = self.register_extra_user("PermBob")
@@ -786,7 +786,7 @@ class TestTeamWorkspacesAndRBAC(PostgreSQLTransactionTestCase):
         self.assertFalse(resolved.can_edit)
 
     def test_sse_stream_disconnects_immediately_after_member_removal(self) -> None:
-        from ticklab_server.realtime import dataset_event_hub
+        from rovon_server.realtime import dataset_event_hub
 
         _, alice_headers = self.register_extra_user("SseAlice")
         bob_id, bob_headers = self.register_extra_user("SseBob")

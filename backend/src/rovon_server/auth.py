@@ -32,7 +32,7 @@ from .models import (
     AuthUserResponse,
 )
 
-SESSION_COOKIE_NAME = "ticklab_session"
+SESSION_COOKIE_NAME = "rovon_session"
 DEV_NON_LOGINABLE_HASH = "!dev-account-no-password-login!"
 RESERVED_USERNAMES = frozenset({"dev", "guest", "system", "root", "admin", "anonymous"})
 
@@ -118,20 +118,20 @@ def _parse_int_env(name: str, default: int, minimum: int, maximum: int) -> int:
 
 
 def is_dev_auth_mode_enabled() -> bool:
-    """Return True only when ``TICKLAB_DEV_AUTH_MODE`` is explicitly enabled."""
-    return _parse_bool_env("TICKLAB_DEV_AUTH_MODE", False)
+    """Return True only when ``ROVON_DEV_AUTH_MODE`` is explicitly enabled."""
+    return _parse_bool_env("ROVON_DEV_AUTH_MODE", False)
 
 
 def is_registration_enabled() -> bool:
     """Return whether public account registration is enabled."""
-    return _parse_bool_env("TICKLAB_ALLOW_REGISTRATION", True)
+    return _parse_bool_env("ROVON_ALLOW_REGISTRATION", True)
 
 
 def get_session_ttl_hours(auth_mode: str) -> int:
     """Return session lifetime in hours for password or dev auth mode."""
     if auth_mode == "dev":
-        return _parse_int_env("TICKLAB_DEV_SESSION_TTL_HOURS", DEFAULT_DEV_SESSION_TTL_HOURS, 1, 168)
-    return _parse_int_env("TICKLAB_SESSION_TTL_HOURS", DEFAULT_SESSION_TTL_HOURS, 1, 720)
+        return _parse_int_env("ROVON_DEV_SESSION_TTL_HOURS", DEFAULT_DEV_SESSION_TTL_HOURS, 1, 168)
+    return _parse_int_env("ROVON_SESSION_TTL_HOURS", DEFAULT_SESSION_TTL_HOURS, 1, 720)
 
 
 def get_auth_config() -> AuthConfigResponse:
@@ -148,7 +148,7 @@ def get_auth_config() -> AuthConfigResponse:
 
 def should_set_secure_cookie(request: Request) -> bool:
     """Determine whether the session cookie should carry the ``Secure`` attribute."""
-    raw = os.getenv("TICKLAB_COOKIE_SECURE", "auto").strip().lower()
+    raw = os.getenv("ROVON_COOKIE_SECURE", "auto").strip().lower()
     if raw in ("1", "true", "yes", "on"):
         return True
     if raw in ("0", "false", "no", "off"):
@@ -163,7 +163,7 @@ def should_set_secure_cookie(request: Request) -> bool:
 
 
 def _get_allowed_origins() -> set[str]:
-    raw = os.getenv("TICKLAB_CORS_ORIGINS", "")
+    raw = os.getenv("ROVON_CORS_ORIGINS", "")
     if not raw.strip():
         return set(DEFAULT_ALLOWED_ORIGINS)
     return {origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()}
@@ -566,7 +566,7 @@ def login_dev_user(
     ip_address: str | None,
     user_agent: str | None,
 ) -> tuple[AuthSessionResponse, str, int]:
-    """Issue a session for the dedicated system dev user when ``TICKLAB_DEV_AUTH_MODE`` is active."""
+    """Issue a session for the dedicated system dev user when ``ROVON_DEV_AUTH_MODE`` is active."""
     if not is_dev_auth_mode_enabled():
         raise AuthDisabledError("Development mode login is disabled on this server.")
 

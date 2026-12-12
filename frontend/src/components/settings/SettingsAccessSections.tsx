@@ -5,7 +5,7 @@ import { useState } from "react";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
 import { useLocale } from "@/lib/i18n";
-import type { AuthSession } from "@/types/ticklab";
+import type { AuthSession } from "@/types/rovon";
 
 function formatDateTime(iso: string): string {
   if (!iso) {
@@ -149,7 +149,7 @@ export function SettingsStorageSection() {
                 {isJa ? "データセット格納ディレクトリ" : "Dataset Storage Volume"}
               </h3>
               <p className="mt-0.5 font-mono text-xs text-neutral-600 dark:text-neutral-400">
-                TICKLAB_DATASETS_DIR (data/datasets/&lt;team_id&gt;/&lt;dataset_id&gt;)
+                ROVON_DATASETS_DIR (data/datasets/&lt;team_id&gt;/&lt;dataset_id&gt;)
               </p>
             </div>
           </div>
@@ -187,7 +187,7 @@ export function SettingsStorageSection() {
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
             {isJa
               ? "WebP スプライトシートおよび TLB1 テレメトリブロックキャッシュを削除します（原盤データセットやキュレーション編集結果は一切削除されません）。"
-              : "Remove generated WebP sprite sheets and TLB1 telemetry blocks under TICKLAB_CACHE_DIR. Source datasets and curation edits remain untouched."}
+              : "Remove generated WebP sprite sheets and TLB1 telemetry blocks under ROVON_CACHE_DIR. Source datasets and curation edits remain untouched."}
           </p>
         </div>
 

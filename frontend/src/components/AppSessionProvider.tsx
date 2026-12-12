@@ -21,10 +21,10 @@ import {
   RequestTimeoutError,
   setUnauthorizedHandler,
 } from "@/lib/api";
-import type { AuthConfig, AuthSession, TeamSummary } from "@/types/ticklab";
+import type { AuthConfig, AuthSession, TeamSummary } from "@/types/rovon";
 
 const AUTH_BOOTSTRAP_TIMEOUT_MS = 10_000;
-const SELECTED_TEAM_STORAGE_PREFIX = "ticklab.selected_team.v1";
+const SELECTED_TEAM_STORAGE_PREFIX = "rovon.selected_team.v1";
 
 const DEFAULT_AUTH_CONFIG: AuthConfig = {
   dev_mode_enabled: false,

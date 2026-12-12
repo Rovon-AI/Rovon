@@ -16,7 +16,7 @@ import {
   SEGMENT_END_GUARD_S,
   VIDEO_READY_STATE_METADATA,
 } from "@/lib/clipPlayback";
-import type { EpisodeDetail, PlaybackRate, ResolvedClip } from "@/types/ticklab";
+import type { EpisodeDetail, PlaybackRate, ResolvedClip } from "@/types/rovon";
 
 export type FrameListener = (frame: number, totalFrames: number, fps: number) => void;
 

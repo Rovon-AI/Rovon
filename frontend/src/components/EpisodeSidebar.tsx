@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { computePinnedTopScrollOffset, computeVirtualWindow } from "@/lib/virtualList";
-import type { EpisodeSummary } from "@/types/ticklab";
+import type { EpisodeSummary } from "@/types/rovon";
 
 const EPISODE_ROW_HEIGHT_PX = 50;
 const VIRTUAL_OVERSCAN_ROWS = 8;

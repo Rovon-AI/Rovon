@@ -31,7 +31,7 @@ import {
   SPRITE_TILE_WIDTH,
   type SpritePreviewStore,
 } from "@/lib/spritePreviewStore";
-import type { CameraInfo, ResolvedClip } from "@/types/ticklab";
+import type { CameraInfo, ResolvedClip } from "@/types/rovon";
 
 interface CameraGridProps {
   datasetId: string;

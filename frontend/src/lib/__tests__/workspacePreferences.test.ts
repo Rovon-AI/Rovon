@@ -59,11 +59,11 @@ describe("workspacePreferences", () => {
   });
 
   it("handles malformed storage entries and empty identifiers safely", () => {
-    mockWin.storage.setItem("ticklab.recent_datasets.v1.user-a", "{not-json");
+    mockWin.storage.setItem("rovon.recent_datasets.v1.user-a", "{not-json");
     expect(getRecentDatasetIdsForTeam("user-a", "team-1")).toEqual([]);
 
     mockWin.storage.setItem(
-      "ticklab.recent_datasets.v1.user-a",
+      "rovon.recent_datasets.v1.user-a",
       JSON.stringify([
         { datasetId: "valid", teamId: "team-1", openedAt: 200 },
         { datasetId: 123, teamId: "team-1", openedAt: 300 },
@@ -80,10 +80,10 @@ describe("workspacePreferences", () => {
 
     setHomeTutorialDismissed(true);
     expect(getClientTutorialSnapshot()).toBe(true);
-    expect(mockWin.storage.getItem("ticklab.home.tutorial_dismissed.v1")).toBe("1");
+    expect(mockWin.storage.getItem("rovon.home.tutorial_dismissed.v1")).toBe("1");
 
     setHomeTutorialDismissed(false);
     expect(getClientTutorialSnapshot()).toBe(false);
-    expect(mockWin.storage.getItem("ticklab.home.tutorial_dismissed.v1")).toBe("0");
+    expect(mockWin.storage.getItem("rovon.home.tutorial_dismissed.v1")).toBe("0");
   });
 });

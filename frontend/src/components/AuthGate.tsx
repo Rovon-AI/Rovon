@@ -36,7 +36,7 @@ import {
   useLocale,
   type Locale,
 } from "@/lib/i18n";
-import type { AuthConfig, AuthSession } from "@/types/ticklab";
+import type { AuthConfig, AuthSession } from "@/types/rovon";
 
 type AuthView = "login" | "register";
 
@@ -282,9 +282,9 @@ export function AuthGate({
 
         <div className="flex flex-col items-center text-center">
           <img
-            src="/images/ticklab-logo.png"
-            alt="TickLab"
-            className="mb-2 h-11 w-auto object-contain dark:invert dark:hue-rotate-180"
+            src="/images/rovon-logo.png"
+            alt="Rovon"
+            className="mb-2.5 h-10 w-auto object-contain dark:invert dark:hue-rotate-180"
           />
           <p className="text-xs text-zinc-500 dark:text-neutral-400">{messages.auth.subtitle}</p>
         </div>
@@ -329,13 +329,13 @@ export function AuthGate({
             <form onSubmit={handleLoginSubmit} className="space-y-4" noValidate>
               <div className="space-y-1.5">
                 <label
-                  htmlFor="ticklab-login-username"
+                  htmlFor="rovon-login-username"
                   className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   {messages.auth.usernameLabel}
                 </label>
                 <Input
-                  id="ticklab-login-username"
+                  id="rovon-login-username"
                   type="text"
                   autoComplete="username"
                   maxLength={USERNAME_MAX_LENGTH}
@@ -354,7 +354,7 @@ export function AuthGate({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label
-                    htmlFor="ticklab-login-password"
+                    htmlFor="rovon-login-password"
                     className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                   >
                     {messages.auth.passwordLabel}
@@ -368,7 +368,7 @@ export function AuthGate({
                 </div>
                 <div className="relative">
                   <Input
-                    id="ticklab-login-password"
+                    id="rovon-login-password"
                     type={showLoginPassword ? "text" : "password"}
                     autoComplete="current-password"
                     disabled={isBusy}
@@ -437,13 +437,13 @@ export function AuthGate({
             <form onSubmit={handleRegisterSubmit} className="space-y-4" noValidate>
               <div className="space-y-1.5">
                 <label
-                  htmlFor="ticklab-reg-username"
+                  htmlFor="rovon-reg-username"
                   className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   {messages.auth.usernameRegisterLabel}
                 </label>
                 <Input
-                  id="ticklab-reg-username"
+                  id="rovon-reg-username"
                   type="text"
                   autoComplete="username"
                   maxLength={USERNAME_MAX_LENGTH}
@@ -470,14 +470,14 @@ export function AuthGate({
 
               <div className="space-y-1.5">
                 <label
-                  htmlFor="ticklab-reg-password"
+                  htmlFor="rovon-reg-password"
                   className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   {messages.auth.passwordRegisterLabel}
                 </label>
                 <div className="relative">
                   <Input
-                    id="ticklab-reg-password"
+                    id="rovon-reg-password"
                     type={showRegPassword ? "text" : "password"}
                     autoComplete="new-password"
                     disabled={isBusy}
@@ -515,14 +515,14 @@ export function AuthGate({
 
               <div className="space-y-1.5">
                 <label
-                  htmlFor="ticklab-reg-confirm-password"
+                  htmlFor="rovon-reg-confirm-password"
                   className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   {messages.auth.confirmPasswordLabel}
                 </label>
                 <div className="relative">
                   <Input
-                    id="ticklab-reg-confirm-password"
+                    id="rovon-reg-confirm-password"
                     type={showRegConfirm ? "text" : "password"}
                     autoComplete="new-password"
                     disabled={isBusy}
