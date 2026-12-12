@@ -598,6 +598,20 @@ class LogoutResponse(BaseModel):
     ok: bool = True
 
 
+class DeleteAccountRequest(BaseModel):
+    """Payload for permanently deleting the authenticated user's account."""
+
+    password: str = Field(min_length=1, max_length=128)
+
+
+class DeleteAccountResponse(BaseModel):
+    """Confirmation returned after physically deleting a user account."""
+
+    ok: bool = True
+    deleted_username: str
+    deleted_personal_datasets: int = 0
+
+
 class TeamMemberSummary(BaseModel):
     """Team member record with explicit overrides and resolved effective permissions."""
 

@@ -21,7 +21,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from .database import User, UserSession, get_db
+from .database import Dataset, Team, TeamMember, User, UserSession, get_db
 from .models import (
     PASSWORD_MAX_LENGTH,
     PASSWORD_MIN_LENGTH,
@@ -30,6 +30,7 @@ from .models import (
     AuthConfigResponse,
     AuthSessionResponse,
     AuthUserResponse,
+    DeleteAccountResponse,
 )
 
 SESSION_COOKIE_NAME = "ticklab_session"
@@ -58,10 +59,13 @@ LOGIN_MAX_ATTEMPTS_PER_ACCOUNT = 10
 LOGIN_MAX_ATTEMPTS_PER_IP = 30
 REGISTER_WINDOW_SECONDS = 900
 REGISTER_MAX_ATTEMPTS_PER_IP = 10
+DELETE_ACCOUNT_WINDOW_SECONDS = 300
+DELETE_ACCOUNT_MAX_ATTEMPTS_PER_USER = 5
+DELETE_ACCOUNT_MAX_ATTEMPTS_PER_IP = 20
 
 
 class AuthConflictError(ValueError):
-    """Raised when registering an already existing username."""
+    """Raised when registering an already existing username or conflicting account state."""
 
 
 class AuthValidationError(ValueError):
@@ -74,6 +78,10 @@ class AuthCredentialsError(PermissionError):
 
 class AuthDisabledError(PermissionError):
     """Raised when a requested auth flow (e.g. registration or dev mode) is disabled."""
+
+
+class AuthForbiddenError(PermissionError):
+    """Raised when an authenticated user is not permitted to perform an auth action."""
 
 
 class AuthRateLimitError(PermissionError):
@@ -331,12 +339,14 @@ class SlidingWindowRateLimiter:
 
 _login_limiter = SlidingWindowRateLimiter()
 _register_limiter = SlidingWindowRateLimiter()
+_delete_account_limiter = SlidingWindowRateLimiter()
 
 
 def reset_rate_limiters() -> None:
     """Reset in-memory auth rate limiters (intended for unit/integration tests)."""
     _login_limiter.clear()
     _register_limiter.clear()
+    _delete_account_limiter.clear()
 
 
 def get_client_ip(request: Request) -> str:
@@ -385,6 +395,25 @@ def check_register_rate_limit(client_ip: str) -> None:
     )
     if not allowed:
         raise AuthRateLimitError(retry_after)
+
+
+def check_delete_account_rate_limit(client_ip: str, user_id: str) -> None:
+    """Enforce per-IP and per-user rate limits on permanent account deletion."""
+    allowed_ip, retry_ip = _delete_account_limiter.check_and_record(
+        f"del_ip:{client_ip}",
+        limit=DELETE_ACCOUNT_MAX_ATTEMPTS_PER_IP,
+        window_seconds=DELETE_ACCOUNT_WINDOW_SECONDS,
+    )
+    if not allowed_ip:
+        raise AuthRateLimitError(retry_ip)
+
+    allowed_user, retry_user = _delete_account_limiter.check_and_record(
+        f"del_user:{user_id}",
+        limit=DELETE_ACCOUNT_MAX_ATTEMPTS_PER_USER,
+        window_seconds=DELETE_ACCOUNT_WINDOW_SECONDS,
+    )
+    if not allowed_user:
+        raise AuthRateLimitError(retry_user)
 
 
 def verify_same_origin_request(request: Request) -> None:
@@ -664,6 +693,107 @@ def revoke_session_by_token(db: Session, raw_token: str | None) -> None:
             reason="session_revoked",
         )
         db.flush()
+
+
+def delete_user_account(
+    db: Session,
+    ctx: AuthenticatedContext,
+    password: str,
+) -> DeleteAccountResponse:
+    """Physically delete the authenticated user, their sessions, and Personal workspace."""
+    if ctx.user.is_dev_account or ctx.session.auth_mode == "dev":
+        raise AuthForbiddenError("Development account cannot be deleted.")
+
+    if not verify_password(password, ctx.user.password_hash):
+        raise AuthCredentialsError("Current password is incorrect.")
+
+    user = db.scalar(select(User).where(User.id == ctx.user.id).with_for_update())
+    if user is None:
+        raise AuthCredentialsError("Authentication required.")
+
+    owned_shared_team_id = db.scalar(
+        select(Team.id)
+        .join(TeamMember, TeamMember.team_id == Team.id)
+        .where(
+            TeamMember.user_id == user.id,
+            TeamMember.role == "owner",
+            Team.is_personal.is_(False),
+        )
+        .limit(1)
+    )
+    if owned_shared_team_id is not None:
+        raise AuthConflictError(
+            "Transfer ownership of or delete shared teams you own before deleting your account."
+        )
+
+    personal_teams = list(
+        db.scalars(
+            select(Team).where(
+                Team.is_personal.is_(True),
+                (Team.created_by == user.id)
+                | (Team.id.in_(select(TeamMember.team_id).where(TeamMember.user_id == user.id))),
+            )
+        ).all()
+    )
+    personal_team_ids = [team.id for team in personal_teams]
+
+    personal_datasets = (
+        list(db.scalars(select(Dataset).where(Dataset.team_id.in_(personal_team_ids))).all())
+        if personal_team_ids
+        else []
+    )
+    datasets_to_cleanup = [
+        (ds.id, ds.cameras_json, ds.root_path, ds.team_id) for ds in personal_datasets
+    ]
+
+    deleted_username = str(user.username)
+
+    from .realtime import emit_access_change_in_tx
+    from .teams import cleanup_dataset_storage, remove_empty_team_dir_safely
+
+    # Delete datasets and flush before teams because datasets.team_id has ON DELETE RESTRICT.
+    for ds in personal_datasets:
+        ds_id = ds.id
+        ds_team_id = ds.team_id
+        db.delete(ds)
+        emit_access_change_in_tx(
+            db,
+            team_id=ds_team_id,
+            dataset_id=ds_id,
+            reason="dataset_deleted",
+        )
+    if personal_datasets:
+        db.flush()
+
+    for team in personal_teams:
+        db.delete(team)
+    if personal_teams:
+        db.flush()
+
+    emit_access_change_in_tx(
+        db,
+        user_id=user.id,
+        reason="account_deleted",
+    )
+    db.delete(user)
+    db.flush()
+
+    # Only remove disk files/caches after all database deletes have flushed cleanly.
+    for ds_id, cameras_json, stored_root_path, _ in datasets_to_cleanup:
+        cleanup_dataset_storage(
+            ds_id,
+            cameras_json,
+            stored_root_path,
+            delete_files=True,
+        )
+    for team_id in personal_team_ids:
+        remove_empty_team_dir_safely(team_id)
+
+    return DeleteAccountResponse(
+        ok=True,
+        deleted_username=deleted_username,
+        deleted_personal_datasets=len(datasets_to_cleanup),
+    )
 
 
 def require_authenticated_context(

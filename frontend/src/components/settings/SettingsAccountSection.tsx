@@ -3,6 +3,8 @@
 import { AlertTriangle, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
+import { useAppSession } from "@/components/AppSessionProvider";
+import { DeleteAccountDialog } from "@/components/settings/DeleteAccountDialog";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +18,7 @@ interface SettingsAccountSectionProps {
 
 export function SettingsAccountSection({ authSession, teams }: SettingsAccountSectionProps) {
   const { locale } = useLocale();
+  const { deleteAccount, isDeletingAccount } = useAppSession();
   const isJa = locale === "ja";
 
   const [newUsername, setNewUsername] = useState(authSession.user.username);
@@ -24,9 +27,12 @@ export function SettingsAccountSection({ authSession, teams }: SettingsAccountSe
   const [confirmPassword, setConfirmPassword] = useState("");
   const [usernameNotice, setUsernameNotice] = useState("");
   const [passwordNotice, setPasswordNotice] = useState("");
-  const [deleteNotice, setDeleteNotice] = useState("");
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
 
   const ownedSharedTeams = teams.filter((team) => !team.is_personal && team.my_role === "owner");
+  const personalTeam = teams.find((team) => team.is_personal);
+  const personalDatasetCount = personalTeam?.dataset_count ?? 0;
+  const joinedSharedTeamCount = teams.filter((team) => !team.is_personal).length;
   const isDevAccount = authSession.user.is_dev_account;
 
   const handleUsernameSubmit = (event: FormEvent) => {
@@ -200,18 +206,23 @@ export function SettingsAccountSection({ authSession, teams }: SettingsAccountSe
 
         <div className="space-y-4 p-5">
           <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-base font-bold text-neutral-950 dark:text-neutral-50">
-                {isJa ? "アカウントの削除" : "Delete account"}
-              </h3>
-              <UnimplementedBadge />
-            </div>
+            <h3 className="text-base font-bold text-neutral-950 dark:text-neutral-50">
+              {isJa ? "アカウントの削除" : "Delete account"}
+            </h3>
             <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
               {isJa
                 ? "アカウントと個人用ワークスペース（Personal）およびアクティブなセッションを完全に削除します。この操作は元に戻せません。"
                 : "Permanently delete your account, Personal workspace, and active sessions. This action cannot be undone."}
             </p>
           </div>
+
+          {isDevAccount && (
+            <div className="rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-200">
+              {isJa
+                ? "開発モードアカウント（dev）は削除できません。"
+                : "The local development account (dev) cannot be deleted."}
+            </div>
+          )}
 
           {ownedSharedTeams.length > 0 && (
             <div className="space-y-2 rounded border border-amber-300 bg-amber-50 p-4 dark:border-amber-800/80 dark:bg-amber-950/40">
@@ -248,25 +259,13 @@ export function SettingsAccountSection({ authSession, teams }: SettingsAccountSe
             </div>
           )}
 
-          {deleteNotice && (
-            <div className="rounded border border-neutral-300 bg-neutral-50 px-3.5 py-2.5 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300">
-              {deleteNotice}
-            </div>
-          )}
-
           <div>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              disabled={ownedSharedTeams.length > 0 || isDevAccount}
-              onClick={() =>
-                setDeleteNotice(
-                  isJa
-                    ? "アカウント削除のバックエンド API は次期フェーズで実装予定です。"
-                    : "Account deletion backend API will be implemented in the next phase.",
-                )
-              }
+              disabled={ownedSharedTeams.length > 0 || isDevAccount || isDeletingAccount}
+              onClick={() => setIsDeleteDialogOpen(true)}
               className="h-9 rounded border-rose-300 bg-white px-4 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:bg-neutral-900 dark:text-rose-400 dark:hover:bg-rose-950/60"
             >
               {isJa ? "アカウントを削除" : "Delete your account"}
@@ -274,6 +273,18 @@ export function SettingsAccountSection({ authSession, teams }: SettingsAccountSe
           </div>
         </div>
       </section>
+
+      <DeleteAccountDialog
+        open={isDeleteDialogOpen}
+        onOpenChange={setIsDeleteDialogOpen}
+        username={authSession.user.username}
+        personalDatasetCount={personalDatasetCount}
+        joinedSharedTeamCount={joinedSharedTeamCount}
+        isDeleting={isDeletingAccount}
+        onConfirmDelete={async (password) => {
+          await deleteAccount(password);
+        }}
+      />
     </div>
   );
 }
