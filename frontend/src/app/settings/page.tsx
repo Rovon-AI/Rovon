@@ -105,7 +105,7 @@ function SettingsPageContent() {
     unimplemented?: boolean;
   }> = [
     { id: "profile", label: isJa ? "プロフィール" : "Profile", icon: User, unimplemented: true },
-    { id: "account", label: isJa ? "アカウント" : "Account", icon: Shield, unimplemented: true },
+    { id: "account", label: isJa ? "アカウント" : "Account", icon: Shield },
     { id: "appearance", label: isJa ? "外観・レイアウト" : "Appearance", icon: Palette },
     {
       id: "playback",

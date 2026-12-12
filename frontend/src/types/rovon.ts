@@ -380,6 +380,12 @@ export interface LogoutResponse {
   ok: boolean;
 }
 
+export interface DeleteAccountResponse {
+  ok: boolean;
+  deleted_username: string;
+  deleted_personal_datasets: number;
+}
+
 export type TeamRole = "owner" | "admin" | "editor" | "viewer" | "custom";
 export type AssignableTeamRole = "admin" | "editor" | "viewer" | "custom";
 

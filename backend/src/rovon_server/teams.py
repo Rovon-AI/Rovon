@@ -882,6 +882,32 @@ def _remove_dataset_entry_safely(stored_root_path: str) -> bool:
     return False
 
 
+def cleanup_dataset_storage(
+    dataset_id: str,
+    cameras_json: str,
+    stored_root_path: str,
+    *,
+    delete_files: bool = True,
+) -> bool:
+    """Clean up disk caches and safely remove/unlink the dataset entry if requested."""
+    _cleanup_dataset_caches(dataset_id, cameras_json)
+    return _remove_dataset_entry_safely(stored_root_path) if delete_files else False
+
+
+def remove_empty_team_dir_safely(team_id: uuid.UUID) -> None:
+    """Remove an empty team directory strictly inside ``datasets_dir`` without following symlinks."""
+    base_dir = get_datasets_dir().resolve()
+    team_dir = Path(os.path.normpath(base_dir / str(team_id)))
+    if not team_dir.is_relative_to(base_dir) or team_dir == base_dir:
+        return
+    if team_dir.is_symlink() or not team_dir.is_dir():
+        return
+    try:
+        team_dir.rmdir()
+    except OSError:
+        pass
+
+
 def delete_dataset(
     db: Session,
     auth_ctx: AuthorizedDatasetContext,
@@ -903,8 +929,12 @@ def delete_dataset(
     )
     db.flush()
 
-    _cleanup_dataset_caches(dataset_id, cameras_json)
-    deleted_files = _remove_dataset_entry_safely(stored_root_path) if delete_files else False
+    deleted_files = cleanup_dataset_storage(
+        dataset_id,
+        cameras_json,
+        stored_root_path,
+        delete_files=delete_files,
+    )
     return DeleteDatasetResponse(
         ok=True,
         dataset_id=dataset_id,

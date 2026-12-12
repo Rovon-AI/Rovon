@@ -49,6 +49,7 @@ type AuthErrorState =
 interface AuthGateProps {
   config: AuthConfig;
   noticeMessage?: string;
+  noticeTone?: "warning" | "success";
   onRetryConnection?: () => void;
   onAuthenticated: (session: AuthSession) => void;
 }
@@ -75,6 +76,7 @@ function RuleRow({ satisfied, label }: { satisfied: boolean; label: string }) {
 export function AuthGate({
   config,
   noticeMessage = "",
+  noticeTone = "warning",
   onRetryConnection,
   onAuthenticated,
 }: AuthGateProps) {
@@ -290,9 +292,19 @@ export function AuthGate({
         </div>
 
         {noticeMessage && (
-          <div className="flex items-start justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-200">
+          <div
+            className={`flex items-start justify-between gap-2 rounded-lg border px-3 py-2.5 text-xs ${
+              noticeTone === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/80 dark:bg-emerald-950/50 dark:text-emerald-200"
+                : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-200"
+            }`}
+          >
             <div className="flex items-start gap-2">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              {noticeTone === "success" ? (
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              )}
               <span>{noticeMessage}</span>
             </div>
             {onRetryConnection && (
