@@ -10,14 +10,17 @@ from .auth import (
     AuthConflictError,
     AuthCredentialsError,
     AuthDisabledError,
+    AuthForbiddenError,
     AuthRateLimitError,
     AuthValidationError,
     AuthenticatedContext,
     authenticate_user,
     build_auth_session_response,
+    check_delete_account_rate_limit,
     check_login_rate_limit,
     check_register_rate_limit,
     clear_session_cookie,
+    delete_user_account,
     get_auth_config,
     get_client_ip,
     get_user_agent,
@@ -33,6 +36,8 @@ from .database import get_db
 from .models import (
     AuthConfigResponse,
     AuthSessionResponse,
+    DeleteAccountRequest,
+    DeleteAccountResponse,
     LoginRequest,
     LogoutResponse,
     RegisterRequest,
@@ -182,3 +187,39 @@ def post_logout(
     revoke_session_by_token(db, request.cookies.get(SESSION_COOKIE_NAME))
     clear_session_cookie(response, request)
     return LogoutResponse(ok=True)
+
+
+@auth_router.post("/delete-account", response_model=DeleteAccountResponse)
+def post_delete_account(
+    payload: DeleteAccountRequest,
+    request: Request,
+    response: Response,
+    ctx: AuthenticatedContext = Depends(require_authenticated_context),
+    db: Session = Depends(get_db),
+) -> DeleteAccountResponse:
+    """Verify current password and physically delete the authenticated user account."""
+    _apply_no_store(response)
+    client_ip = get_client_ip(request)
+    try:
+        check_delete_account_rate_limit(client_ip, str(ctx.user.id))
+        result = delete_user_account(db, ctx, payload.password)
+    except AuthRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
+    except AuthForbiddenError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except AuthCredentialsError as exc:
+        status_code = (
+            status.HTTP_401_UNAUTHORIZED
+            if str(exc) == "Authentication required."
+            else status.HTTP_403_FORBIDDEN
+        )
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    except AuthConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    clear_session_cookie(response, request)
+    return result
