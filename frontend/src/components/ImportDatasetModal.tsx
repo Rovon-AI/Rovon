@@ -32,7 +32,7 @@ import type {
   ImportDatasetResult,
   ImportUploadProgress,
   LocalImportMode,
-} from "@/types/ticklab";
+} from "@/types/rovon";
 
 type ImportTab = "zip" | "local";
 
@@ -413,13 +413,13 @@ export function ImportDatasetModal({
 
               <div className="space-y-1.5">
                 <label
-                  htmlFor="ticklab-import-zip-name"
+                  htmlFor="rovon-import-zip-name"
                   className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   データセット ID（任意）
                 </label>
                 <Input
-                  id="ticklab-import-zip-name"
+                  id="rovon-import-zip-name"
                   type="text"
                   value={zipDatasetName}
                   disabled={isImporting}
@@ -455,13 +455,13 @@ export function ImportDatasetModal({
             <TabsContent value="local" className="space-y-3.5 pt-3">
               <div className="space-y-1.5">
                 <label
-                  htmlFor="ticklab-import-local-path"
+                  htmlFor="rovon-import-local-path"
                   className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   ローカルフォルダパス
                 </label>
                 <Input
-                  id="ticklab-import-local-path"
+                  id="rovon-import-local-path"
                   type="text"
                   value={localSourcePath}
                   disabled={isImporting}
@@ -512,13 +512,13 @@ export function ImportDatasetModal({
 
               <div className="space-y-1.5">
                 <label
-                  htmlFor="ticklab-import-local-name"
+                  htmlFor="rovon-import-local-name"
                   className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
                 >
                   データセット ID（任意）
                 </label>
                 <Input
-                  id="ticklab-import-local-name"
+                  id="rovon-import-local-name"
                   type="text"
                   value={localDatasetName}
                   disabled={isImporting}

@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { SUPPORTED_LOCALES, useLocale, type Locale } from "@/lib/i18n";
-import type { AuthSession, EditHistoryState } from "@/types/ticklab";
+import type { AuthSession, EditHistoryState } from "@/types/rovon";
 
 interface HeaderBarProps {
   teamId?: string;

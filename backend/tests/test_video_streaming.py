@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from ticklab_server.scanner import scan_datasets
+from rovon_server.scanner import scan_datasets
 
 try:
     from .pg_test_base import PostgreSQLTransactionTestCase
@@ -106,7 +106,7 @@ def _create_dummy_lerobot_dataset(datasets_dir: Path, dataset_id: str, video_byt
 class TestVideoStreamingEndpoints(PostgreSQLTransactionTestCase):
     def setUp(self) -> None:
         super().setUp()
-        self.tmp_dir = tempfile.TemporaryDirectory(prefix="ticklab_pg_stream_")
+        self.tmp_dir = tempfile.TemporaryDirectory(prefix="rovon_pg_stream_")
         self.datasets_dir = Path(self.tmp_dir.name) / "datasets"
         self.dataset_id = f"sample_ds_{uuid.uuid4().hex[:8]}"
         self.video_payload = bytes((i % 251 for i in range(5000)))
@@ -114,7 +114,7 @@ class TestVideoStreamingEndpoints(PostgreSQLTransactionTestCase):
 
         self.env_patch = patch.dict(
             os.environ,
-            {"TICKLAB_DATASETS_DIR": str(self.datasets_dir)},
+            {"ROVON_DATASETS_DIR": str(self.datasets_dir)},
         )
         self.env_patch.start()
         scan_datasets(datasets_dir=self.datasets_dir, session=self.db)

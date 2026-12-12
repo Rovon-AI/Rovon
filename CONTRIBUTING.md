@@ -1,6 +1,6 @@
-# Contributing to TickLab
+# Contributing to Rovon
 
-Thank you for your interest in contributing to **TickLab**! Issues and Pull Requests in both **English** and **Japanese** are welcome.
+Thank you for your interest in contributing to **Rovon**! Issues and Pull Requests in both **English** and **Japanese** are welcome.
 
 ---
 
@@ -21,7 +21,7 @@ Thank you for your interest in contributing to **TickLab**! Issues and Pull Requ
    - Keep immutable source episode metadata (`episodes`) separate from user curation states (`curated_episodes` and `edit_operations`). Re-scanning datasets must never overwrite existing curation edits.
    - Because multiple developers share this codebase, if you modify existing database columns or constraints, ensure backward compatibility or document migration steps clearly (`init_db()` runs idempotent migrations for `curated_episodes.sort_key`, `curated_episodes.version`, `curated_episodes.frame_count`, and `edit_operations`; `create_all()` alone only creates missing tables).
 3. **Unidirectional Layer Dependencies**:
-   - **Backend (`backend/src/ticklab_server/`)**: API router boundary → domain/use-case modules → persistence/schema models. Keep routers thin and avoid holding DB sessions during heavy file or media I/O.
+   - **Backend (`backend/src/rovon_server/`)**: API router boundary → domain/use-case modules → persistence/schema models. Keep routers thin and avoid holding DB sessions during heavy file or media I/O.
    - **Frontend (`frontend/src/`)**: UI components → state/sync stores/API clients → type definitions. Keep high-frequency playback synchronization decoupled from React component state to avoid full-tree re-renders.
 4. **SSR Safety & UI Consistency**:
    - Use `@base-ui/react`-based `shadcn/ui` components and `lucide-react`. If you add a new component under `frontend/src/components/ui/`, list it in the Third-Party Components section of both `README.md` and `README.ja.md`.
@@ -63,7 +63,7 @@ cd frontend && npm run test:e2e
 
 ## License & Contributor Agreement
 
-By submitting a Pull Request or Contribution to **TickLab**, you agree that your contribution will be licensed under the [Apache License, Version 2.0](./LICENSE), and you grant **PaisyaluAI** the right to use, reproduce, modify, sublicense, and distribute your contribution as part of TickLab (including commercial support and enterprise distributions).
+By submitting a Pull Request or Contribution to **Rovon**, you agree that your contribution will be licensed under the [Apache License, Version 2.0](./LICENSE), and you grant **PaisyaluAI** the right to use, reproduce, modify, sublicense, and distribute your contribution as part of Rovon (including commercial support and enterprise distributions).
 
 ---
 

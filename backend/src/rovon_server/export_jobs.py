@@ -77,7 +77,7 @@ class ExportJobManager:
         if self._executor is None:
             self._executor = ThreadPoolExecutor(
                 max_workers=MAX_CONCURRENT_EXPORT_JOBS,
-                thread_name_prefix="ticklab-export",
+                thread_name_prefix="rovon-export",
             )
         return self._executor
 

@@ -31,7 +31,7 @@ const UPSTREAM_RESPONSE_HOP_BY_HOP_HEADERS = new Set([
 ]);
 
 const BACKEND_URL = (
-  process.env.TICKLAB_BACKEND_URL ?? DEFAULT_BACKEND_URL
+  process.env.ROVON_BACKEND_URL ?? DEFAULT_BACKEND_URL
 ).replace(/\/+$/, "");
 
 // Why Pages API route: bypasses App Router rewrite buffering so SSE events flush immediately.
@@ -144,7 +144,7 @@ export default async function handler(
 
     upstreamReq.on("error", () => {
       if (!res.headersSent && !res.destroyed) {
-        res.status(BAD_GATEWAY_STATUS).json({ detail: "Failed to connect to TickLab SSE stream." });
+        res.status(BAD_GATEWAY_STATUS).json({ detail: "Failed to connect to Rovon SSE stream." });
       } else if (!res.destroyed) {
         res.destroy();
       }

@@ -2,7 +2,7 @@
 
 import { buildTelemetryBlockUrl, clampNumber } from "@/lib/clipPlayback";
 import { LruCache } from "@/lib/lruCache";
-import type { EpisodeSummary, EpisodeTelemetryResponse } from "@/types/ticklab";
+import type { EpisodeSummary, EpisodeTelemetryResponse } from "@/types/rovon";
 
 export const TELEMETRY_BLOCK_SIZE = 100;
 

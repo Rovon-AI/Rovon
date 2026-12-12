@@ -28,7 +28,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { SUPPORTED_LOCALES, useLocale } from "@/lib/i18n";
 import { setHomeTutorialDismissed } from "@/lib/workspacePreferences";
 
-const SIDEBAR_COLLAPSED_STORAGE_KEY = "ticklab.workspace.sidebar_collapsed.v1";
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "rovon.workspace.sidebar_collapsed.v1";
 
 export function WorkspaceShell({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -196,9 +196,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             className="flex shrink-0 items-center rounded px-1 py-1 transition-colors duration-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
           >
             <img
-              src="/images/ticklab-wordmark.png"
-              alt="TickLab"
-              className="h-[22px] w-auto object-contain dark:invert dark:hue-rotate-180"
+              src="/images/rovon-logo.png"
+              alt="Rovon"
+              className="h-6 w-auto object-contain dark:invert dark:hue-rotate-180"
             />
           </Link>
 

@@ -19,9 +19,9 @@ import av
 import numpy as np
 import pyarrow.parquet as pq
 
-from ticklab_server.export_jobs import export_job_manager
-from ticklab_server.exporter import export_dataset_zip, load_export_snapshot
-from ticklab_server.scanner import scan_datasets
+from rovon_server.export_jobs import export_job_manager
+from rovon_server.exporter import export_dataset_zip, load_export_snapshot
+from rovon_server.scanner import scan_datasets
 
 try:
     from .pg_test_base import PostgreSQLTransactionTestCase
@@ -34,7 +34,7 @@ except ImportError:
 class TestShardedExportAndJobs(PostgreSQLTransactionTestCase):
     def setUp(self) -> None:
         super().setUp()
-        self.tmp_dir = tempfile.TemporaryDirectory(prefix="ticklab_pg_sharded_export_")
+        self.tmp_dir = tempfile.TemporaryDirectory(prefix="rovon_pg_sharded_export_")
         self.datasets_dir = Path(self.tmp_dir.name) / "datasets"
         self.dataset_id = f"sharded_ds_{uuid.uuid4().hex[:8]}"
         # 5 episodes -> with episodes_per_shard=2 produces 3 shards: [0,1], [2,3], [4].
@@ -47,7 +47,7 @@ class TestShardedExportAndJobs(PostgreSQLTransactionTestCase):
 
         self.env_patch = patch.dict(
             os.environ,
-            {"TICKLAB_DATASETS_DIR": str(self.datasets_dir)},
+            {"ROVON_DATASETS_DIR": str(self.datasets_dir)},
         )
         self.env_patch.start()
         scan_datasets(datasets_dir=self.datasets_dir, session=self.db)
@@ -138,7 +138,7 @@ class TestShardedExportAndJobs(PostgreSQLTransactionTestCase):
         self.assertEqual(st_404, 404)
 
         snapshot = load_export_snapshot(self.dataset_id, session=self.db)
-        with patch("ticklab_server.exporter.load_export_snapshot", return_value=snapshot):
+        with patch("rovon_server.exporter.load_export_snapshot", return_value=snapshot):
             st_start, _, body_start = self.request(
                 "POST",
                 f"/api/datasets/{self.dataset_id}/export/jobs",

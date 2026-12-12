@@ -23,8 +23,8 @@ export function SettingsTokensSection() {
           </div>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
             {isJa
-              ? "CLI や Python スクリプト、自動化パイプラインから TickLab API へアクセスするための個人用トークンです。"
-              : "Scoped tokens for authenticating CLI tools, Python scripts, and automation pipelines against TickLab APIs."}
+              ? "CLI や Python スクリプト、自動化パイプラインから Rovon API へアクセスするための個人用トークンです。"
+              : "Scoped tokens for authenticating CLI tools, Python scripts, and automation pipelines against Rovon APIs."}
           </p>
         </div>
 

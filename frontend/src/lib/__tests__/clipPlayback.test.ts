@@ -27,7 +27,7 @@ import type {
   ResolvedClip,
   ResolvedClipCamera,
   ResolvedDatasetEpisodesResponse,
-} from "@/types/ticklab";
+} from "@/types/rovon";
 
 function makeClipCamera(overrides: Partial<ResolvedClipCamera> = {}): ResolvedClipCamera {
   return {

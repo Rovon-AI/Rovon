@@ -38,20 +38,20 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--ticklab-scrollbar-track);
+  background: var(--rovon-scrollbar-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--ticklab-scrollbar-thumb);
+  background: var(--rovon-scrollbar-thumb);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--ticklab-scrollbar-thumb-hover);
+  background: var(--rovon-scrollbar-thumb-hover);
 }
 
 /* Flat 4px timeline scrubber with 12px circular blue thumb */
-.ticklab-scrubber {
+.rovon-scrubber {
   -webkit-appearance: none;
   appearance: none;
   height: 4px;
@@ -61,42 +61,42 @@ body {
   touch-action: none;
 }
 
-.ticklab-scrubber::-webkit-slider-thumb {
+.rovon-scrubber::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 12px;
   height: 12px;
   border-radius: 9999px;
-  background: var(--ticklab-scrubber-thumb);
-  border: 2px solid var(--ticklab-scrubber-thumb-ring);
+  background: var(--rovon-scrubber-thumb);
+  border: 2px solid var(--rovon-scrubber-thumb-ring);
   cursor: pointer;
 }
 
-.ticklab-scrubber::-moz-range-thumb {
+.rovon-scrubber::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border-radius: 9999px;
-  background: var(--ticklab-scrubber-thumb);
-  border: 2px solid var(--ticklab-scrubber-thumb-ring);
+  background: var(--rovon-scrubber-thumb);
+  border: 2px solid var(--rovon-scrubber-thumb-ring);
   cursor: pointer;
 }
 
-.ticklab-scrubber:disabled {
+.rovon-scrubber:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
 
 @media (pointer: coarse) {
-  .ticklab-scrubber {
+  .rovon-scrubber {
     height: 6px;
   }
 
-  .ticklab-scrubber::-webkit-slider-thumb {
+  .rovon-scrubber::-webkit-slider-thumb {
     width: 18px;
     height: 18px;
   }
 
-  .ticklab-scrubber::-moz-range-thumb {
+  .rovon-scrubber::-moz-range-thumb {
     width: 18px;
     height: 18px;
   }
@@ -179,12 +179,12 @@ body {
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
-  --ticklab-scrollbar-track: #fafafa;
-  --ticklab-scrollbar-thumb: #d4d4d8;
-  --ticklab-scrollbar-thumb-hover: #a1a1aa;
-  --ticklab-scrubber-track: #e2e8f0;
-  --ticklab-scrubber-thumb: #2563eb;
-  --ticklab-scrubber-thumb-ring: #ffffff;
+  --rovon-scrollbar-track: #fafafa;
+  --rovon-scrollbar-thumb: #d4d4d8;
+  --rovon-scrollbar-thumb-hover: #a1a1aa;
+  --rovon-scrubber-track: #e2e8f0;
+  --rovon-scrubber-thumb: #2563eb;
+  --rovon-scrubber-thumb-ring: #ffffff;
 }
 
 .dark {
@@ -220,12 +220,12 @@ body {
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 12%);
   --sidebar-ring: oklch(0.623 0.214 259.815);
-  --ticklab-scrollbar-track: #171717;
-  --ticklab-scrollbar-thumb: #404040;
-  --ticklab-scrollbar-thumb-hover: #525252;
-  --ticklab-scrubber-track: #3f3f46;
-  --ticklab-scrubber-thumb: #3b82f6;
-  --ticklab-scrubber-thumb-ring: #09090b;
+  --rovon-scrollbar-track: #171717;
+  --rovon-scrollbar-thumb: #404040;
+  --rovon-scrollbar-thumb-hover: #525252;
+  --rovon-scrubber-track: #3f3f46;
+  --rovon-scrubber-thumb: #3b82f6;
+  --rovon-scrubber-thumb-ring: #09090b;
 }
 
 @layer base {

@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/tooltip";
 import { clampNumber, DEFAULT_FPS } from "@/lib/clipPlayback";
 import type { PlaybackStore } from "@/lib/playbackStore";
-import type { PlaybackRate } from "@/types/ticklab";
+import type { PlaybackRate } from "@/types/rovon";
 
 const PLAYBACK_RATES: readonly PlaybackRate[] = [0.5, 1, 1.5, 2];
 const TOOLTIP_DELAY_MS = 200;
@@ -107,7 +107,7 @@ export const TimelineControls = memo(function TimelineControls({
       const scrubber = scrubberRef.current;
       if (scrubber) {
         scrubber.value = String(clamped);
-        scrubber.style.background = `linear-gradient(to right, ${trackColor} ${progressPct}%, var(--ticklab-scrubber-track) ${progressPct}%)`;
+        scrubber.style.background = `linear-gradient(to right, ${trackColor} ${progressPct}%, var(--rovon-scrubber-track) ${progressPct}%)`;
       }
       if (frameLabelRef.current) {
         frameLabelRef.current.textContent = formatFrameLabel(clamped, totalFrames);
@@ -159,9 +159,9 @@ export const TimelineControls = memo(function TimelineControls({
             disabled={disabled || totalFrames <= 0}
             onChange={(event) => playbackStore.seekToFrame(Number(event.target.value))}
             style={{
-              background: `linear-gradient(to right, ${trackColor} 0%, var(--ticklab-scrubber-track) 0%)`,
+              background: `linear-gradient(to right, ${trackColor} 0%, var(--rovon-scrubber-track) 0%)`,
             }}
-            className="ticklab-scrubber w-full"
+            className="rovon-scrubber w-full"
           />
 
           {maxFrame > 0 &&

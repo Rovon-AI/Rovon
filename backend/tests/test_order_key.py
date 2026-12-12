@@ -1,10 +1,10 @@
-"""Unit tests for base-62 fractional indexing keys in ``ticklab_server.order_key``."""
+"""Unit tests for base-62 fractional indexing keys in ``rovon_server.order_key``."""
 
 from __future__ import annotations
 
 import unittest
 
-from ticklab_server.order_key import (
+from rovon_server.order_key import (
     ORDER_KEY_ALPHABET,
     ORDER_KEY_PREFIX_WIDTH,
     generate_initial_keys,
