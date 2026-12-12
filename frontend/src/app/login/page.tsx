@@ -38,19 +38,23 @@ function LoginPageContent() {
     );
   }
 
+  const noticeTone = authNoticeKind === "deleted" ? "success" : "warning";
   const noticeMessage =
-    authNoticeKind === "expired"
-      ? messages.status.sessionExpired
-      : authNoticeKind === "timeout"
-        ? messages.status.authCheckTimeout
-        : authNoticeKind === "connection"
-          ? messages.status.connectionFailed
-          : "";
+    authNoticeKind === "deleted"
+      ? messages.status.accountDeleted
+      : authNoticeKind === "expired"
+        ? messages.status.sessionExpired
+        : authNoticeKind === "timeout"
+          ? messages.status.authCheckTimeout
+          : authNoticeKind === "connection"
+            ? messages.status.connectionFailed
+            : "";
 
   return (
     <AuthGate
       config={authConfig}
       noticeMessage={noticeMessage}
+      noticeTone={noticeTone}
       onRetryConnection={
         authNoticeKind === "timeout" || authNoticeKind === "connection" ? retryAuth : undefined
       }
