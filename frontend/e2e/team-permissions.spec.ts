@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { installMockTickLabApi } from "./helpers/mockTickLabApi";
+import { installMockRovonApi } from "./helpers/mockRovonApi";
 
 test("adds member, updates granular permission in drawer, and enforces read-only UI for Viewer", async ({
   page,
 }) => {
-  await installMockTickLabApi(page, { initialUser: "alice01" });
+  await installMockRovonApi(page, { initialUser: "alice01" });
 
   await page.goto("/teams/team-shared-lab");
   await expect(page.getByRole("heading", { name: "Robotics Lab" })).toBeVisible();
@@ -34,8 +34,8 @@ test("adds member, updates granular permission in drawer, and enforces read-only
   await page.getByRole("button", { name: "ログアウト" }).click();
   await expect(page).toHaveURL(/\/login/);
 
-  await page.locator("#ticklab-login-username").fill("bob01");
-  await page.locator("#ticklab-login-password").fill("TestPass123");
+  await page.locator("#rovon-login-username").fill("bob01");
+  await page.locator("#rovon-login-password").fill("TestPass123");
   await page.locator('button[type="submit"]').click();
 
   // After signing back in, WorkspaceShell's ?next= redirect returns directly to the shared team

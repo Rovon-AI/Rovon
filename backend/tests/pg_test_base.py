@@ -1,4 +1,4 @@
-"""Shared PostgreSQL transaction-isolated test harness for TickLab backend tests."""
+"""Shared PostgreSQL transaction-isolated test harness for Rovon backend tests."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from ticklab_server.auth import SESSION_COOKIE_NAME, reset_rate_limiters
-from ticklab_server.database import dispose_engine, get_db, get_engine, init_db
-from ticklab_server.main import app
+from rovon_server.auth import SESSION_COOKIE_NAME, reset_rate_limiters
+from rovon_server.database import dispose_engine, get_db, get_engine, init_db
+from rovon_server.main import app
 
 
 async def asgi_request(
@@ -156,7 +156,7 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
 
     def assign_default_team_owner(self, username: str | None = None) -> None:
         """Explicitly assign ``username`` (or active test user) as owner of the shared Default team."""
-        from ticklab_server.teams import assign_default_team_owner as _assign_default_owner
+        from rovon_server.teams import assign_default_team_owner as _assign_default_owner
 
         target = username or self.authenticated_username
         _assign_default_owner(self.db, target)

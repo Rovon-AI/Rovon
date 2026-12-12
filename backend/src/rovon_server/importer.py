@@ -591,7 +591,7 @@ def prepare_local_dataset_import(
         or target_datasets_dir.is_relative_to(resolved_source)
     ):
         raise ImportValidationError(
-            "Source directory cannot be inside or an ancestor of the TickLab datasets directory."
+            "Source directory cannot be inside or an ancestor of the Rovon datasets directory."
         )
 
     final_name = _sanitize_dataset_name(

@@ -32,7 +32,7 @@ const UPSTREAM_RESPONSE_HOP_BY_HOP_HEADERS = new Set([
 ]);
 
 const BACKEND_URL = (
-  process.env.TICKLAB_BACKEND_URL ?? DEFAULT_BACKEND_URL
+  process.env.ROVON_BACKEND_URL ?? DEFAULT_BACKEND_URL
 ).replace(/\/+$/, "");
 
 // Why: Pages API routes bypass App Router external rewrite body cloning
@@ -149,7 +149,7 @@ export default async function handler(
     });
 
     upstreamReq.on("error", () => {
-      handleProxyFailure("Failed to stream upload to TickLab backend.");
+      handleProxyFailure("Failed to stream upload to Rovon backend.");
     });
 
     req.on("error", () => {

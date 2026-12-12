@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { installMockTickLabApi } from "./helpers/mockTickLabApi";
+import { installMockRovonApi } from "./helpers/mockRovonApi";
 
 test("applies playback speed, initial telemetry state, and frame skip step from /settings to Studio", async ({
   page,
 }) => {
-  await installMockTickLabApi(page, { initialUser: "alice01" });
+  await installMockRovonApi(page, { initialUser: "alice01" });
 
   // Configure playback speed (1.5x) and frame skip step (30f).
   await page.goto("/settings?section=playback");

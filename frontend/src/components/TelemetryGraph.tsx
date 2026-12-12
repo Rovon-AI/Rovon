@@ -19,7 +19,7 @@ import {
 } from "@/lib/telemetry";
 import type { ScrubTelemetrySnapshot, TelemetryBlockStore } from "@/lib/telemetryBlockStore";
 import { useResolvedTheme } from "@/lib/theme";
-import type { EpisodeTelemetryResponse } from "@/types/ticklab";
+import type { EpisodeTelemetryResponse } from "@/types/rovon";
 
 const TELEMETRY_CACHE_CAPACITY = 64;
 const PLAYHEAD_COLOR = "#ef4444";

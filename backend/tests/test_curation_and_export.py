@@ -24,9 +24,9 @@ from PIL import Image
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from ticklab_server.editor import EditValidationError, slice_clips
-from ticklab_server.exporter import export_dataset_zip
-from ticklab_server.scanner import scan_datasets
+from rovon_server.editor import EditValidationError, slice_clips
+from rovon_server.exporter import export_dataset_zip
+from rovon_server.scanner import scan_datasets
 
 try:
     from .pg_test_base import PostgreSQLTransactionTestCase
@@ -247,7 +247,7 @@ class TestSliceClips(unittest.TestCase):
 class TestCurationAndExport(PostgreSQLTransactionTestCase):
     def setUp(self) -> None:
         super().setUp()
-        self.tmp_dir = tempfile.TemporaryDirectory(prefix="ticklab_pg_curate_")
+        self.tmp_dir = tempfile.TemporaryDirectory(prefix="rovon_pg_curate_")
         self.datasets_dir = Path(self.tmp_dir.name) / "datasets"
         self.cache_dir = Path(self.tmp_dir.name) / "cache"
         self.dataset_id = f"curate_ds_{uuid.uuid4().hex[:8]}"
@@ -256,8 +256,8 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
         self.env_patch = patch.dict(
             os.environ,
             {
-                "TICKLAB_DATASETS_DIR": str(self.datasets_dir),
-                "TICKLAB_CACHE_DIR": str(self.cache_dir),
+                "ROVON_DATASETS_DIR": str(self.datasets_dir),
+                "ROVON_CACHE_DIR": str(self.cache_dir),
             },
         )
         self.env_patch.start()
@@ -558,8 +558,8 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
             return path_str
 
         with (
-            patch("ticklab_server.exporter.session_scope", side_effect=_test_session_scope),
-            patch("ticklab_server.exporter.tempfile.mkdtemp", side_effect=_mkdtemp_spy),
+            patch("rovon_server.exporter.session_scope", side_effect=_test_session_scope),
+            patch("rovon_server.exporter.tempfile.mkdtemp", side_effect=_mkdtemp_spy),
         ):
             status, headers, body = self.request("GET", f"/api/datasets/{self.dataset_id}/export")
             status_404, _, _ = self.request("GET", "/api/datasets/nonexistent_dataset/export")
@@ -696,10 +696,10 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
         )
         self.assertEqual(st_sp, 200)
         self.assertIn(hdr_sp.get("content-type"), ("image/webp", "image/jpeg"))
-        self.assertEqual(hdr_sp.get("x-ticklab-sprite-cols"), "10")
-        self.assertEqual(hdr_sp.get("x-ticklab-sprite-rows"), "1")
-        self.assertEqual(hdr_sp.get("x-ticklab-sprite-tile-width"), "240")
-        self.assertEqual(hdr_sp.get("x-ticklab-sprite-tile-height"), "135")
+        self.assertEqual(hdr_sp.get("x-rovon-sprite-cols"), "10")
+        self.assertEqual(hdr_sp.get("x-rovon-sprite-rows"), "1")
+        self.assertEqual(hdr_sp.get("x-rovon-sprite-tile-width"), "240")
+        self.assertEqual(hdr_sp.get("x-rovon-sprite-tile-height"), "135")
         etag_sp = hdr_sp.get("etag", "")
         self.assertTrue(etag_sp)
 
@@ -789,7 +789,7 @@ class TestCurationAndExport(PostgreSQLTransactionTestCase):
         )
         self.assertEqual(st_tb, 200)
         self.assertEqual(hdr_tb.get("content-type"), "application/octet-stream")
-        self.assertEqual(hdr_tb.get("x-ticklab-telemetry-samples"), "64")
+        self.assertEqual(hdr_tb.get("x-rovon-telemetry-samples"), "64")
         etag_tb = hdr_tb.get("etag", "")
         self.assertTrue(etag_tb)
 

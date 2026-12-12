@@ -2,8 +2,8 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
-const TUTORIAL_DISMISSED_KEY = "ticklab.home.tutorial_dismissed.v1";
-const RECENT_DATASETS_KEY_PREFIX = "ticklab.recent_datasets.v1";
+const TUTORIAL_DISMISSED_KEY = "rovon.home.tutorial_dismissed.v1";
+const RECENT_DATASETS_KEY_PREFIX = "rovon.recent_datasets.v1";
 const MAX_RECENT_PER_TEAM = 12;
 
 interface RecentDatasetEntry {

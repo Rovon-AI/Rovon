@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  DEFAULT_TICKLAB_SETTINGS,
+  DEFAULT_ROVON_SETTINGS,
   getClientSettingsSnapshot,
   parseStoredSettings,
-  updateTickLabSetting,
+  updateRovonSetting,
 } from "@/lib/settings";
 import { installMockWindowStorage, type MockWindowStorageHandle } from "@/test/mockWindowStorage";
 
@@ -19,9 +19,9 @@ describe("settings", () => {
   });
 
   it("returns defaults for null, empty, or malformed stored JSON", () => {
-    expect(parseStoredSettings(null)).toEqual(DEFAULT_TICKLAB_SETTINGS);
-    expect(parseStoredSettings("")).toEqual(DEFAULT_TICKLAB_SETTINGS);
-    expect(parseStoredSettings("{invalid")).toEqual(DEFAULT_TICKLAB_SETTINGS);
+    expect(parseStoredSettings(null)).toEqual(DEFAULT_ROVON_SETTINGS);
+    expect(parseStoredSettings("")).toEqual(DEFAULT_ROVON_SETTINGS);
+    expect(parseStoredSettings("{invalid")).toEqual(DEFAULT_ROVON_SETTINGS);
   });
 
   it("validates stored fields and falls back per invalid property", () => {
@@ -39,7 +39,7 @@ describe("settings", () => {
 
     expect(parsed).toEqual({
       showDeleted: false,
-      confirmBeforeDelete: DEFAULT_TICKLAB_SETTINGS.confirmBeforeDelete,
+      confirmBeforeDelete: DEFAULT_ROVON_SETTINGS.confirmBeforeDelete,
       autoPlay: false,
       defaultPlaybackRate: 1.5,
       frameSkipStep: 30,
@@ -54,22 +54,22 @@ describe("settings", () => {
         themeMode: "sepia", // unsupported -> fallback "system"
       }),
     );
-    expect(withUnsupported.defaultPlaybackRate).toBe(DEFAULT_TICKLAB_SETTINGS.defaultPlaybackRate);
-    expect(withUnsupported.frameSkipStep).toBe(DEFAULT_TICKLAB_SETTINGS.frameSkipStep);
-    expect(withUnsupported.themeMode).toBe(DEFAULT_TICKLAB_SETTINGS.themeMode);
-    expect(DEFAULT_TICKLAB_SETTINGS.themeMode).toBe("system");
+    expect(withUnsupported.defaultPlaybackRate).toBe(DEFAULT_ROVON_SETTINGS.defaultPlaybackRate);
+    expect(withUnsupported.frameSkipStep).toBe(DEFAULT_ROVON_SETTINGS.frameSkipStep);
+    expect(withUnsupported.themeMode).toBe(DEFAULT_ROVON_SETTINGS.themeMode);
+    expect(DEFAULT_ROVON_SETTINGS.themeMode).toBe("system");
   });
 
   it("persists updates to localStorage and preserves referential stability when unchanged", () => {
     // Reset to defaults via storage update.
     mockWin.storage.clear();
     const initial = getClientSettingsSnapshot();
-    expect(initial).toEqual(DEFAULT_TICKLAB_SETTINGS);
+    expect(initial).toEqual(DEFAULT_ROVON_SETTINGS);
     expect(getClientSettingsSnapshot()).toBe(initial);
 
-    updateTickLabSetting("defaultPlaybackRate", 2);
-    updateTickLabSetting("frameSkipStep", 15);
-    updateTickLabSetting("defaultTelemetryExpanded", false);
+    updateRovonSetting("defaultPlaybackRate", 2);
+    updateRovonSetting("frameSkipStep", 15);
+    updateRovonSetting("defaultTelemetryExpanded", false);
 
     const updated = getClientSettingsSnapshot();
     expect(updated.defaultPlaybackRate).toBe(2);
@@ -79,10 +79,10 @@ describe("settings", () => {
     expect(getClientSettingsSnapshot()).toBe(updated);
 
     // No-op update with identical value keeps the same snapshot reference.
-    updateTickLabSetting("defaultPlaybackRate", 2);
+    updateRovonSetting("defaultPlaybackRate", 2);
     expect(getClientSettingsSnapshot()).toBe(updated);
 
-    const raw = mockWin.storage.getItem("ticklab.workspace.settings.v1");
+    const raw = mockWin.storage.getItem("rovon.workspace.settings.v1");
     expect(raw).not.toBeNull();
     expect(parseStoredSettings(raw)).toEqual(updated);
   });

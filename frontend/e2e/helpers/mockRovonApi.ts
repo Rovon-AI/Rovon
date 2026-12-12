@@ -18,7 +18,7 @@ import type {
   TeamRole,
   TeamSummary,
   WorkspaceBootstrapResponse,
-} from "@/types/ticklab";
+} from "@/types/rovon";
 
 const ROLE_BASE_PERMISSIONS: Record<TeamRole, TeamPermissions> = {
   owner: {
@@ -152,13 +152,13 @@ export interface MockApiOptions {
 }
 
 /**
- * Install a stateful in-memory TickLab API router on a Playwright `Page`.
+ * Install a stateful in-memory Rovon API router on a Playwright `Page`.
  *
  * Why: Smoke E2E specs verify end-to-end Next.js routing, auth redirects, localStorage
  * preferences, RBAC UI gating, and Studio curation flows deterministically without mutating
  * a shared PostgreSQL database or encoding MP4 fixtures on every run.
  */
-export async function installMockTickLabApi(page: Page, options: MockApiOptions = {}) {
+export async function installMockRovonApi(page: Page, options: MockApiOptions = {}) {
   let activeUsername: "alice01" | "bob01" | null =
     options.initialUser === undefined ? "alice01" : options.initialUser;
 

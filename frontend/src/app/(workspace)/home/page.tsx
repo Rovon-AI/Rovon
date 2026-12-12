@@ -24,7 +24,7 @@ import {
   recordRecentDataset,
   useHomeTutorialVisibility,
 } from "@/lib/workspacePreferences";
-import type { DatasetSummary, ImportDatasetResult } from "@/types/ticklab";
+import type { DatasetSummary, ImportDatasetResult } from "@/types/rovon";
 
 const MAX_HOME_RECENT_DATASETS = 3;
 
@@ -442,7 +442,7 @@ export default function HomePage() {
             <div className="flex items-center gap-2.5">
               <BookOpen className="h-4 w-4 text-[#0a4c95] dark:text-blue-400" strokeWidth={1.75} />
               <h2 className="text-base font-bold text-neutral-950 dark:text-neutral-50">
-                {isJa ? "はじめての TickLab ガイド" : "Getting Started"}
+                {isJa ? "はじめての Rovon ガイド" : "Getting Started"}
               </h2>
             </div>
 

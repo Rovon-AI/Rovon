@@ -769,7 +769,7 @@ def export_dataset_zip(
     if on_progress is not None:
         on_progress("writing_parquet", 0, total_episodes, num_shards)
 
-    temp_dir = Path(tempfile.mkdtemp(prefix="ticklab_export_"))
+    temp_dir = Path(tempfile.mkdtemp(prefix="rovon_export_"))
     try:
         safe_stem = "".join(
             ch if (ch.isalnum() or ch in "._-") else "_"

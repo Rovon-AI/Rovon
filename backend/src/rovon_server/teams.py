@@ -41,12 +41,12 @@ from .realtime import emit_access_change_in_tx
 DEFAULT_TEAM_SLUG = "default"
 DEFAULT_TEAM_NAME = "Default"
 PERSONAL_TEAM_NAME = "Personal"
-ENV_DEFAULT_TEAM_AUTO_JOIN = "TICKLAB_DEFAULT_TEAM_AUTO_JOIN"
-ENV_INITIAL_OWNER_USERNAME = "TICKLAB_INITIAL_OWNER_USERNAME"
+ENV_DEFAULT_TEAM_AUTO_JOIN = "ROVON_DEFAULT_TEAM_AUTO_JOIN"
+ENV_INITIAL_OWNER_USERNAME = "ROVON_INITIAL_OWNER_USERNAME"
 
 
 def is_default_team_auto_join_enabled() -> bool:
-    """Return True only when ``TICKLAB_DEFAULT_TEAM_AUTO_JOIN`` is explicitly enabled."""
+    """Return True only when ``ROVON_DEFAULT_TEAM_AUTO_JOIN`` is explicitly enabled."""
     raw = os.getenv(ENV_DEFAULT_TEAM_AUTO_JOIN)
     if raw is None or not raw.strip():
         return False
@@ -54,7 +54,7 @@ def is_default_team_auto_join_enabled() -> bool:
 
 
 def get_initial_default_owner_username() -> str | None:
-    """Return normalized ``TICKLAB_INITIAL_OWNER_USERNAME`` if configured."""
+    """Return normalized ``ROVON_INITIAL_OWNER_USERNAME`` if configured."""
     raw = os.getenv(ENV_INITIAL_OWNER_USERNAME)
     if raw is None:
         return None
@@ -548,7 +548,7 @@ def add_team_member(
     role: str,
     custom_permissions: dict[str, bool] | None,
 ) -> TeamMemberSummary:
-    """Add an existing TickLab user to a shared team by username."""
+    """Add an existing Rovon user to a shared team by username."""
     if auth_ctx.team.is_personal:
         raise TeamValidationError("Cannot add members to a Personal team.")
 
