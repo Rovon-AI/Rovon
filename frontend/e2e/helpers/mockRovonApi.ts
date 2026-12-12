@@ -548,6 +548,49 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
       return fulfillJson(route, { ok: true });
     }
 
+    if (pathname === "/api/auth/delete-account" && method === "POST") {
+      const session = currentSession();
+      if (!session) {
+        return fulfillJson(route, { detail: "Authentication required." }, 401);
+      }
+      const body = request.postDataJSON() as { password?: string };
+      if (session.user.is_dev_account) {
+        return fulfillJson(route, { detail: "Development account cannot be deleted." }, 403);
+      }
+      if (body.password !== "TestPass123") {
+        return fulfillJson(route, { detail: "Current password is incorrect." }, 403);
+      }
+      const ownedShared = teams.some(
+        (team) =>
+          !team.is_personal &&
+          team.members.some((m) => m.user_id === session.user.id && m.role === "owner"),
+      );
+      if (ownedShared) {
+        return fulfillJson(
+          route,
+          {
+            detail:
+              "Transfer ownership of or delete shared teams you own before deleting your account.",
+          },
+          409,
+        );
+      }
+      const personalTeam = teams.find(
+        (team) =>
+          team.is_personal && team.members.some((m) => m.user_id === session.user.id),
+      );
+      const personalDatasetCount = personalTeam
+        ? datasets.filter((ds) => ds.team_id === personalTeam.id).length
+        : 0;
+      const deletedUsername = session.user.username;
+      activeUsername = null;
+      return fulfillJson(route, {
+        ok: true,
+        deleted_username: deletedUsername,
+        deleted_personal_datasets: personalDatasetCount,
+      });
+    }
+
     const user = currentUser();
     if (!user) {
       return fulfillJson(route, { detail: "Authentication required." }, 401);
