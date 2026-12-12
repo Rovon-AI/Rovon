@@ -25,7 +25,7 @@ import type {
   TeamMemberSummary,
   TeamSummary,
   WorkspaceBootstrapResponse,
-} from "@/types/ticklab";
+} from "@/types/rovon";
 
 // Default to same-origin relative paths so Next.js proxies /api/* to the local backend.
 // Setting NEXT_PUBLIC_API_URL explicitly still overrides this for split deployments.
@@ -37,8 +37,8 @@ export const API_BASE_URL: string = (process.env.NEXT_PUBLIC_API_URL ?? "")
 // revoking immediately on the same tick can cancel downloads before the stream starts.
 const OBJECT_URL_REVOKE_DELAY_MS = 60_000;
 const EXPORT_JOB_POLL_INTERVAL_MS = 500;
-const ACTOR_ID_STORAGE_KEY = "ticklab.actor_id";
-const ACTOR_ID_HEADER = "X-TickLab-Actor-Id";
+const ACTOR_ID_STORAGE_KEY = "rovon.actor_id";
+const ACTOR_ID_HEADER = "X-Rovon-Actor-Id";
 
 export class ApiError extends Error {
   readonly status: number;

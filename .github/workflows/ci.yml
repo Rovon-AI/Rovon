@@ -20,13 +20,13 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: ticklab
-          POSTGRES_PASSWORD: ticklab
-          POSTGRES_DB: ticklab
+          POSTGRES_USER: rovon
+          POSTGRES_PASSWORD: rovon
+          POSTGRES_DB: rovon
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U ticklab -d ticklab"
+          --health-cmd="pg_isready -U rovon -d rovon"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
@@ -48,7 +48,7 @@ jobs:
       - name: Run PostgreSQL SAVEPOINT integration tests
         working-directory: backend
         env:
-          DATABASE_URL: postgresql+psycopg://ticklab:ticklab@127.0.0.1:5432/ticklab
+          DATABASE_URL: postgresql+psycopg://rovon:rovon@127.0.0.1:5432/rovon
         run: uv run python -m unittest discover -s tests -v
 
   frontend-checks:

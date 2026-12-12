@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { installMockTickLabApi } from "./helpers/mockTickLabApi";
+import { installMockRovonApi } from "./helpers/mockRovonApi";
 
 test("supports Sync with system, Dark, and Light themes with persistence across reload", async ({
   page,
 }) => {
-  await installMockTickLabApi(page, { initialUser: "alice01" });
+  await installMockRovonApi(page, { initialUser: "alice01" });
 
   // 1) Default "system" mode follows OS dark preference immediately.
   await page.emulateMedia({ colorScheme: "dark" });

@@ -1,4 +1,4 @@
-import type { EpisodeTelemetryResponse } from "@/types/ticklab";
+import type { EpisodeTelemetryResponse } from "@/types/rovon";
 
 export const TELEMETRY_VALUE_DECIMALS = 3;
 export const TELEMETRY_EMPTY_VALUE = "—";

@@ -17,7 +17,7 @@ import type {
   AssignableTeamRole,
   OverridablePermissionKey,
   TeamMemberSummary,
-} from "@/types/ticklab";
+} from "@/types/rovon";
 
 interface MemberPermissionDrawerProps {
   member: TeamMemberSummary | null;

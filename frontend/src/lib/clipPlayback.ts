@@ -8,7 +8,7 @@ import type {
   ResolvedClip,
   ResolvedClipCamera,
   ResolvedDatasetEpisodesResponse,
-} from "@/types/ticklab";
+} from "@/types/rovon";
 
 export const DEFAULT_FPS = 30;
 export const DEFAULT_PREVIEW_FRAME_MAX_WIDTH = 640;

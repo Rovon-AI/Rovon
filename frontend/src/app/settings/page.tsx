@@ -194,9 +194,9 @@ function SettingsPageContent() {
             className="flex shrink-0 items-center rounded px-1 py-1 transition-colors duration-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
           >
             <img
-              src="/images/ticklab-wordmark.png"
-              alt="TickLab"
-              className="h-[22px] w-auto object-contain dark:invert dark:hue-rotate-180"
+              src="/images/rovon-logo.png"
+              alt="Rovon"
+              className="h-6 w-auto object-contain dark:invert dark:hue-rotate-180"
             />
           </Link>
           <span className="text-neutral-300 dark:text-neutral-700">/</span>

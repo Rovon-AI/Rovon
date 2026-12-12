@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate LeRobot v3.0 compliant dummy datasets for TickLab MVP verification.
+"""Generate LeRobot v3.0 compliant dummy datasets for Rovon MVP verification.
 
 Creates two synthetic multi-camera robotics datasets under ``./data/datasets/``:
 1. ``so101_sample``: 6-DOF stationary follower arm, 2 cameras, 3 episodes.
@@ -47,14 +47,14 @@ DEFAULT_DATASETS_REL_PATH = Path("data") / "datasets"
 
 
 def get_project_root() -> Path:
-    """Resolve the TickLab repository root dynamically from this script's location."""
+    """Resolve the Rovon repository root dynamically from this script's location."""
     return Path(__file__).resolve().parent.parent
 
 
 def get_datasets_dir() -> Path:
     """Resolve the output datasets directory dynamically at runtime."""
     project_root = get_project_root()
-    env_val = os.getenv("TICKLAB_DATASETS_DIR")
+    env_val = os.getenv("ROVON_DATASETS_DIR")
     if not env_val or not env_val.strip():
         return (project_root / DEFAULT_DATASETS_REL_PATH).resolve()
     configured = Path(env_val.strip()).expanduser()

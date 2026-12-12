@@ -29,7 +29,7 @@ import type {
   DatasetSummary,
   TeamMemberSummary,
   TeamSummary,
-} from "@/types/ticklab";
+} from "@/types/rovon";
 
 interface TeamDatasetsTabProps {
   team: TeamSummary;

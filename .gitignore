@@ -1,7 +1,7 @@
-# TickLab datasets & cache
+# Rovon datasets & cache
 data/datasets/
-data/.ticklab_cache/
-data/ticklab.db
+data/.rovon_cache/
+data/.*_cache/
 data/*.db
 data/*.db-*
 
@@ -35,4 +35,3 @@ personal-memo.txt
 # Develop
 data/testdata
 logo.jpg
-data/.ticklab_cache

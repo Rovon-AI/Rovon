@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { SETTINGS_STORAGE_KEY, type ThemeMode, useTickLabSettings } from "@/lib/settings";
+import { SETTINGS_STORAGE_KEY, type ThemeMode, useRovonSettings } from "@/lib/settings";
 
 export type ResolvedTheme = "light" | "dark";
 
@@ -84,7 +84,7 @@ export function applyResolvedThemeToDocument(
  * settings changes and OS-level `prefers-color-scheme` changes when in "system" mode.
  */
 export function useResolvedTheme(): ResolvedTheme {
-  const { settings } = useTickLabSettings();
+  const { settings } = useRovonSettings();
   const systemPrefersDark = useSyncExternalStore(
     subscribeSystemColorScheme,
     getSystemPrefersDark,

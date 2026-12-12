@@ -4,7 +4,7 @@ import type { NextConfig } from "next";
 const DEFAULT_BACKEND_URL = "http://127.0.0.1:8000";
 
 const BACKEND_URL = (
-  process.env.TICKLAB_BACKEND_URL ?? DEFAULT_BACKEND_URL
+  process.env.ROVON_BACKEND_URL ?? DEFAULT_BACKEND_URL
 ).replace(/\/+$/, "");
 
 const PROXY_TIMEOUT_MS = 300_000;
@@ -32,7 +32,7 @@ function getLocalDevOrigins(): string[] {
   return Array.from(origins);
 }
 
-const EXTRA_DEV_ORIGINS = (process.env.TICKLAB_ALLOWED_DEV_ORIGINS ?? "")
+const EXTRA_DEV_ORIGINS = (process.env.ROVON_ALLOWED_DEV_ORIGINS ?? "")
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);

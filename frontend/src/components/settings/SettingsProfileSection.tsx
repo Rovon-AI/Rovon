@@ -6,7 +6,7 @@ import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLocale } from "@/lib/i18n";
-import type { AuthSession } from "@/types/ticklab";
+import type { AuthSession } from "@/types/rovon";
 
 interface SettingsProfileSectionProps {
   authSession: AuthSession;

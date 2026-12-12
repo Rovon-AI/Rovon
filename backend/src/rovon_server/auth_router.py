@@ -1,4 +1,4 @@
-"""Authentication HTTP endpoints for TickLab."""
+"""Authentication HTTP endpoints for Rovon."""
 
 from __future__ import annotations
 
@@ -146,10 +146,10 @@ def post_dev_login(
     response: Response,
     db: Session = Depends(get_db),
 ) -> AuthSessionResponse:
-    """Sign into the development-only account when ``TICKLAB_DEV_AUTH_MODE=true``.
+    """Sign into the development-only account when ``ROVON_DEV_AUTH_MODE=true``.
 
     Why 404 when disabled: prevents leaking dev-login route presence in production unless
-    ``TICKLAB_DEV_AUTH_MODE`` is explicitly enabled.
+    ``ROVON_DEV_AUTH_MODE`` is explicitly enabled.
     """
     if not is_dev_auth_mode_enabled():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
