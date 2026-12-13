@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import struct
+import tempfile
+import threading
 from collections import defaultdict
 from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
-import hashlib
-import json
-import os
 from pathlib import Path
-import struct
-import tempfile
-import threading
 from typing import Any
 
 import numpy as np
@@ -79,9 +79,7 @@ def compute_telemetry_block_fingerprint(
     """Compute a deterministic SHA-256 fingerprint across all slot Parquet shards and axis schemas."""
     digest = hashlib.sha256()
     digest.update(
-        f"{TELEMETRY_BLOCK_FORMAT_VERSION}|{int(fps)}|{list(state_names)}|{list(action_names)}\n".encode(
-            "utf-8"
-        )
+        f"{TELEMETRY_BLOCK_FORMAT_VERSION}|{int(fps)}|{list(state_names)}|{list(action_names)}\n".encode()
     )
     for spec in sorted(slot_specs, key=lambda item: item.slot):
         try:
@@ -92,9 +90,7 @@ def compute_telemetry_block_fingerprint(
             mtime_ns = -1
             size = -1
         digest.update(
-            f"{spec.slot}|{spec.episode_index}|{spec.parquet_path}|{mtime_ns}|{size}|{spec.length}\n".encode(
-                "utf-8"
-            )
+            f"{spec.slot}|{spec.episode_index}|{spec.parquet_path}|{mtime_ns}|{size}|{spec.length}\n".encode()
         )
     return digest.hexdigest()[:16]
 

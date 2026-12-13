@@ -6,11 +6,11 @@ import asyncio
 import json
 import logging
 import threading
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-import uuid
 
 import psycopg
 from sqlalchemy import event, func, select

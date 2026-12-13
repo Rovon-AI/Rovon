@@ -26,8 +26,8 @@ except ImportError:
     from pg_test_base import PostgreSQLTransactionTestCase, asgi_request
 
 from rovon_server.importer import (
-    ImportCancelledError,
     ZIP_UPLOAD_FILENAME,
+    ImportCancelledError,
     create_import_staging_dir,
     prepare_staged_zip_import,
 )
@@ -150,7 +150,7 @@ def _encode_multipart_upload(
             f"--{boundary}\r\n"
             f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
             "Content-Type: application/zip\r\n\r\n"
-        ).encode("utf-8")
+        ).encode()
         + zip_bytes
         + b"\r\n"
     ]
@@ -160,9 +160,9 @@ def _encode_multipart_upload(
                 f"--{boundary}\r\n"
                 'Content-Disposition: form-data; name="dataset_name"\r\n\r\n'
                 f"{dataset_name}\r\n"
-            ).encode("utf-8")
+            ).encode()
         )
-    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    parts.append(f"--{boundary}--\r\n".encode())
     body = b"".join(parts)
     headers = {"content-type": f"multipart/form-data; boundary={boundary}"}
     return headers, body
@@ -388,7 +388,7 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
             'Content-Disposition: form-data; name="dataset_name"\r\n\r\n'
             "no_file_ds\r\n"
             f"--{boundary}--\r\n"
-        ).encode("utf-8")
+        ).encode()
         st_nofile, _, _ = asyncio.run(
             asgi_request(
                 "POST",

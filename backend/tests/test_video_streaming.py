@@ -109,7 +109,7 @@ class TestVideoStreamingEndpoints(PostgreSQLTransactionTestCase):
         self.tmp_dir = tempfile.TemporaryDirectory(prefix="rovon_pg_stream_")
         self.datasets_dir = Path(self.tmp_dir.name) / "datasets"
         self.dataset_id = f"sample_ds_{uuid.uuid4().hex[:8]}"
-        self.video_payload = bytes((i % 251 for i in range(5000)))
+        self.video_payload = bytes(i % 251 for i in range(5000))
         _create_dummy_lerobot_dataset(self.datasets_dir, self.dataset_id, self.video_payload)
 
         self.env_patch = patch.dict(

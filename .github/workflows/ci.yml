@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   backend-tests:
-    name: Backend Integration Tests (PostgreSQL)
+    name: Backend Lint & Integration Tests (PostgreSQL)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -45,6 +45,10 @@ jobs:
         working-directory: backend
         run: uv sync --frozen
 
+      - name: Run Ruff lint checks
+        working-directory: backend
+        run: uv run ruff check src tests
+
       - name: Run PostgreSQL SAVEPOINT integration tests
         working-directory: backend
         env:
@@ -52,7 +56,7 @@ jobs:
         run: uv run python -m unittest discover -s tests -v
 
   frontend-checks:
-    name: Frontend Typecheck, Unit Tests & Build
+    name: Frontend Lint, Typecheck, Unit Tests & Build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -70,6 +74,9 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
 
       - name: TypeScript typecheck
         run: npx tsc --noEmit
@@ -100,6 +107,12 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}
+
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
@@ -114,6 +127,74 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          retention-days: 7
+
+  fullstack-e2e:
+    name: Full-Stack Integration E2E (PostgreSQL + Backend + Frontend)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rovon
+          POSTGRES_PASSWORD: rovon
+          POSTGRES_DB: rovon
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U rovon -d rovon"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}
+
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run full-stack PostgreSQL + Backend + Frontend E2E suite
+        env:
+          DATABASE_URL: postgresql+psycopg://rovon:rovon@127.0.0.1:5432/rovon
+        run: bash scripts/run_fullstack_e2e.sh
+
+      - name: Upload full-stack Playwright report on failure
+        if: ${{ !cancelled() && failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fullstack-playwright-report
           path: |
             frontend/playwright-report/
             frontend/test-results/

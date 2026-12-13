@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
-from http.cookies import SimpleCookie
 import unittest
 import uuid
+from collections.abc import Iterator
+from http.cookies import SimpleCookie
 
 from sqlalchemy.orm import Session
 
