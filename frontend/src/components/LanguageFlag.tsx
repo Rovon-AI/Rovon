@@ -1,5 +1,3 @@
-"use client";
-
 import type { LocaleFlagId } from "@/lib/i18n";
 
 interface LanguageFlagProps {

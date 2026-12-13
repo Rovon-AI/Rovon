@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useSyncExternalStore } from "react";
 
 import { SETTINGS_STORAGE_KEY } from "@/lib/themeInitScript";

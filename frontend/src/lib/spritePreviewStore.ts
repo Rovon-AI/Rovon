@@ -1,5 +1,3 @@
-"use client";
-
 import { API_BASE_URL } from "@/lib/api";
 import { type CameraDimensions, computeSpriteContentCrop } from "@/lib/cameraLayout";
 import {

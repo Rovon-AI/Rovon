@@ -1,5 +1,3 @@
-"use client";
-
 import { Check } from "lucide-react";
 import { LanguageFlag } from "@/components/LanguageFlag";
 import { getLocaleMeta, SUPPORTED_LOCALES, useLocale } from "@/lib/i18n";

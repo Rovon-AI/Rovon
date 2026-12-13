@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect } from "react";
 import { applyResolvedThemeToDocument, useResolvedTheme } from "@/lib/theme";
 

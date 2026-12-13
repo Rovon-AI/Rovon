@@ -143,8 +143,6 @@ DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
 uv sync --project backend
 ```
 
-This creates two LeRobot v3.0-compliant sample datasets (`so101_sample` and `lekiwi_sample`) under `./data/datasets/`.
-
 ### 3. Build the Frontend UI
 
 ```bash

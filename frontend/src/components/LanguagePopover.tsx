@@ -1,5 +1,3 @@
-"use client";
-
 import { Check, ChevronDown, Globe } from "lucide-react";
 import { useState } from "react";
 import { LanguageFlag } from "@/components/LanguageFlag";
