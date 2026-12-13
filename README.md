@@ -20,10 +20,11 @@ It provides fast indexing for local **LeRobot v3.0+** datasets, 60fps synchroniz
   - Combines lazy-generated, disk-cached `10×10` WebP sprite sheets and `TLB1` binary telemetry blocks (`100` source episodes per block) with fast-keyframe fallback, zero-rerender `<canvas>` / `uPlot` updates (`SpritePreviewStore`, `TelemetryBlockStore`), and instant task metadata syncing (`InspectorPane`), plus `preload="metadata"` video reuse and multi-clip synchronization barriers for seamless scrubbing and playback.
 - **Authentication Gate & Dev Mode**: PostgreSQL-backed session authentication (`HttpOnly` cookies, `scrypt` password hashing, strict 5–20 half-width alphanumeric passwords, permanent physical account deletion with two-step confirmation and password re-authentication under **Settings → Account**, and an opt-in local-only Dev Mode via `ROVON_DEV_AUTH_MODE=true`).
 - **Team Workspaces & Granular RBAC**: Unified `Team → Dataset` workspace model with automatic `Personal` workspaces per user, a shared `Default` team for existing datasets, team switching, direct member management by username, 4 base roles (`owner` / `admin` / `editor` / `viewer`) plus `custom` and per-member permission overrides (`can_edit`, `can_import`, `can_export`, `can_delete_dataset`, `can_move_dataset`, `can_manage_members`), dataset moving across teams, symlink-safe dataset deletion, and full backend authorization across REST, media, sprite, `TLB1`, SSE, and export endpoints.
-- **Responsive 3-Pane Robotics Inspection UI** (Desktop 3-pane layout & mobile/tablet slide-over drawers):
-  - **Header**: Team switcher, team management modal trigger, read-only role badge, dataset switcher, Undo / Redo (up to 30 steps), dataset rescan, keyboard shortcut reference, playback settings (autoplay on select, show deleted episodes, delete confirmation), and account/logout menu.
+- **Multi-Page Workspace & Responsive 3-Pane Robotics Inspection Studio** (Desktop 3-pane layout & mobile/tablet slide-over drawers):
+  - **Workspace & Settings Pages**: Multi-page navigation across `Home` (recent datasets & interactive onboarding), `Datasets` (searchable/sortable catalog), `Teams` (member management, granular RBAC permissions, dataset transfer), and `Settings` (Light/Dark/System theme, Japanese/English language selector, playback defaults, account deletion).
+  - **Header (Curation Studio)**: Back-to-datasets / team breadcrumbs, read-only role badge, Undo / Redo (up to 30 steps), dataset rescan, keyboard shortcut reference, quick playback/theme settings (autoplay on select, show deleted episodes, delete confirmation), and account/logout menu.
   - **Left Pane (Episode List & Import)**: LeRobot v3.0+ ZIP archive upload import (with archive security validation and automatic indexing), clean ZIP export, instant search filter, and multi-episode selection for merging.
-  - **Center Pane (Camera Grid & Timeline)**: Dynamic multi-camera grid layout, collapsible multi-axis time-series waveform graph overlaying `observation.state` and `action` with live per-dimension playhead readouts (`All` / `Graph` scope toggle, checkbox axis selector, and click/drag seeking), one-click timeline edit icons (Trim In, Trim Out, Split, Reset), playback speed control (`0.5x / 1x / 2x`), and frame stepping.
+  - **Center Pane (Camera Grid & Timeline)**: Dynamic multi-camera grid layout, collapsible multi-axis time-series waveform graph overlaying `observation.state` and `action` with live per-dimension playhead readouts (`All` / `Graph` scope toggle, checkbox axis selector, and click/drag seeking), one-click timeline edit icons (Trim In, Trim Out, Split, Reset), playback speed control (`0.5x / 1x / 1.5x / 2x`), and frame stepping.
   - **Right Pane (Inspector)**: `Overview` (task text, soft delete/restore, camera and feature dimensions), `Data` (curated Parquet schema and first 10 rows preview), and `Edit` (exact-frame Trim, task editing, Split, and merged clip reordering/unmerging).
 - **Frame-Exact LeRobot v3.0+ ZIP Export**:
   - Reconstructs Parquet rows and MP4 video frames with zero frame drift across active curated clips, re-indexing `episode_index`, `frame_index`, `timestamp`, and `meta/tasks.parquet` into a clean LeRobot v3.0+ ZIP archive.
@@ -53,7 +54,7 @@ Rovon/
 
 - **PostgreSQL** (running server with a created database and user)
 - **uv** (Python package & environment manager, Python 3.11–3.13; Backend pins `3.12` via `.python-version`)
-- **Node.js** 20+ & **npm**
+- **Node.js** 22+ (`22.12+` recommended) & **npm**
 
 ---
 
