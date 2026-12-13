@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useSyncExternalStore } from "react";
 
 import { EN_MESSAGES } from "@/lib/locales/en";

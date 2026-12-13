@@ -1,5 +1,3 @@
-"use client";
-
 import { Crown, Loader2, LogOut, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import {

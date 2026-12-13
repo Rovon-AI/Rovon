@@ -1,5 +1,3 @@
-"use client";
-
 import { HardDrive, LogOut, MonitorSmartphone, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
