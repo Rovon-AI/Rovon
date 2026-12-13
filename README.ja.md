@@ -41,8 +41,8 @@ Rovon/
 ├── LICENSE                   # Apache License 2.0
 ├── .env.example              # 環境変数テンプレート
 ├── docs/images/              # ドキュメント用画像
-├── backend/                  # FastAPI バックエンド・PostgreSQL ORM・LeRobot I/O
-├── frontend/                 # Next.js 16 + React 19 フロントエンド UI
+├── backend/                  # FastAPI バックエンド（API + 静的 SPA 配信）・PostgreSQL ORM・LeRobot I/O
+├── frontend/                 # Vite + React 19 + React Router SPA フロントエンド UI（frontend/dist/ へ出力）
 ├── scripts/                  # スクリプト
 └── data/datasets/            # データセット格納ディレクトリ（Git 管理対象外）
 ```
@@ -143,38 +143,46 @@ DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
 uv sync --project backend
 ```
 
-### 3. Backend サーバー起動
-
-```bash
-# 推奨: ローカル待ち受け（Next.js が /api/* を 127.0.0.1:8000 へ自動転送）
-uv run --project backend uvicorn rovon_server.main:app --host 127.0.0.1 --port 8000
-
-# 任意: Backend の API ドキュメント（/docs）も LAN 内から直接開きたい場合
-uv run --project backend uvicorn rovon_server.main:app --host 0.0.0.0 --port 8000
-```
-
-### 4. Frontend サーバー起動
+### 3. Frontend UI のビルド
 
 ```bash
 cd frontend
 npm install
-
-# 開発モード（ホットリロード）
-npm run dev
-
-# 本番ビルド起動（共有サーバー運用向け・推奨）
-npm run build && npm run start
+npm run build
+cd ..
 ```
 
-Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリクエストをローカルの Backend（`ROVON_BACKEND_URL`、デフォルト `http://127.0.0.1:8000`）へ転送します。同一ネットワーク内の PC から `http://<サーバIP>:3000` をそのまま開けます（外部公開が必要なポートは `3000` 番のみです）。
+静的 SPA バンドルが `frontend/dist/` へ生成されます。
+
+### 4. Rovon サーバーの起動
+
+```bash
+# FastAPI を起動（ポート 8000 で /api/* とビルド済み Frontend UI の両方を配信）
+uv run --project backend rovon-server
+
+# uvicorn を直接指定する場合:
+uv run --project backend uvicorn rovon_server.main:app --host 0.0.0.0 --port 8000
+```
+
+FastAPI はデフォルトで `0.0.0.0:8000` で待ち受け、静的 UI（`frontend/dist/`）と `/api/*` API の両方を単一オリジン・単一ポートで配信します。同一ネットワーク内の PC から `http://<サーバIP>:8000` をそのまま開け、プロキシ層や CORS 設定なしで動作します（外部公開が必要なポートは `8000` 番のみです）。
+
+#### Frontend UI 開発モード（ホットリロード / HMR）
+
+フロントエンドの UI を編集しながら開発する場合は、Backend（`:8000`）を起動した状態で Vite 開発サーバー（`:3000`、`/api/*` を `ROVON_BACKEND_URL` デフォルト `http://127.0.0.1:8000` へ転送）を起動します：
+
+```bash
+cd frontend
+npm run dev
+```
 
 ### 5. アクセス URL
 
 | 画面 / API | ローカル PC | 社内 LAN / 共有サーバー | 備考 |
 | :--- | :--- | :--- | :--- |
-| **Rovon Web 画面** | `http://localhost:3000` | `http://<サーバIP>:3000` | メインの 3 ペイン画面（ポート `3000` のみ開放） |
-| **Backend API ドキュメント (Swagger UI)** | `http://localhost:8000/docs` | `http://<サーバIP>:8000/docs` | 全 REST API 仕様を確認可能（LAN 直接アクセス時は `--host 0.0.0.0`） |
+| **Rovon Web 画面** | `http://localhost:8000` | `http://<サーバIP>:8000` | FastAPI が直接配信するメイン 3 ペイン画面（ポート `8000` のみ開放） |
+| **Backend API ドキュメント (Swagger UI)** | `http://localhost:8000/docs` | `http://<サーバIP>:8000/docs` | 全 REST API 仕様を確認可能（`ROVON_ENABLE_DOCS=false` で無効化可） |
 | **Backend ヘルスチェック** | `http://localhost:8000/health` | `http://<サーバIP>:8000/health` | `{"status": "ok"}` を返却 |
+| **Frontend 開発サーバー (HMR 専用)** | `http://localhost:3000` | `http://<サーバIP>:3000` | `npm run dev` 起動時のみ使用 |
 
 - **運用中のデータセット更新とチーム別ディレクトリ分離**: インポートしたデータセットはチーム単位の UUID パス（`./data/datasets/<team_id>/<dataset_id>`）へ分離保存されるため、個人・チーム・共有ワークスペースで同名データセットを衝突や他チーム存在漏洩なく独立して管理できます。`./data/datasets/` 配下の追加・削除・更新も **サーバー再起動は不要** で、ヘッダー右上の **Rescan** ボタン（または `POST /api/scan?team_id=...`）で即時リフレッシュされます。
 - **既存 DB への自動マイグレーションと Default チーム運用**: 既存の PostgreSQL DB を使用している場合でも、サーバー起動時に `teams` / `team_members` テーブル作成、共有 `Default` チーム作成、既存データセットの移行、および既存ユーザーの `Personal` チーム作成が自動実行されます。新規登録ユーザーは原則 `Personal` チームから開始し、`Default` チームには自動参加しません（`ROVON_DEFAULT_TEAM_AUTO_JOIN=true` 指定時のみ `viewer` 権限で自動参加）。`Default` チームのオーナーは環境変数 `ROVON_INITIAL_OWNER_USERNAME` または CLI（`uv run --project backend python -m rovon_server.team_cli set-default-owner <username>`）で明示指定します。
@@ -187,11 +195,15 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 | 変数名 | 必須 / デフォルト値 | 説明 |
 | :--- | :--- | :--- |
 | `DATABASE_URL` | **必須** | PostgreSQL 接続 URL（`postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>`） |
+| `ROVON_HOST` | `0.0.0.0` | `rovon-server` CLI の待ち受けホスト |
+| `ROVON_PORT` | `8000` | `rovon-server` CLI の待ち受けポート |
+| `ROVON_FRONTEND_DIST_DIR` | `<repo>/frontend/dist` | FastAPI が配信するビルド済みフロントエンドディレクトリ（相対パスはリポジトリルート基準） |
+| `ROVON_ENABLE_DOCS` | `true` | Swagger UI（`/docs`）・ReDoc（`/redoc`）・`/openapi.json` を公開するかどうか（`false` で無効化） |
 | `ROVON_DATASETS_DIR` | `<repo>/data/datasets` | データセット格納ディレクトリ（相対パスはリポジトリルート基準） |
 | `ROVON_CACHE_DIR` | `<repo>/data/.rovon_cache` | 遅延生成されるカメラ用スプライトシートおよびバイナリテレメトリブロックのキャッシュディレクトリ |
-| `ROVON_BACKEND_URL` | `http://127.0.0.1:8000` | Next.js の `/api/*` プロキシが転送する Backend の URL |
-| `ROVON_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | 許可する CORS オリジン（Backend へ直接接続する場合のみ使用） |
-| `NEXT_PUBLIC_API_URL` | `""`（同一オリジン `/api/*` プロキシ） | Frontend と Backend を別オリジンで直接接続する場合のみ指定 |
+| `ROVON_BACKEND_URL` | `http://127.0.0.1:8000` | Vite 開発サーバーの `/api` プロキシ先 Backend URL（UI 開発 HMR 時のみ使用） |
+| `ROVON_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | 許可する CORS オリジン（Vite 開発 HMR や別オリジン構成時のみ使用） |
+| `VITE_API_URL` | `""`（同一オリジン `/api/*`） | Frontend ビルドを別オリジンの Backend へ直接接続する場合のみ指定 |
 | `ROVON_DEV_AUTH_MODE` | `false` | ローカル開発専用のワンクリックログイン（`POST /api/auth/dev-login`、無効時は `404` を返却）を有効化（共有・本番環境では `false` 推奨） |
 | `ROVON_ALLOW_REGISTRATION` | `true` | ログイン画面からの新規アカウント作成を許可するかどうか |
 | `ROVON_SESSION_TTL_HOURS` | `168` | 通常ログインセッションの有効期限（時間、`1`〜`720`） |
@@ -199,7 +211,6 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 | `ROVON_COOKIE_SECURE` | `auto` | セッション Cookie の `Secure` 属性制御（`auto` は HTTPS / `X-Forwarded-Proto: https` で `true`、HTTP では `false`） |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | `true` の場合のみ、新規ユーザーを共有 `Default` チームへ `viewer` ロールで自動参加させる |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | 共有 `Default` チームのオーナー未設定時に `owner` を付与するユーザー名（大文字・小文字無視）を明示指定 |
-| `ROVON_ALLOWED_DEV_ORIGINS` | `""` | `next dev` で追加許可するホスト名／IP のカンマ区切りリスト（ホストの LAN IP は自動検出） |
 
 ---
 
@@ -237,6 +248,6 @@ bash scripts/run_fullstack_e2e.sh
 
 Rovon のアプリケーション本体は、公開された LeRobot v3.0+ データセット仕様に準拠してフルスクラッチで開発されています。リポジトリ内に直接配置しているサードパーティ製の汎用 UI コンポーネントは以下のとおりです：
 
-- **`frontend/src/components/ui/`**（`accordion.tsx`、`alert-dialog.tsx`、`badge.tsx`、`button.tsx`、`checkbox.tsx`、`dialog.tsx`、`input.tsx`、`popover.tsx`、`progress.tsx`、`switch.tsx`、`tabs.tsx`、`tooltip.tsx`）および **`frontend/src/app/globals.css`** のベーステーマ CSS 変数:
+- **`frontend/src/components/ui/`**（`accordion.tsx`、`alert-dialog.tsx`、`badge.tsx`、`button.tsx`、`checkbox.tsx`、`dialog.tsx`、`input.tsx`、`popover.tsx`、`progress.tsx`、`switch.tsx`、`tabs.tsx`、`tooltip.tsx`）および **`frontend/src/styles/globals.css`** のベーステーマ CSS 変数:
   - **[shadcn/ui](https://ui.shadcn.com/)**（MIT License）により生成された標準 UI コンポーネント群です。
   - **[@base-ui/react](https://base-ui.com/)**（MIT License）、**[Tailwind CSS](https://tailwindcss.com/)**（MIT License）、**[class-variance-authority](https://cva.style/)**（Apache-2.0 License）、**[lucide-react](https://lucide.dev/)**（ISC License）をベースとしています。
