@@ -650,38 +650,52 @@ def get_db() -> Iterator[Session]:
 def _ensure_team_schema_migrations(conn: Any, inspector: Any) -> None:
     """Idempotently create Default team, migrate datasets.team_id, and backfill user teams."""
     if inspector.has_table("teams"):
-        conn.execute(
-            text("ALTER TABLE teams ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT FALSE")
-        )
+        team_columns = {col["name"] for col in inspector.get_columns("teams")}
+        if "is_default" not in team_columns:
+            conn.execute(
+                text("ALTER TABLE teams ADD COLUMN is_default BOOLEAN NOT NULL DEFAULT FALSE")
+            )
     if inspector.has_table("team_members"):
-        conn.execute(
-            text("ALTER TABLE team_members ADD COLUMN IF NOT EXISTS permissions_json JSONB")
-        )
+        tm_columns = {col["name"] for col in inspector.get_columns("team_members")}
+        if "permissions_json" not in tm_columns:
+            conn.execute(
+                text("ALTER TABLE team_members ADD COLUMN permissions_json JSONB")
+            )
 
     if not inspector.has_table("teams") or not inspector.has_table("team_members"):
         return
 
     now = datetime.now(UTC)
-    conn.execute(
-        text(
-            """
-            INSERT INTO teams (id, slug, name, is_personal, is_default, created_by, created_at, updated_at)
-            VALUES (:id, 'default', 'Default', FALSE, TRUE, NULL, :now, :now)
-            ON CONFLICT (slug) DO NOTHING
-            """
-        ),
-        {"id": uuid.uuid4(), "now": now},
-    )
-    default_team_id = conn.execute(
-        text("SELECT id FROM teams WHERE slug = 'default' LIMIT 1")
-    ).scalar_one()
-    conn.execute(
-        text("UPDATE teams SET is_default = TRUE WHERE id = :id"),
-        {"id": default_team_id},
-    )
+    default_row = conn.execute(
+        text("SELECT id, is_default FROM teams WHERE slug = 'default' LIMIT 1")
+    ).first()
+    if default_row is None:
+        conn.execute(
+            text(
+                """
+                INSERT INTO teams (id, slug, name, is_personal, is_default, created_by, created_at, updated_at)
+                VALUES (:id, 'default', 'Default', FALSE, TRUE, NULL, :now, :now)
+                ON CONFLICT (slug) DO NOTHING
+                """
+            ),
+            {"id": uuid.uuid4(), "now": now},
+        )
+        default_row = conn.execute(
+            text("SELECT id, is_default FROM teams WHERE slug = 'default' LIMIT 1")
+        ).first()
+    assert default_row is not None
+    default_team_id, default_flag = default_row
+    if not default_flag:
+        conn.execute(
+            text("UPDATE teams SET is_default = TRUE WHERE id = :id"),
+            {"id": default_team_id},
+        )
 
     if inspector.has_table("datasets"):
         ds_columns = {col["name"] for col in inspector.get_columns("datasets")}
+        ds_indexes = {idx["name"] for idx in inspector.get_indexes("datasets")} | {
+            uc["name"] for uc in inspector.get_unique_constraints("datasets")
+        }
         if "team_id" not in ds_columns:
             conn.execute(text("ALTER TABLE datasets ADD COLUMN team_id UUID"))
             conn.execute(
@@ -711,9 +725,10 @@ def _ensure_team_schema_migrations(conn: Any, inspector: Any) -> None:
                     "FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE RESTRICT"
                 )
             )
-        conn.execute(
-            text("CREATE INDEX IF NOT EXISTS idx_datasets_team_id ON datasets (team_id)")
-        )
+        if "idx_datasets_team_id" not in ds_indexes:
+            conn.execute(
+                text("CREATE INDEX IF NOT EXISTS idx_datasets_team_id ON datasets (team_id)")
+            )
 
         if "created_by" not in ds_columns:
             conn.execute(
@@ -728,9 +743,10 @@ def _ensure_team_schema_migrations(conn: Any, inspector: Any) -> None:
             conn.execute(text("UPDATE datasets SET name = id WHERE name IS NULL"))
             conn.execute(text("ALTER TABLE datasets ALTER COLUMN name SET NOT NULL"))
 
-        conn.execute(
-            text("CREATE UNIQUE INDEX IF NOT EXISTS uq_datasets_team_name ON datasets (team_id, name)")
-        )
+        if "uq_datasets_team_name" not in ds_indexes:
+            conn.execute(
+                text("CREATE UNIQUE INDEX IF NOT EXISTS uq_datasets_team_name ON datasets (team_id, name)")
+            )
 
     if inspector.has_table("users"):
         auto_join_raw = os.getenv("ROVON_DEFAULT_TEAM_AUTO_JOIN", "")
@@ -886,30 +902,43 @@ def _ensure_schema_migrations(engine: Engine) -> None:
                     )
                 )
 
-            conn.execute(
-                text(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_curated_episodes_dataset_sort_key "
-                    "ON curated_episodes (dataset_id, sort_key)"
+            ce_indexes = {idx["name"] for idx in inspector.get_indexes("curated_episodes")} | {
+                uc["name"] for uc in inspector.get_unique_constraints("curated_episodes")
+            }
+            if "uq_curated_episodes_dataset_sort_key" not in ce_indexes:
+                conn.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS uq_curated_episodes_dataset_sort_key "
+                        "ON curated_episodes (dataset_id, sort_key)"
+                    )
                 )
-            )
-            conn.execute(
-                text(
-                    "CREATE INDEX IF NOT EXISTS idx_curated_episodes_dataset_deleted_sort_key "
-                    "ON curated_episodes (dataset_id, is_deleted, sort_key)"
+            if "idx_curated_episodes_dataset_deleted_sort_key" not in ce_indexes:
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS idx_curated_episodes_dataset_deleted_sort_key "
+                        "ON curated_episodes (dataset_id, is_deleted, sort_key)"
+                    )
                 )
-            )
-            conn.execute(text("DROP TABLE IF EXISTS edit_histories"))
+            if inspector.has_table("edit_histories"):
+                conn.execute(text("DROP TABLE IF EXISTS edit_histories"))
 
         _ensure_team_schema_migrations(conn, inspector)
 
         if inspector.has_table("users"):
-            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT"))
-            conn.execute(
-                text(
-                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS show_email_to_team BOOLEAN NOT NULL DEFAULT FALSE"
+            # Why inspect columns before ALTER TABLE: PostgreSQL acquires ACCESS EXCLUSIVE
+            # even on no-op `ADD COLUMN IF NOT EXISTS`, which self-deadlocks if `init_db()`
+            # runs on a second connection while another request holds ACCESS SHARE on `users`.
+            user_columns = {col["name"] for col in inspector.get_columns("users")}
+            if "email" not in user_columns:
+                conn.execute(text("ALTER TABLE users ADD COLUMN email TEXT"))
+            if "show_email_to_team" not in user_columns:
+                conn.execute(
+                    text(
+                        "ALTER TABLE users ADD COLUMN show_email_to_team BOOLEAN NOT NULL DEFAULT FALSE"
+                    )
                 )
-            )
-            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_version TEXT"))
+            if "avatar_version" not in user_columns:
+                conn.execute(text("ALTER TABLE users ADD COLUMN avatar_version TEXT"))
 
 
 def init_db(database_url: str | None = None) -> None:
