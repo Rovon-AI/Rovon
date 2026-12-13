@@ -37,26 +37,33 @@ Thank you for your interest in contributing to **Rovon**! Issues and Pull Reques
 
 ## Running Tests & Checks
 
-### Backend Integration Tests (Live PostgreSQL)
+### Backend Lint & Integration Tests (Live PostgreSQL)
 
 Ensure `DATABASE_URL` is configured in `.env` or your shell environment:
 
 ```bash
+cd backend && uv run ruff check src tests
 cd backend && uv run python -m unittest discover -s tests
 ```
 
 Tests run against PostgreSQL and isolate each test case inside a rolled-back outer transaction (`SAVEPOINT` per HTTP request).
 
-### Frontend Type Check, Unit Tests, E2E & Production Build
+### Frontend Lint, Type Check, Unit Tests, E2E & Production Build
 
 ```bash
-cd frontend && npx tsc --noEmit && npm run test && npm run build
+cd frontend && npm run lint && npx tsc --noEmit && npm run test && npm run build
 ```
 
 To run the Playwright smoke E2E suite (install Chromium once via `npx playwright install chromium`):
 
 ```bash
 cd frontend && npm run test:e2e
+```
+
+To run the full-stack integration E2E suite against live PostgreSQL + FastAPI + Next.js (from the repository root):
+
+```bash
+bash scripts/run_fullstack_e2e.sh
 ```
 
 ---
@@ -69,7 +76,7 @@ By submitting a Pull Request or Contribution to **Rovon**, you agree that your c
 
 ## Pull Request Checklist
 
-- [ ] Backend unit/integration tests pass without leaving test artifacts behind.
-- [ ] Frontend passes `npx tsc --noEmit`, `npm run test`, `npm run build`, and `npm run test:e2e` with zero errors.
+- [ ] Backend passes `uv run ruff check src tests` and unit/integration tests pass without leaving test artifacts behind.
+- [ ] Frontend passes `npm run lint`, `npx tsc --noEmit`, `npm run test`, `npm run build`, and `npm run test:e2e` with zero errors (plus `bash scripts/run_fullstack_e2e.sh` for end-to-end changes).
 - [ ] Any user-facing changes (setup, environment variables, shortcuts, or UI primitives) are updated in both `README.md` and `README.ja.md`.
 - [ ] Temporary files, local datasets (`data/datasets/`), and `.env` are not committed.

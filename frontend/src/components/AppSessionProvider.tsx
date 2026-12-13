@@ -29,7 +29,6 @@ import type {
   TeamSummary,
 } from "@/types/rovon";
 
-const AUTH_BOOTSTRAP_TIMEOUT_MS = 10_000;
 const SELECTED_TEAM_STORAGE_PREFIX = "rovon.selected_team.v1";
 
 const DEFAULT_AUTH_CONFIG: AuthConfig = {

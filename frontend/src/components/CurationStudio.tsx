@@ -16,7 +16,6 @@ import {
   ApiError,
   deleteEpisode,
   exportDatasetZip,
-  fetchDatasets,
   fetchEpisodeDetail,
   fetchPaginatedDatasetEpisodes,
   fetchWorkspaceBootstrap,
@@ -455,22 +454,6 @@ export function CurationStudio({
   const canEdit = Boolean(activePermissions?.can_edit);
   const canImport = Boolean(activePermissions?.can_import);
   const canExport = Boolean(activePermissions?.can_export);
-
-  const refreshDatasets = useCallback(async (preferredId?: string) => {
-    try {
-      setErrorMessage("");
-      const list = await fetchDatasets(selectedTeamIdRef.current || undefined);
-      setDatasets(list);
-      setSelectedDatasetId((prev) => {
-        if (preferredId && list.some((item) => item.id === preferredId)) {
-          return preferredId;
-        }
-        return prev && list.some((item) => item.id === prev) ? prev : (list[0]?.id ?? "");
-      });
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Failed to load datasets");
-    }
-  }, []);
 
   const scheduleNeighborPrefetch = useCallback(
     (centerId: string) => {
