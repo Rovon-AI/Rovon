@@ -31,7 +31,7 @@ export function SettingsLanguageSection() {
           {t.currentLabel}
         </div>
         <div
-          className={`${LANGUAGE_ROW_GRID_CLASS} rounded border border-[#0a4c95]/40 bg-blue-50/40 px-4 py-3 dark:border-blue-500/50 dark:bg-blue-950/30`}
+          className={`${LANGUAGE_ROW_GRID_CLASS} rounded border border-neutral-200 bg-white px-4 py-3 dark:border-neutral-800 dark:bg-neutral-900`}
         >
           <LanguageFlag flag={current.flag} />
           <span className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
@@ -40,9 +40,7 @@ export function SettingsLanguageSection() {
           <span className="truncate text-sm text-neutral-500 dark:text-neutral-400">
             {current.englishLabel}
           </span>
-          <span className="rounded border border-[#0a4c95]/30 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#0a4c95] dark:border-blue-500/40 dark:bg-neutral-900 dark:text-blue-300">
-            {t.selectedBadge}
-          </span>
+          <span className="h-4 w-4" aria-hidden="true" />
         </div>
       </section>
 

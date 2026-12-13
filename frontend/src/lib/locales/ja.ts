@@ -476,7 +476,6 @@ export const JA_MESSAGES: AppMessages = {
         "Rovon 全体のインターフェース言語を選択します。設定はブラウザに保存され、全画面へ即座に反映されます。",
       currentLabel: "現在選択中の言語",
       listLabel: "利用可能な言語",
-      selectedBadge: "選択中",
     },
     sessions: {
       title: "アクティブなセッション",

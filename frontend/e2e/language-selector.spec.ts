@@ -42,7 +42,7 @@ test("switches language via globe popover on /login and Language & Region in /se
   await expect(page).toHaveURL(/\/settings\?section=language$/);
 
   await expect(page.getByText("Current language")).toBeVisible();
-  await expect(page.getByText("Selected", { exact: true })).toBeVisible();
+  await expect(page.getByText("Selected", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Available languages")).toBeVisible();
 
   const jaOption = page.getByRole("button", { name: /日本語/ });
@@ -64,7 +64,8 @@ test("switches language via globe popover on /login and Language & Region in /se
   await jaOption.click();
   await expect(page.getByRole("heading", { name: "表示言語" })).toBeVisible();
   await expect(page.getByText("現在選択中の言語")).toBeVisible();
-  await expect(page.getByText("選択中", { exact: true })).toBeVisible();
+  await expect(page.getByText("選択中", { exact: true })).toHaveCount(0);
+  await expect(jaOption).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
 
   await page.reload();

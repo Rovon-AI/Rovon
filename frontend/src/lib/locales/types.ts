@@ -441,7 +441,6 @@ export interface AppMessages {
       description: string;
       currentLabel: string;
       listLabel: string;
-      selectedBadge: string;
     };
     sessions: {
       title: string;
