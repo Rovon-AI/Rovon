@@ -24,7 +24,7 @@ import {
   updateTeam,
   updateTeamMember,
 } from "@/lib/api";
-import { useLocale } from "@/lib/i18n";
+import { formatMessage, useLocale } from "@/lib/i18n";
 import type {
   AssignableTeamRole,
   DatasetSummary,
@@ -37,7 +37,7 @@ type TeamTabValue = "members" | "datasets" | "activity" | "general";
 export default function TeamDetailPage() {
   const params = useParams<{ teamId: string }>();
   const router = useRouter();
-  const { locale, messages } = useLocale();
+  const { messages } = useLocale();
   const { authSession, teams, selectTeam, refreshTeams } = useAppSession();
 
   const rawTeamId = params?.teamId;
@@ -110,7 +110,7 @@ export default function TeamDetailPage() {
           <Users className="h-4 w-4 text-zinc-400 dark:text-neutral-500" strokeWidth={1.75} />
         </div>
         <p className="text-sm font-medium text-zinc-900 dark:text-neutral-100">
-          {locale === "ja" ? "チームが見つかりません" : "Team not found"}
+          {messages.teamsPage.notFound}
         </p>
         {errorMessage && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{errorMessage}</p>}
       </div>
@@ -184,26 +184,26 @@ export default function TeamDetailPage() {
               value="members"
               className="h-11 rounded-none border-b-2 border-transparent px-1 text-sm font-semibold text-neutral-500 shadow-none data-[active]:border-[#0a4c95] data-[active]:bg-transparent data-[active]:text-neutral-950 data-[active]:shadow-none dark:text-neutral-400 dark:data-[active]:border-blue-500 dark:data-[active]:text-neutral-50"
             >
-              {locale === "ja" ? `Members（${members.length}）` : `Members (${members.length})`}
+              {formatMessage(messages.teamsPage.tabMembers, { count: members.length })}
             </TabsTrigger>
             <TabsTrigger
               value="datasets"
               className="h-11 rounded-none border-b-2 border-transparent px-1 text-sm font-semibold text-neutral-500 shadow-none data-[active]:border-[#0a4c95] data-[active]:bg-transparent data-[active]:text-neutral-950 data-[active]:shadow-none dark:text-neutral-400 dark:data-[active]:border-blue-500 dark:data-[active]:text-neutral-50"
             >
-              {locale === "ja" ? `Datasets（${datasets.length}）` : `Datasets (${datasets.length})`}
+              {formatMessage(messages.teamsPage.tabDatasets, { count: datasets.length })}
             </TabsTrigger>
             <TabsTrigger
               value="activity"
               className="h-11 gap-1.5 rounded-none border-b-2 border-transparent px-1 text-sm font-semibold text-neutral-500 shadow-none data-[active]:border-[#0a4c95] data-[active]:bg-transparent data-[active]:text-neutral-950 data-[active]:shadow-none dark:text-neutral-400 dark:data-[active]:border-blue-500 dark:data-[active]:text-neutral-50"
             >
-              <span>Activity</span>
+              <span>{messages.teamsPage.tabActivity}</span>
               <UnimplementedBadge compact />
             </TabsTrigger>
             <TabsTrigger
               value="general"
               className="h-11 rounded-none border-b-2 border-transparent px-1 text-sm font-semibold text-neutral-500 shadow-none data-[active]:border-[#0a4c95] data-[active]:bg-transparent data-[active]:text-neutral-950 data-[active]:shadow-none dark:text-neutral-400 dark:data-[active]:border-blue-500 dark:data-[active]:text-neutral-50"
             >
-              General
+              {messages.teamsPage.tabGeneral}
             </TabsTrigger>
           </TabsList>
         </div>

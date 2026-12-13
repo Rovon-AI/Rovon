@@ -30,7 +30,7 @@ const MAX_HOME_RECENT_DATASETS = 3;
 
 export default function HomePage() {
   const router = useRouter();
-  const { locale, messages } = useLocale();
+  const { messages } = useLocale();
   const { authSession, selectedTeamId, activeTeam, refreshTeams } = useAppSession();
   const { showTutorial, dismissForever, showAgain } = useHomeTutorialVisibility();
 
@@ -124,55 +124,31 @@ export default function HomePage() {
   };
 
   const teamHref = selectedTeamId ? `/teams/${encodeURIComponent(selectedTeamId)}` : "/teams";
-  const isJa = locale === "ja";
+  const hp = messages.homePage;
 
-  const tutorialSteps = isJa
-    ? [
-        {
-          step: "01",
-          title: "チームを選ぶ・作る",
-          desc: "上部のチーム切替や Teams ページで、個人作業用（Personal）と共有ワークスペースを使い分けます。",
-          actionLabel: "Teams を開く",
-          onAction: () => router.push(teamHref),
-        },
-        {
-          step: "02",
-          title: "データセットを取り込む",
-          desc: "LeRobot v3.0+ の ZIP アップロード、またはローカルフォルダのリンク／コピーで即座にインデックス化します。",
-          actionLabel: "インポートを開く",
-          onAction: canImport ? () => setImportModalOpen(true) : undefined,
-        },
-        {
-          step: "03",
-          title: "スタジオでキュレーション",
-          desc: "マルチカメラ映像と波形を同期再生し、Trim・Split・Merge・Task 編集とクリーンな ZIP 出力を行います。",
-          actionLabel: "データセット一覧へ",
-          onAction: () => router.push("/datasets"),
-        },
-      ]
-    : [
-        {
-          step: "01",
-          title: "Select or create a team",
-          desc: "Switch between your Personal workspace and shared team workspaces using the header selector or Teams page.",
-          actionLabel: "Open Teams",
-          onAction: () => router.push(teamHref),
-        },
-        {
-          step: "02",
-          title: "Import a dataset",
-          desc: "Upload a LeRobot v3.0+ ZIP archive or link/copy a local directory directly into the active team.",
-          actionLabel: "Open Import",
-          onAction: canImport ? () => setImportModalOpen(true) : undefined,
-        },
-        {
-          step: "03",
-          title: "Curate in Studio",
-          desc: "Inspect synchronized multi-camera video and telemetry, apply Trim/Split/Merge edits, and export clean ZIPs.",
-          actionLabel: "Browse Datasets",
-          onAction: () => router.push("/datasets"),
-        },
-      ];
+  const tutorialSteps = [
+    {
+      step: "01",
+      title: hp.tutorialStep1Title,
+      desc: hp.tutorialStep1Desc,
+      actionLabel: hp.tutorialStep1Action,
+      onAction: () => router.push(teamHref),
+    },
+    {
+      step: "02",
+      title: hp.tutorialStep2Title,
+      desc: hp.tutorialStep2Desc,
+      actionLabel: hp.tutorialStep2Action,
+      onAction: canImport ? () => setImportModalOpen(true) : undefined,
+    },
+    {
+      step: "03",
+      title: hp.tutorialStep3Title,
+      desc: hp.tutorialStep3Desc,
+      actionLabel: hp.tutorialStep3Action,
+      onAction: () => router.push("/datasets"),
+    },
+  ];
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-9 px-6 py-7 sm:px-9 sm:py-8">
@@ -181,7 +157,7 @@ export default function HomePage() {
         <div>
           <div className="flex flex-wrap items-baseline gap-3">
             <h1 className="text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-              {isJa ? "ホーム" : "Home"}
+              {hp.title}
             </h1>
             {activeTeam && (
               <span className="border-l border-neutral-300 pl-3 text-sm font-semibold text-[#0a4c95] dark:border-neutral-700 dark:text-blue-400">
@@ -190,9 +166,7 @@ export default function HomePage() {
             )}
           </div>
           <p className="mt-1.5 text-sm text-neutral-600 dark:text-neutral-400">
-            {isJa
-              ? "直近で開いたチームのデータセットと主要ワークスペース機能へすぐアクセスできます。"
-              : "Jump directly into recent datasets and workspace controls for the active team."}
+            {hp.subtitle}
           </p>
         </div>
 
@@ -235,7 +209,7 @@ export default function HomePage() {
         <div className="flex items-baseline justify-between gap-2">
           <div className="flex items-baseline gap-2.5">
             <h2 className="text-base font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-              {isJa ? "直近のデータセット" : "Recent Datasets"}
+              {hp.recentDatasetsHeading}
             </h2>
             <span className="font-mono text-xs font-medium text-neutral-500 tabular-nums dark:text-neutral-400">
               {activeTeam?.name} · {quickOpenDatasets.length}/
@@ -247,7 +221,7 @@ export default function HomePage() {
             href="/datasets"
             className="inline-flex items-center gap-1 text-sm font-semibold text-[#0a4c95] transition-colors duration-100 hover:text-[#083c78] dark:text-blue-400 dark:hover:text-blue-300"
           >
-            <span>{isJa ? "すべて表示" : "View all datasets"}</span>
+            <span>{hp.viewAllDatasets}</span>
             <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
           </Link>
         </div>
@@ -294,7 +268,7 @@ export default function HomePage() {
                       </span>
                       {isVisited && (
                         <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-[#0a4c95] dark:bg-blue-950/60 dark:text-blue-300">
-                          {isJa ? "最近開いた" : "Recent"}
+                          {hp.recentBadge}
                         </span>
                       )}
                     </div>
@@ -303,7 +277,7 @@ export default function HomePage() {
                       {displayName}
                     </div>
                     <div className="mt-1 truncate font-mono text-[13px] text-neutral-500 dark:text-neutral-400">
-                      {ds.robot_type || (isJa ? "ロボット種別未設定" : "Unspecified robot")}
+                      {ds.robot_type || hp.unspecifiedRobot}
                     </div>
                   </div>
 
@@ -335,7 +309,7 @@ export default function HomePage() {
       {/* Section 2: Large-icon quick access without nested icon boxes */}
       <section className="space-y-3.5">
         <h2 className="text-base font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-          {isJa ? "クイックアクセス" : "Workspace Navigation"}
+          {hp.quickAccessHeading}
         </h2>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -357,9 +331,7 @@ export default function HomePage() {
                 {messages.nav.datasets}
               </div>
               <p className="mt-1 text-sm leading-snug text-neutral-600 dark:text-neutral-400">
-                {isJa
-                  ? "検索・ソート可能な一覧からデータセットを管理"
-                  : "Browse, search, and manage all team datasets"}
+                {hp.quickDatasetsDesc}
               </p>
             </div>
           </Link>
@@ -383,9 +355,7 @@ export default function HomePage() {
                 {messages.home.importButton}
               </div>
               <p className="mt-1 text-sm leading-snug text-neutral-600 dark:text-neutral-400">
-                {isJa
-                  ? "ZIP またはローカルフォルダから取り込む"
-                  : "Upload a ZIP archive or link a local directory"}
+                {hp.quickImportDesc}
               </p>
             </div>
           </button>
@@ -407,9 +377,7 @@ export default function HomePage() {
                 {messages.nav.team}
               </div>
               <p className="mt-1 text-sm leading-snug text-neutral-600 dark:text-neutral-400">
-                {isJa
-                  ? "メンバー・個別権限・データセット一括整理"
-                  : "Manage members, granular permissions, and team settings"}
+                {hp.quickTeamDesc}
               </p>
             </div>
           </Link>
@@ -426,9 +394,7 @@ export default function HomePage() {
                 {messages.nav.settings}
               </div>
               <p className="mt-1 text-sm leading-snug text-neutral-600 dark:text-neutral-400">
-                {isJa
-                  ? "プロフィール・再生設定・セッション・キャッシュ管理"
-                  : "Profile, playback defaults, sessions, and storage settings"}
+                {hp.quickSettingsDesc}
               </p>
             </div>
           </Link>
@@ -442,7 +408,7 @@ export default function HomePage() {
             <div className="flex items-center gap-2.5">
               <BookOpen className="h-4 w-4 text-[#0a4c95] dark:text-blue-400" strokeWidth={1.75} />
               <h2 className="text-base font-bold text-neutral-950 dark:text-neutral-50">
-                {isJa ? "はじめての Rovon ガイド" : "Getting Started"}
+                {hp.tutorialTitle}
               </h2>
             </div>
 
@@ -454,7 +420,7 @@ export default function HomePage() {
               className="h-8 gap-1.5 rounded px-2.5 text-sm font-medium text-neutral-600 hover:bg-neutral-200/60 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
             >
               <EyeOff className="h-4 w-4" strokeWidth={1.75} />
-              <span>{isJa ? "二度と表示しない" : "Don't show again"}</span>
+              <span>{hp.tutorialDismiss}</span>
             </Button>
           </div>
 
@@ -488,9 +454,7 @@ export default function HomePage() {
           </div>
 
           <div className="border-t border-neutral-200 bg-neutral-50 px-5 py-2.5 text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-950/60 dark:text-neutral-400">
-            {isJa
-              ? "非表示にしても、右上のアカウントメニューまたはホーム画面右上の「チュートリアルを表示」からいつでも再表示できます。"
-              : "You can reopen this guide anytime from the top-right account menu or the Home header."}
+            {hp.tutorialFooter}
           </div>
         </section>
       )}

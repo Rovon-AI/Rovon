@@ -6,7 +6,6 @@ import {
   Circle,
   Eye,
   EyeOff,
-  Globe,
   Loader2,
   Lock,
   RefreshCw,
@@ -14,6 +13,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { useState } from "react";
+import { LanguagePopover } from "@/components/LanguagePopover";
 import { ThemeModeControl } from "@/components/ThemeModeControl";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,10 +31,8 @@ import {
 } from "@/lib/authValidation";
 import {
   formatMessage,
-  SUPPORTED_LOCALES,
   translateAuthApiError,
   useLocale,
-  type Locale,
 } from "@/lib/i18n";
 import type { AuthConfig, AuthSession } from "@/types/rovon";
 
@@ -80,7 +78,7 @@ export function AuthGate({
   onRetryConnection,
   onAuthenticated,
 }: AuthGateProps) {
-  const { locale, setLocale, messages } = useLocale();
+  const { locale, messages } = useLocale();
   const [view, setView] = useState<AuthView>("login");
 
   const [loginUsername, setLoginUsername] = useState<string>("");
@@ -265,21 +263,7 @@ export function AuthGate({
       <div className="w-full max-w-md space-y-4">
         <div className="flex items-center justify-end gap-2">
           <ThemeModeControl compact />
-          <label className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
-            <Globe className="h-3.5 w-3.5 text-zinc-400 dark:text-neutral-500" strokeWidth={1.75} />
-            <select
-              aria-label={messages.auth.languageLabel}
-              value={locale}
-              onChange={(event) => setLocale(event.target.value as Locale)}
-              className="cursor-pointer bg-transparent text-xs font-medium text-zinc-700 outline-none dark:bg-neutral-900 dark:text-neutral-200"
-            >
-              {SUPPORTED_LOCALES.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <LanguagePopover />
         </div>
 
         <div className="flex flex-col items-center text-center">
