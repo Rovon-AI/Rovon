@@ -24,6 +24,7 @@ import { SettingsPlaybackSection } from "@/components/settings/SettingsPlaybackS
 import { SettingsProfileSection } from "@/components/settings/SettingsProfileSection";
 import { SettingsTokensSection } from "@/components/settings/SettingsTokensSection";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
+import { UserAvatar } from "@/components/UserAvatar";
 import { Button } from "@/components/ui/button";
 import { useLocale } from "@/lib/i18n";
 
@@ -95,17 +96,13 @@ export default function SettingsPage() {
     navigate(`/settings?section=${section}`, { replace: true });
   };
 
-  const initials = (authSession.user.display_name || authSession.user.username)
-    .slice(0, 2)
-    .toUpperCase();
-
   const generalItems: ReadonlyArray<{
     id: SettingsSectionId;
     label: string;
     icon: typeof User;
     unimplemented?: boolean;
   }> = [
-    { id: "profile", label: s.nav.profile, icon: User, unimplemented: true },
+    { id: "profile", label: s.nav.profile, icon: User },
     { id: "account", label: s.nav.account, icon: Shield },
     { id: "appearance", label: s.nav.appearance, icon: Palette },
     { id: "playback", label: s.nav.playback, icon: PlayCircle },
@@ -214,9 +211,12 @@ export default function SettingsPage() {
           {/* Identity header */}
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-200 pb-5 dark:border-neutral-800">
             <div className="flex items-center gap-3.5">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded border border-neutral-300 bg-neutral-100 font-mono text-base font-bold text-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100">
-                {initials}
-              </div>
+              <UserAvatar
+                displayName={authSession.user.display_name}
+                username={authSession.user.username}
+                avatarUrl={authSession.user.avatar_url}
+                size="lg"
+              />
               <div>
                 <div className="flex flex-wrap items-baseline gap-2">
                   <h1 className="text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">

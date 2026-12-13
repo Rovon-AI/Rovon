@@ -8,11 +8,11 @@ import {
   RefreshCw,
   Settings,
   Undo2,
-  User,
 } from "lucide-react";
 import { memo } from "react";
 import { Link } from "react-router";
 import { ThemeModeControl } from "@/components/ThemeModeControl";
+import { UserAvatar } from "@/components/UserAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -353,27 +353,20 @@ function HeaderBarInner({
         <Popover>
           <PopoverTrigger
             render={
-              <Button
-                variant="outline"
-                size="sm"
-                title={`Account: ${authSession.user.username}`}
-                aria-label="Account menu"
-                className="h-7 gap-1.5 rounded-md border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+              <button
+                type="button"
+                title={`${authSession.user.display_name} (@${authSession.user.username})`}
+                aria-label={`${messages.account.menuTitle}: ${authSession.user.display_name} (@${authSession.user.username})`}
+                className="relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full p-0 outline-none transition-colors duration-100 hover:ring-2 hover:ring-zinc-300 focus-visible:ring-2 focus-visible:ring-[#0a4c95] dark:hover:ring-neutral-600 dark:focus-visible:ring-blue-500"
               />
             }
           >
-            <User className="h-3.5 w-3.5 text-zinc-500 dark:text-neutral-400" strokeWidth={1.75} />
-            <span className="hidden max-w-[96px] truncate sm:inline">
-              {authSession.user.username}
-            </span>
-            {authSession.auth_mode === "dev" && (
-              <Badge
-                variant="outline"
-                className="rounded-md border-amber-300 bg-amber-50 px-1 py-0 text-[10px] font-semibold text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200"
-              >
-                DEV
-              </Badge>
-            )}
+            <UserAvatar
+              displayName={authSession.user.display_name}
+              username={authSession.user.username}
+              avatarUrl={authSession.user.avatar_url}
+              size="sm"
+            />
           </PopoverTrigger>
           <PopoverContent
             align="end"
@@ -386,30 +379,43 @@ function HeaderBarInner({
             </PopoverHeader>
 
             <div className="space-y-2.5 py-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-zinc-900 dark:text-neutral-50">
-                    {authSession.user.display_name}
-                  </p>
+              <div className="flex items-start gap-2.5">
+                <UserAvatar
+                  displayName={authSession.user.display_name}
+                  username={authSession.user.username}
+                  avatarUrl={authSession.user.avatar_url}
+                  size="md"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="truncate text-xs font-semibold text-zinc-900 dark:text-neutral-50">
+                      {authSession.user.display_name}
+                    </p>
+                    {authSession.auth_mode === "dev" ? (
+                      <Badge
+                        variant="outline"
+                        className="shrink-0 rounded-md border-amber-300 bg-amber-50 text-[10px] font-semibold text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200"
+                      >
+                        {messages.account.devModeBadge}
+                      </Badge>
+                    ) : (
+                      <Badge
+                        variant="outline"
+                        className="shrink-0 rounded-md border-zinc-200 bg-zinc-50 text-[10px] text-zinc-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
+                      >
+                        {authSession.user.role}
+                      </Badge>
+                    )}
+                  </div>
                   <p className="truncate font-mono text-xs text-zinc-500 dark:text-neutral-400">
                     @{authSession.user.username}
                   </p>
+                  {authSession.user.email && (
+                    <p className="truncate text-xs text-zinc-600 dark:text-neutral-300">
+                      {authSession.user.email}
+                    </p>
+                  )}
                 </div>
-                {authSession.auth_mode === "dev" ? (
-                  <Badge
-                    variant="outline"
-                    className="shrink-0 rounded-md border-amber-300 bg-amber-50 text-xs font-semibold text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200"
-                  >
-                    {messages.account.devModeBadge}
-                  </Badge>
-                ) : (
-                  <Badge
-                    variant="outline"
-                    className="shrink-0 rounded-md border-zinc-200 bg-zinc-50 text-xs text-zinc-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
-                  >
-                    {authSession.user.role}
-                  </Badge>
-                )}
               </div>
 
               <div className="space-y-1.5 border-t border-zinc-100 pt-2 dark:border-neutral-800">
