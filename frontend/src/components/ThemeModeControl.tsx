@@ -9,41 +9,38 @@ interface ThemeModeControlProps {
   className?: string;
 }
 
-const THEME_ITEMS: ReadonlyArray<{
-  mode: ThemeMode;
-  icon: typeof Sun;
-  labelJa: string;
-  labelEn: string;
-}> = [
-  { mode: "system", icon: Monitor, labelJa: "システム", labelEn: "System" },
-  { mode: "light", icon: Sun, labelJa: "ライト", labelEn: "Light" },
-  { mode: "dark", icon: Moon, labelJa: "ダーク", labelEn: "Dark" },
-];
-
 /**
  * Compact segmented control for switching between Sync with system, Light, and Dark themes.
  */
 export function ThemeModeControl({ compact = false, className = "" }: ThemeModeControlProps) {
-  const { locale } = useLocale();
+  const { messages } = useLocale();
   const { settings, setThemeMode } = useRovonSettings();
-  const isJa = locale === "ja";
+
+  const themeItems: ReadonlyArray<{
+    mode: ThemeMode;
+    icon: typeof Sun;
+    label: string;
+  }> = [
+    { mode: "system", icon: Monitor, label: messages.common.themeSystem },
+    { mode: "light", icon: Sun, label: messages.common.themeLight },
+    { mode: "dark", icon: Moon, label: messages.common.themeDark },
+  ];
 
   return (
     <div
       role="group"
-      aria-label={isJa ? "テーマモード" : "Theme mode"}
+      aria-label={messages.common.themeModeAria}
       className={`inline-flex items-center rounded border border-neutral-200 bg-neutral-50 p-0.5 dark:border-neutral-800 dark:bg-neutral-950 ${className}`}
     >
-      {THEME_ITEMS.map((item) => {
+      {themeItems.map((item) => {
         const Icon = item.icon;
         const active = settings.themeMode === item.mode;
-        const label = isJa ? item.labelJa : item.labelEn;
         return (
           <button
             key={item.mode}
             type="button"
-            title={label}
-            aria-label={label}
+            title={item.label}
+            aria-label={item.label}
             aria-pressed={active}
             onClick={() => setThemeMode(item.mode)}
             className={`inline-flex flex-1 items-center justify-center gap-1 rounded-xs transition-colors duration-100 ${
@@ -55,7 +52,7 @@ export function ThemeModeControl({ compact = false, className = "" }: ThemeModeC
             }`}
           >
             <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-            {!compact && <span>{label}</span>}
+            {!compact && <span>{item.label}</span>}
           </button>
         );
       })}

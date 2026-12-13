@@ -1,15 +1,15 @@
 "use client";
 
-import { Check, Globe, Monitor, Moon, Sun } from "lucide-react";
-import { SUPPORTED_LOCALES, useLocale } from "@/lib/i18n";
+import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { formatMessage, useLocale } from "@/lib/i18n";
 import { useRovonSettings, type ThemeMode } from "@/lib/settings";
 import { useResolvedTheme } from "@/lib/theme";
 
 export function SettingsAppearanceSection() {
-  const { locale, setLocale } = useLocale();
+  const { messages } = useLocale();
   const { settings, setThemeMode, setDefaultTelemetryExpanded } = useRovonSettings();
   const resolvedTheme = useResolvedTheme();
-  const isJa = locale === "ja";
+  const a = messages.settings.appearance;
 
   const themeOptions: ReadonlyArray<{
     mode: ThemeMode;
@@ -19,25 +19,26 @@ export function SettingsAppearanceSection() {
   }> = [
     {
       mode: "system",
-      title: isJa ? "システムと同期" : "Sync with system",
-      desc: isJa ? "OS の外観設定に自動追従します。" : "Match your operating system appearance.",
+      title: a.themeSystemTitle,
+      desc: a.themeSystemDesc,
       icon: Monitor,
     },
     {
       mode: "light",
-      title: isJa ? "ライト" : "Light",
-      desc: isJa ? "高コントラストな白ベースの標準テーマ。" : "High-contrast crisp light workspace.",
+      title: a.themeLightTitle,
+      desc: a.themeLightDesc,
       icon: Sun,
     },
     {
       mode: "dark",
-      title: isJa ? "ダーク" : "Dark",
-      desc: isJa
-        ? "暗所や長時間レビュー向けの高コントラストなダーク配色。"
-        : "High-contrast dark palette tuned for extended curation sessions.",
+      title: a.themeDarkTitle,
+      desc: a.themeDarkDesc,
       icon: Moon,
     },
   ];
+
+  const resolvedThemeLabel =
+    resolvedTheme === "dark" ? messages.common.themeDark : messages.common.themeLight;
 
   const renderWireframePreview = (mode: ThemeMode) => {
     if (mode === "system") {
@@ -94,21 +95,15 @@ export function SettingsAppearanceSection() {
         <div className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-              {isJa ? "テーマモード" : "Theme mode"}
+              {a.themeModeTitle}
             </h2>
             {settings.themeMode === "system" && (
               <span className="font-mono text-xs text-neutral-500 dark:text-neutral-400">
-                {isJa
-                  ? `現在のシステム適用: ${resolvedTheme === "dark" ? "ダーク" : "ライト"}`
-                  : `System active: ${resolvedTheme === "dark" ? "Dark" : "Light"}`}
+                {formatMessage(a.systemActive, { theme: resolvedThemeLabel })}
               </span>
             )}
           </div>
-          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            {isJa
-              ? "Rovon の表示テーマを選択します。設定はブラウザに保存され、全画面へ即座に反映されます。"
-              : "Choose how Rovon looks. Preference is saved in your browser and applied immediately."}
-          </p>
+          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{a.themeModeDesc}</p>
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -157,20 +152,14 @@ export function SettingsAppearanceSection() {
       <section className="space-y-4">
         <div className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
           <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-            {isJa ? "密度・レイアウト" : "Density & Layout"}
+            {a.densityTitle}
           </h2>
-          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            {isJa
-              ? "キュレーションスタジオを開いた際の初期レイアウトを設定します。"
-              : "Configure default panel layout when opening Curation Studio."}
-          </p>
+          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{a.densityDesc}</p>
         </div>
 
         <div className="space-y-3">
           <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-            {isJa
-              ? "タイムライン波形グラフの初期状態"
-              : "Initial state of timeline telemetry graph"}
+            {a.telemetryInitialLabel}
           </div>
           <div className="grid max-w-xl grid-cols-1 gap-3 sm:grid-cols-2">
             <button
@@ -184,7 +173,7 @@ export function SettingsAppearanceSection() {
             >
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-neutral-950 dark:text-neutral-50">
-                  {isJa ? "展開（デフォルト表示）" : "Expanded"}
+                  {a.expandedTitle}
                 </span>
                 {settings.defaultTelemetryExpanded && (
                   <Check
@@ -194,9 +183,7 @@ export function SettingsAppearanceSection() {
                 )}
               </div>
               <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
-                {isJa
-                  ? "スタジオを開いた直後から状態・アクション波形グラフを表示します。"
-                  : "Show state and action telemetry waveforms immediately on open."}
+                {a.expandedDesc}
               </p>
             </button>
 
@@ -211,7 +198,7 @@ export function SettingsAppearanceSection() {
             >
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-neutral-950 dark:text-neutral-50">
-                  {isJa ? "折りたたみ（映像優先）" : "Collapsed (video focus)"}
+                  {a.collapsedTitle}
                 </span>
                 {!settings.defaultTelemetryExpanded && (
                   <Check
@@ -221,42 +208,10 @@ export function SettingsAppearanceSection() {
                 )}
               </div>
               <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
-                {isJa
-                  ? "波形グラフを閉じた状態で開き、カメラ映像領域を最大化します。"
-                  : "Start with telemetry collapsed to maximize camera viewport height."}
+                {a.collapsedDesc}
               </p>
             </button>
           </div>
-        </div>
-      </section>
-
-      {/* Interface language */}
-      <section className="space-y-4">
-        <div className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
-          <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-            {isJa ? "表示言語" : "Language"}
-          </h2>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Globe className="h-4 w-4 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
-          {SUPPORTED_LOCALES.map((item) => {
-            const active = locale === item.code;
-            return (
-              <button
-                key={item.code}
-                type="button"
-                onClick={() => setLocale(item.code)}
-                className={`h-9 rounded border px-4 text-sm font-semibold transition-colors duration-100 ${
-                  active
-                    ? "border-[#0a4c95] bg-[#0a4c95] text-white dark:border-blue-600 dark:bg-blue-600"
-                    : "border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
         </div>
       </section>
     </div>
