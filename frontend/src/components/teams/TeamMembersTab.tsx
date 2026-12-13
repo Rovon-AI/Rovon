@@ -19,7 +19,7 @@ import { Input } from "@/components/ui/input";
 import { MemberPermissionDrawer } from "@/components/teams/MemberPermissionDrawer";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { ASSIGNABLE_ROLES, formatIsoDate } from "@/components/teams/teamPermissions";
-import { useLocale } from "@/lib/i18n";
+import { formatMessage, useLocale } from "@/lib/i18n";
 import type {
   AssignableTeamRole,
   OverridablePermissionKey,
@@ -50,8 +50,9 @@ export function TeamMembersTab({
   onUpdateMember,
   onRemoveMember,
 }: TeamMembersTabProps) {
-  const { locale, messages } = useLocale();
+  const { messages } = useLocale();
   const t = messages.team;
+  const tm = messages.teamsPage.members;
 
   const [usernameInput, setUsernameInput] = useState("");
   const [roleInput, setRoleInput] = useState<AssignableTeamRole>("editor");
@@ -105,26 +106,18 @@ export function TeamMembersTab({
             <div>
               <h2 className="text-base font-bold text-neutral-950 dark:text-neutral-50">{t.addMemberTitle}</h2>
               <p className="mt-0.5 text-sm text-neutral-600 dark:text-neutral-400">
-                {locale === "ja"
-                  ? "既存の Rovon ユーザー名を指定してチームへ追加します。"
-                  : "Add an existing Rovon user directly by username."}
+                {tm.addSubtitle}
               </p>
             </div>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={() =>
-                setInviteNotice(
-                  locale === "ja"
-                    ? "招待リンク発行 API は次期フェーズで実装予定です。現在は左のフォームからユーザー名で直接追加できます。"
-                    : "Invite link generation API is planned for a follow-up phase. Add existing users directly by username for now.",
-                )
-              }
+              onClick={() => setInviteNotice(tm.inviteNotice)}
               className="h-9 gap-1.5 rounded border-neutral-300 bg-white px-3.5 text-sm font-medium text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-800"
             >
               <Link2 className="h-4 w-4 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
-              <span>{locale === "ja" ? "招待リンクを発行" : "Issue Invite Link"}</span>
+              <span>{tm.issueInviteButton}</span>
               <UnimplementedBadge compact />
             </Button>
           </div>
@@ -178,18 +171,10 @@ export function TeamMembersTab({
         <table className="w-full border-collapse text-left text-sm">
           <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold tracking-wider text-neutral-600 uppercase dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
             <tr>
-              <th className="px-5 py-3">
-                {locale === "ja" ? "ユーザー" : "User"}
-              </th>
-              <th className="px-4 py-3">
-                {locale === "ja" ? "ロール" : "Role"}
-              </th>
-              <th className="px-4 py-3">
-                {locale === "ja" ? "参加日" : "Joined"}
-              </th>
-              <th className="px-5 py-3 text-right">
-                {locale === "ja" ? "操作" : "Actions"}
-              </th>
+              <th className="px-5 py-3">{tm.colUser}</th>
+              <th className="px-4 py-3">{tm.colRole}</th>
+              <th className="px-4 py-3">{tm.colJoined}</th>
+              <th className="px-5 py-3 text-right">{tm.colActions}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
@@ -211,7 +196,7 @@ export function TeamMembersTab({
                           variant="outline"
                           className="h-5 rounded border-neutral-300 bg-neutral-50 px-1.5 text-[11px] font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
                         >
-                          {locale === "ja" ? "あなた" : "You"}
+                          {tm.youBadge}
                         </Badge>
                       )}
                     </div>
@@ -255,7 +240,7 @@ export function TeamMembersTab({
 
                       {overrideCount > 0 && (
                         <span className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-neutral-600 tabular-nums dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-                          +{overrideCount} {locale === "ja" ? "上書き" : "overrides"}
+                          +{overrideCount} {tm.overridesSuffix}
                         </span>
                       )}
                     </div>
@@ -275,7 +260,7 @@ export function TeamMembersTab({
                         className="h-8 gap-1.5 rounded border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-800"
                       >
                         <SlidersHorizontal className="h-3.5 w-3.5 text-neutral-600 dark:text-neutral-400" strokeWidth={1.75} />
-                        <span>{locale === "ja" ? "権限詳細" : "Permissions"}</span>
+                        <span>{tm.permissionsButton}</span>
                       </Button>
 
                       {canEditRow && !isSelf && (
@@ -296,13 +281,13 @@ export function TeamMembersTab({
                           </AlertDialogTrigger>
                           <AlertDialogContent>
                             <AlertDialogHeader>
-                              <AlertDialogTitle>
-                                {locale === "ja" ? "メンバーを削除しますか？" : "Remove member?"}
-                              </AlertDialogTitle>
+                              <AlertDialogTitle>{tm.removeConfirmTitle}</AlertDialogTitle>
                               <AlertDialogDescription>
-                                {locale === "ja"
-                                  ? `${member.display_name} (@${member.username}) を「${team.name}」から削除します。削除後、このチームのデータセットにはアクセスできなくなります。`
-                                  : `Remove ${member.display_name} (@${member.username}) from ${team.name}? They will immediately lose access to datasets in this team.`}
+                                {formatMessage(tm.removeConfirmBody, {
+                                  displayName: member.display_name,
+                                  username: member.username,
+                                  teamName: team.name,
+                                })}
                               </AlertDialogDescription>
                             </AlertDialogHeader>
                             <AlertDialogFooter>
