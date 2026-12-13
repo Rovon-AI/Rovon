@@ -14,7 +14,7 @@ from unittest.mock import patch
 from sqlalchemy import delete, select
 
 from rovon_server.auth import reset_rate_limiters
-from rovon_server.database import Dataset, EditOperation, Team, TeamMember, User
+from rovon_server.database import Dataset, EditOperation, TeamMember, User
 from rovon_server.export_jobs import export_job_manager
 from rovon_server.scanner import scan_datasets
 from rovon_server.team_cli import main as team_cli_main

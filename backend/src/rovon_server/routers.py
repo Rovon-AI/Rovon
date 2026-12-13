@@ -7,14 +7,14 @@ export rebuilding, and HTTP Range calculations live in dedicated service modules
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
-from contextlib import suppress
 import json
 import shutil
 import threading
+import uuid
+from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import TypeVar
-import uuid
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
@@ -45,7 +45,6 @@ from .editor import (
     EditValidationError,
     get_history_state,
     merge_episodes,
-    normalize_actor_id,
     redo_edit,
     reorder_episode_clips,
     reset_episode_trim,
@@ -58,11 +57,11 @@ from .editor import (
 from .export_jobs import ExportJobNotReadyError, export_job_manager
 from .exporter import ExportNotFoundError, ExportValidationError, export_dataset_zip
 from .importer import (
+    ZIP_UPLOAD_FILENAME,
     DatasetConflictError,
     ImportCancelledError,
     ImportValidationError,
     StagedDatasetImport,
-    ZIP_UPLOAD_FILENAME,
     create_import_staging_dir,
     index_staged_dataset_import,
     prepare_local_dataset_import,
@@ -96,16 +95,6 @@ from .models import (
 )
 from .realtime import SSE_HEARTBEAT_INTERVAL_S, dataset_event_hub
 from .scanner import scan_datasets
-from .teams import (
-    TeamConflictError,
-    TeamNotFoundError,
-    TeamPermissionError,
-    TeamValidationError,
-    delete_dataset,
-    move_dataset_to_team,
-    resolve_import_target_team,
-)
-from .team_router import _raise_team_http_error
 from .services import (
     DEFAULT_EPISODE_PAGE_LIMIT,
     MAX_EPISODE_PAGE_LIMIT,
@@ -123,6 +112,16 @@ from .services import (
     resolve_episode_first_frame_target,
     resolve_episode_video_path,
     set_episode_deleted,
+)
+from .team_router import _raise_team_http_error
+from .teams import (
+    TeamConflictError,
+    TeamNotFoundError,
+    TeamPermissionError,
+    TeamValidationError,
+    delete_dataset,
+    move_dataset_to_team,
+    resolve_import_target_team,
 )
 from .telemetry_blocks import (
     TelemetryBlockError,

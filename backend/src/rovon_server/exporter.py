@@ -178,7 +178,6 @@ def validate_exportable_dataset(
         if ds is None:
             raise ExportNotFoundError(f"Dataset '{dataset_id}' not found.")
         root_path = str(ds.root_path)
-        dataset_name = str(ds.name or ds.id)
         active_ids = list(
             db.scalars(
                 select(CuratedEpisode.id)

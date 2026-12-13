@@ -143,9 +143,15 @@ interface TeamRecord {
 }
 
 interface DatasetEpisodeState {
-  detail: EpisodeDetail;
-  undoStack: Array<{ taskSummary: string; label: string }>;
+  episodes: EpisodeDetail[];
+  undoStack: Array<{ episodes: EpisodeDetail[]; label: string }>;
 }
+
+const cloneEpisodeDetail = (detail: EpisodeDetail): EpisodeDetail =>
+  JSON.parse(JSON.stringify(detail)) as EpisodeDetail;
+
+const cloneEpisodes = (episodes: EpisodeDetail[]): EpisodeDetail[] =>
+  episodes.map(cloneEpisodeDetail);
 
 export interface MockApiOptions {
   initialUser?: "alice01" | "bob01" | null;
@@ -159,7 +165,12 @@ export interface MockApiOptions {
  * a shared PostgreSQL database or encoding MP4 fixtures on every run.
  */
 export async function installMockRovonApi(page: Page, options: MockApiOptions = {}) {
-  let activeUsername: "alice01" | "bob01" | null =
+  const users: AuthUser[] = [MOCK_USERS.alice01, MOCK_USERS.bob01];
+  const passwords = new Map<string, string>([
+    ["alice01", "TestPass123"],
+    ["bob01", "TestPass123"],
+  ]);
+  let activeUsername: string | null =
     options.initialUser === undefined ? "alice01" : options.initialUser;
 
   const authConfig: AuthConfig = {
@@ -396,27 +407,28 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
     [
       "ds-so101",
       {
-        detail: makeEpisodeDetail(datasets[0], "Pick up the red cube"),
+        episodes: [makeEpisodeDetail(datasets[0], "Pick up the red cube")],
         undoStack: [],
       },
     ],
     [
       "ds-lekiwi",
       {
-        detail: makeEpisodeDetail(datasets[1], "Navigate to the kitchen table"),
+        episodes: [makeEpisodeDetail(datasets[1], "Navigate to the kitchen table")],
         undoStack: [],
       },
     ],
     [
       "ds-shared",
       {
-        detail: makeEpisodeDetail(datasets[2], "Evaluate shared grasping policy"),
+        episodes: [makeEpisodeDetail(datasets[2], "Evaluate shared grasping policy")],
         undoStack: [],
       },
     ],
   ]);
 
-  const currentUser = (): AuthUser | null => (activeUsername ? MOCK_USERS[activeUsername] : null);
+  const currentUser = (): AuthUser | null =>
+    activeUsername ? (users.find((u) => u.username === activeUsername) ?? null) : null;
 
   const currentSession = (): AuthSession | null => {
     const user = currentUser();
@@ -486,7 +498,9 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
   const buildPageResponse = (dataset: DatasetSummary): PaginatedDatasetEpisodesResponse => {
     const epState = episodeStateByDataset.get(dataset.id)!;
     const history = buildHistory(epState);
-    const detail: EpisodeDetail = { ...epState.detail, history };
+    const episodesWithHistory = epState.episodes.map((ep) => ({ ...ep, history }));
+    const firstActive = episodesWithHistory.find((ep) => !ep.is_deleted) ?? episodesWithHistory[0];
+    const deletedCount = episodesWithHistory.filter((ep) => ep.is_deleted).length;
     return {
       dataset_id: dataset.id,
       robot_type: dataset.robot_type,
@@ -496,16 +510,34 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
       state_info: dataset.state_info,
       action_info: dataset.action_info,
       history,
-      total_count: 1,
-      active_count: 1,
-      deleted_count: 0,
+      total_count: episodesWithHistory.length,
+      active_count: episodesWithHistory.length - deletedCount,
+      deleted_count: deletedCount,
       offset: 0,
       limit: 200,
       has_more: false,
       next_cursor: null,
-      episodes: [toEpisodeSummary(detail)],
-      initial_episode_detail: detail,
+      episodes: episodesWithHistory.map(toEpisodeSummary),
+      initial_episode_detail: firstActive ?? null,
     };
+  };
+
+  const renumberEpisodes = (episodes: EpisodeDetail[]) =>
+    episodes.map((ep, idx) => ({
+      ...ep,
+      display_order: idx,
+      episode_index: idx,
+      sort_key: String(idx + 1).padStart(6, "0"),
+    }));
+
+  const findEpisodeLocation = (epId: string) => {
+    for (const [datasetId, state] of episodeStateByDataset.entries()) {
+      const idx = state.episodes.findIndex((ep) => ep.id === epId);
+      if (idx >= 0) {
+        return { datasetId, state, index: idx, episode: state.episodes[idx] };
+      }
+    }
+    return null;
   };
 
   const fulfillJson = (route: Route, body: unknown, status = 200) =>
@@ -533,10 +565,47 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
       return fulfillJson(route, session);
     }
 
+    if (pathname === "/api/auth/register" && method === "POST") {
+      const body = request.postDataJSON() as {
+        username?: string;
+        password?: string;
+        display_name?: string | null;
+      };
+      const username = (body.username ?? "").trim();
+      const password = body.password ?? "";
+      if (users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
+        return fulfillJson(route, { detail: "Username is already taken." }, 409);
+      }
+      const newUser: AuthUser = {
+        id: `user-${username}`,
+        username,
+        display_name: body.display_name?.trim() || username,
+        role: "user",
+        is_dev_account: false,
+        created_at: new Date().toISOString(),
+        last_login_at: new Date().toISOString(),
+      };
+      users.push(newUser);
+      passwords.set(username, password);
+      teams.push({
+        id: `team-personal-${username}`,
+        slug: `personal-${username}`,
+        name: `${newUser.display_name} Personal`,
+        is_personal: true,
+        is_default: false,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        members: [makeMember(newUser, "owner")],
+      });
+      activeUsername = username;
+      return fulfillJson(route, currentSession(), 201);
+    }
+
     if (pathname === "/api/auth/login" && method === "POST") {
       const body = request.postDataJSON() as { username?: string; password?: string };
-      const key = (body.username ?? "").trim() as "alice01" | "bob01";
-      if ((key === "alice01" || key === "bob01") && body.password === "TestPass123") {
+      const key = (body.username ?? "").trim();
+      const expectedPw = passwords.get(key);
+      if (expectedPw && body.password === expectedPw) {
         activeUsername = key;
         return fulfillJson(route, currentSession());
       }
@@ -583,6 +652,11 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
         ? datasets.filter((ds) => ds.team_id === personalTeam.id).length
         : 0;
       const deletedUsername = session.user.username;
+      const userIdx = users.findIndex((u) => u.id === session.user.id);
+      if (userIdx >= 0) {
+        users.splice(userIdx, 1);
+      }
+      passwords.delete(deletedUsername);
       activeUsername = null;
       return fulfillJson(route, {
         ok: true,
@@ -604,7 +678,7 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
       return fulfillJson(route, list);
     }
 
-    // Team detail
+    // Team detail & deletion
     const teamDetailMatch = /^\/api\/teams\/([^/]+)$/.exec(pathname);
     if (teamDetailMatch && method === "GET") {
       const teamId = decodeURIComponent(teamDetailMatch[1]);
@@ -618,6 +692,19 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
         members: record.members,
       };
       return fulfillJson(route, payload);
+    }
+    if (teamDetailMatch && method === "DELETE") {
+      const teamId = decodeURIComponent(teamDetailMatch[1]);
+      const idx = teams.findIndex((t) => t.id === teamId);
+      if (idx < 0) {
+        return fulfillJson(route, { detail: "Team not found." }, 404);
+      }
+      const record = teams[idx];
+      if (record.is_personal || record.is_default) {
+        return fulfillJson(route, { detail: "System teams cannot be deleted." }, 400);
+      }
+      teams.splice(idx, 1);
+      return fulfillJson(route, { ok: true, deleted_team_id: teamId, team_name: record.name });
     }
 
     // Add team member
@@ -723,33 +810,265 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
     const taskMatch = /^\/api\/episodes\/([^/]+)\/task$/.exec(pathname);
     if (taskMatch && method === "PATCH") {
       const epId = decodeURIComponent(taskMatch[1]);
-      const entry = Array.from(episodeStateByDataset.values()).find((s) => s.detail.id === epId);
-      if (!entry) {
+      const loc = findEpisodeLocation(epId);
+      if (!loc) {
         return fulfillJson(route, { detail: "Episode not found." }, 404);
       }
       const body = request.postDataJSON() as { task_text: string };
       const nextTask = body.task_text.trim();
-      entry.undoStack.push({
-        taskSummary: entry.detail.task_summary,
+      loc.state.undoStack.push({
+        episodes: cloneEpisodes(loc.state.episodes),
         label: "Update task",
       });
-      entry.detail = {
-        ...entry.detail,
-        version: (entry.detail.version ?? 1) + 1,
+      loc.state.episodes[loc.index] = {
+        ...loc.episode,
+        version: (loc.episode.version ?? 1) + 1,
         tasks: [nextTask],
         task_summary: nextTask,
       };
-      const history = buildHistory(entry);
-      const detail = { ...entry.detail, history };
+      const history = buildHistory(loc.state);
+      const detail = { ...loc.state.episodes[loc.index], history };
       const result: EditMutationResult = {
-        dataset_id: entry.detail.dataset_id,
+        dataset_id: loc.datasetId,
         action_label: "Update task",
-        affected_episode_ids: [entry.detail.id],
-        selected_episode_id: entry.detail.id,
+        affected_episode_ids: [detail.id],
+        selected_episode_id: detail.id,
         history,
         episode_detail: detail,
       };
       return fulfillJson(route, result);
+    }
+
+    // Episode soft delete & restore
+    const epRestoreMatch = /^\/api\/episodes\/([^/]+)\/restore$/.exec(pathname);
+    if (epRestoreMatch && method === "POST") {
+      const epId = decodeURIComponent(epRestoreMatch[1]);
+      const loc = findEpisodeLocation(epId);
+      if (!loc) {
+        return fulfillJson(route, { detail: "Episode not found." }, 404);
+      }
+      loc.state.undoStack.push({
+        episodes: cloneEpisodes(loc.state.episodes),
+        label: "Restore episode",
+      });
+      loc.state.episodes[loc.index] = {
+        ...loc.episode,
+        version: (loc.episode.version ?? 1) + 1,
+        is_deleted: false,
+      };
+      const updated = loc.state.episodes[loc.index];
+      return fulfillJson(route, {
+        id: updated.id,
+        dataset_id: loc.datasetId,
+        episode_index: updated.episode_index,
+        version: updated.version,
+        is_deleted: false,
+        history: buildHistory(loc.state),
+      });
+    }
+
+    const epDeleteMatch = /^\/api\/episodes\/([^/]+)$/.exec(pathname);
+    if (epDeleteMatch && method === "DELETE") {
+      const epId = decodeURIComponent(epDeleteMatch[1]);
+      const loc = findEpisodeLocation(epId);
+      if (!loc) {
+        return fulfillJson(route, { detail: "Episode not found." }, 404);
+      }
+      loc.state.undoStack.push({
+        episodes: cloneEpisodes(loc.state.episodes),
+        label: "Delete episode",
+      });
+      loc.state.episodes[loc.index] = {
+        ...loc.episode,
+        version: (loc.episode.version ?? 1) + 1,
+        is_deleted: true,
+      };
+      const updated = loc.state.episodes[loc.index];
+      return fulfillJson(route, {
+        id: updated.id,
+        dataset_id: loc.datasetId,
+        episode_index: updated.episode_index,
+        version: updated.version,
+        is_deleted: true,
+        history: buildHistory(loc.state),
+      });
+    }
+
+    // Episode trim & trim reset
+    const epTrimMatch = /^\/api\/episodes\/([^/]+)\/trim$/.exec(pathname);
+    if (epTrimMatch && method === "PATCH") {
+      const epId = decodeURIComponent(epTrimMatch[1]);
+      const loc = findEpisodeLocation(epId);
+      if (!loc) {
+        return fulfillJson(route, { detail: "Episode not found." }, 404);
+      }
+      const body = request.postDataJSON() as { start_frame: number; end_frame: number };
+      const startFrame = Math.max(0, Math.trunc(body.start_frame));
+      const endFrame = Math.max(startFrame, Math.trunc(body.end_frame));
+      const nextLength = endFrame - startFrame + 1;
+      loc.state.undoStack.push({
+        episodes: cloneEpisodes(loc.state.episodes),
+        label: "Trim episode",
+      });
+      const updatedClips = loc.episode.clips.map((c, cIdx) =>
+        cIdx === 0
+          ? {
+              ...c,
+              start_frame: startFrame,
+              end_frame: endFrame,
+              frame_count: nextLength,
+              timeline_start_frame: 0,
+              timeline_end_frame: nextLength - 1,
+            }
+          : c,
+      );
+      loc.state.episodes[loc.index] = {
+        ...loc.episode,
+        version: (loc.episode.version ?? 1) + 1,
+        length: nextLength,
+        duration_s: nextLength / loc.episode.fps,
+        is_trimmed: true,
+        clips: updatedClips,
+      };
+      const history = buildHistory(loc.state);
+      const detail = { ...loc.state.episodes[loc.index], history };
+      return fulfillJson(route, {
+        dataset_id: loc.datasetId,
+        action_label: "Trim episode",
+        affected_episode_ids: [detail.id],
+        selected_episode_id: detail.id,
+        history,
+        episode_detail: detail,
+      });
+    }
+
+    // Episode split
+    const epSplitMatch = /^\/api\/episodes\/([^/]+)\/split$/.exec(pathname);
+    if (epSplitMatch && method === "POST") {
+      const epId = decodeURIComponent(epSplitMatch[1]);
+      const loc = findEpisodeLocation(epId);
+      if (!loc) {
+        return fulfillJson(route, { detail: "Episode not found." }, 404);
+      }
+      const body = request.postDataJSON() as { split_at_frame: number };
+      const splitAt = Math.trunc(body.split_at_frame);
+      if (splitAt <= 0 || splitAt >= loc.episode.length) {
+        return fulfillJson(route, { detail: "Invalid split frame." }, 400);
+      }
+      loc.state.undoStack.push({
+        episodes: cloneEpisodes(loc.state.episodes),
+        label: "Split episode",
+      });
+      const orig = loc.episode;
+      const baseClip = orig.clips[0];
+      const firstHalf: EpisodeDetail = {
+        ...cloneEpisodeDetail(orig),
+        version: (orig.version ?? 1) + 1,
+        length: splitAt,
+        duration_s: splitAt / orig.fps,
+        clips: [
+          {
+            ...baseClip,
+            clip_index: 0,
+            start_frame: baseClip.start_frame,
+            end_frame: baseClip.start_frame + splitAt - 1,
+            frame_count: splitAt,
+            timeline_start_frame: 0,
+            timeline_end_frame: splitAt - 1,
+          },
+        ],
+      };
+      const secondLength = orig.length - splitAt;
+      const secondHalf: EpisodeDetail = {
+        ...cloneEpisodeDetail(orig),
+        id: `${orig.id}-split-${loc.state.undoStack.length}`,
+        version: 1,
+        length: secondLength,
+        duration_s: secondLength / orig.fps,
+        clips: [
+          {
+            ...baseClip,
+            clip_index: 0,
+            start_frame: baseClip.start_frame + splitAt,
+            end_frame: baseClip.end_frame,
+            frame_count: secondLength,
+            timeline_start_frame: 0,
+            timeline_end_frame: secondLength - 1,
+          },
+        ],
+      };
+      const nextList = [...loc.state.episodes];
+      nextList.splice(loc.index, 1, firstHalf, secondHalf);
+      loc.state.episodes = renumberEpisodes(nextList);
+      const history = buildHistory(loc.state);
+      const selected = loc.state.episodes[loc.index];
+      return fulfillJson(route, {
+        dataset_id: loc.datasetId,
+        action_label: "Split episode",
+        affected_episode_ids: [firstHalf.id, secondHalf.id],
+        selected_episode_id: selected.id,
+        history,
+        episode_detail: { ...selected, history },
+      });
+    }
+
+    // Episodes merge
+    const mergeMatch = /^\/api\/datasets\/([^/]+)\/episodes\/merge$/.exec(pathname);
+    if (mergeMatch && method === "POST") {
+      const datasetId = decodeURIComponent(mergeMatch[1]);
+      const state = episodeStateByDataset.get(datasetId);
+      if (!state) {
+        return fulfillJson(route, { detail: "Dataset not found." }, 404);
+      }
+      const body = request.postDataJSON() as { episode_ids: string[] };
+      const targetIds = body.episode_ids ?? [];
+      const toMerge = targetIds
+        .map((id) => state.episodes.find((ep) => ep.id === id))
+        .filter((ep): ep is EpisodeDetail => Boolean(ep));
+      if (toMerge.length < 2) {
+        return fulfillJson(route, { detail: "Select at least 2 episodes to merge." }, 400);
+      }
+      state.undoStack.push({
+        episodes: cloneEpisodes(state.episodes),
+        label: "Merge episodes",
+      });
+      let cursorFrame = 0;
+      const mergedClips = toMerge.flatMap((ep) =>
+        ep.clips.map((c) => {
+          const next = {
+            ...c,
+            timeline_start_frame: cursorFrame,
+            timeline_end_frame: cursorFrame + c.frame_count - 1,
+          };
+          cursorFrame += c.frame_count;
+          return next;
+        }),
+      ).map((c, idx) => ({ ...c, clip_index: idx }));
+      const base = cloneEpisodeDetail(toMerge[0]);
+      const mergedEp: EpisodeDetail = {
+        ...base,
+        version: (base.version ?? 1) + 1,
+        length: cursorFrame,
+        duration_s: cursorFrame / base.fps,
+        is_merged: true,
+        clips: mergedClips,
+        clip_boundaries: mergedClips.map((c) => c.timeline_start_frame),
+      };
+      const firstIdx = state.episodes.findIndex((ep) => ep.id === targetIds[0]);
+      const targetSet = new Set(targetIds);
+      const remaining = state.episodes.filter((ep) => !targetSet.has(ep.id));
+      remaining.splice(Math.max(0, firstIdx), 0, mergedEp);
+      state.episodes = renumberEpisodes(remaining);
+      const history = buildHistory(state);
+      const selected = state.episodes.find((ep) => ep.id === mergedEp.id)!;
+      return fulfillJson(route, {
+        dataset_id: datasetId,
+        action_label: "Merge episodes",
+        affected_episode_ids: [selected.id],
+        selected_episode_id: selected.id,
+        history,
+        episode_detail: { ...selected, history },
+      });
     }
 
     // Undo edit
@@ -761,19 +1080,15 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
         return fulfillJson(route, { detail: "Nothing to undo." }, 400);
       }
       const prev = entry.undoStack.pop()!;
-      entry.detail = {
-        ...entry.detail,
-        version: (entry.detail.version ?? 1) + 1,
-        tasks: [prev.taskSummary],
-        task_summary: prev.taskSummary,
-      };
+      entry.episodes = cloneEpisodes(prev.episodes);
       const history = buildHistory(entry);
-      const detail = { ...entry.detail, history };
+      const firstEp = entry.episodes[0];
+      const detail = firstEp ? { ...firstEp, history } : null;
       const result: EditMutationResult = {
         dataset_id: datasetId,
         action_label: "Undo",
-        affected_episode_ids: [entry.detail.id],
-        selected_episode_id: entry.detail.id,
+        affected_episode_ids: firstEp ? [firstEp.id] : [],
+        selected_episode_id: firstEp ? firstEp.id : null,
         history,
         episode_detail: detail,
       };
@@ -784,11 +1099,11 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
     const epDetailMatch = /^\/api\/episodes\/([^/]+)$/.exec(pathname);
     if (epDetailMatch && method === "GET") {
       const epId = decodeURIComponent(epDetailMatch[1]);
-      const entry = Array.from(episodeStateByDataset.values()).find((s) => s.detail.id === epId);
-      if (!entry) {
+      const loc = findEpisodeLocation(epId);
+      if (!loc) {
         return fulfillJson(route, { detail: "Episode not found." }, 404);
       }
-      return fulfillJson(route, { ...entry.detail, history: buildHistory(entry) });
+      return fulfillJson(route, { ...loc.episode, history: buildHistory(loc.state) });
     }
 
     // Episode telemetry

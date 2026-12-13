@@ -28,7 +28,6 @@ import { useLocale } from "@/lib/i18n";
 import type {
   AssignableTeamRole,
   DatasetSummary,
-  OverridablePermissionKey,
   TeamDetailResponse,
 } from "@/types/rovon";
 

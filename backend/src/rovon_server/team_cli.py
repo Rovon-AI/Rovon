@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
 import sys
+from collections.abc import Sequence
 
 from .database import get_session, init_db
 from .teams import TeamNotFoundError, TeamValidationError, assign_default_team_owner
