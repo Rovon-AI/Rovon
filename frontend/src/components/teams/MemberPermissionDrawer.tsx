@@ -1,5 +1,6 @@
 import { Loader2, Shield, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { UserAvatar } from "@/components/UserAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -140,17 +141,32 @@ export function MemberPermissionDrawer({
                 {td.title}
               </h2>
             </div>
-            <div className="mt-1.5 flex items-center gap-2">
-              <span className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                {member.display_name}
-              </span>
-              <span className="font-mono text-xs text-neutral-500 dark:text-neutral-400">@{member.username}</span>
-              <Badge
-                variant="outline"
-                className="rounded border-neutral-300 bg-neutral-50 px-2 py-0.5 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
-              >
-                {roleLabel(member.role)}
-              </Badge>
+            <div className="mt-2 flex items-center gap-2.5">
+              <UserAvatar
+                displayName={member.display_name}
+                username={member.username}
+                avatarUrl={member.avatar_url}
+                size="sm"
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                    {member.display_name}
+                  </span>
+                  <span className="font-mono text-xs text-neutral-500 dark:text-neutral-400">@{member.username}</span>
+                  <Badge
+                    variant="outline"
+                    className="rounded border-neutral-300 bg-neutral-50 px-2 py-0.5 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+                  >
+                    {roleLabel(member.role)}
+                  </Badge>
+                </div>
+                {member.email && (
+                  <p className="truncate text-xs text-neutral-500 dark:text-neutral-400">
+                    {member.email}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
 

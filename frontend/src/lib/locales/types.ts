@@ -341,11 +341,34 @@ export interface AppMessages {
       displayNameHint: string;
       emailLabel: string;
       emailHint: string;
+      showEmailToTeamLabel: string;
+      showEmailToTeamHint: string;
       submitButton: string;
+      savingButton: string;
+      savedSuccess: string;
+      displayNameRequiredError: string;
       avatarLabel: string;
+      avatarHint: string;
       changeAvatarButton: string;
-      updateNotice: string;
-      avatarNotice: string;
+      removeAvatarButton: string;
+      avatarSavedSuccess: string;
+      avatarRemovedSuccess: string;
+      invalidFileTypeError: string;
+      fileTooLargeError: string;
+      cropDialog: {
+        title: string;
+        description: string;
+        previewAlt: string;
+        zoomSliderLabel: string;
+        zoomInLabel: string;
+        zoomOutLabel: string;
+        resetButton: string;
+        cancelButton: string;
+        saveButton: string;
+        savingButton: string;
+        loadError: string;
+        exportError: string;
+      };
     };
     account: {
       changeUsernameTitle: string;

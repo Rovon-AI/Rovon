@@ -53,10 +53,10 @@ echo "[fullstack-e2e] Starting single-process FastAPI server (API + static SPA) 
     ROVON_DATASETS_DIR="${DATASETS_DIR}" \
     ROVON_LOCAL_IMPORT_ROOTS="${STAGING_DIR}" \
     ROVON_FRONTEND_DIST_DIR="${ROOT_DIR}/frontend/dist" \
-    ROVON_DEV_MODE="false" \
-    ROVON_SECURE_COOKIES="false" \
+    ROVON_DEV_AUTH_MODE="false" \
+    ROVON_COOKIE_SECURE="false" \
     ROVON_ALLOW_REGISTRATION="true" \
-    ROVON_AUTO_JOIN_DEFAULT_TEAM="false" \
+    ROVON_DEFAULT_TEAM_AUTO_JOIN="false" \
     uv run uvicorn rovon_server.main:app --host 127.0.0.1 --port "${SERVER_PORT}"
 ) >"${TMP_DIR}/server.log" 2>&1 &
 SERVER_PID=$!
@@ -80,7 +80,17 @@ if ! curl -fsS "${SERVER_URL}/health" >/dev/null 2>&1 || ! curl -fsS "${SERVER_U
 fi
 
 echo "[fullstack-e2e] Running Playwright full-stack tests against ${SERVER_URL}..."
+set +e
 FULLSTACK_IMPORT_SOURCE="${STAGING_DIR}/so101_sample" \
 PLAYWRIGHT_FULLSTACK_PORT="${SERVER_PORT}" \
 PLAYWRIGHT_FULLSTACK_BASE_URL="${SERVER_URL}" \
   npm --prefix "${ROOT_DIR}/frontend" run test:e2e:fullstack
+TEST_EXIT_CODE=$?
+set -e
+
+if [[ "${TEST_EXIT_CODE}" -ne 0 ]]; then
+  echo "[fullstack-e2e] Backend server log tail (last 100 lines):" >&2
+  tail -n 100 "${TMP_DIR}/server.log" >&2 || true
+fi
+
+exit "${TEST_EXIT_CODE}"

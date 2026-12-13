@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
-from .auth_router import auth_router
+from .auth_router import auth_router, user_router
 from .database import dispose_engine, init_db, load_env
 from .export_jobs import export_job_manager
 from .realtime import dataset_event_hub
@@ -103,6 +103,7 @@ def create_app() -> FastAPI:
     )
 
     application.include_router(auth_router)
+    application.include_router(user_router)
     application.include_router(team_router)
     application.include_router(router)
 
