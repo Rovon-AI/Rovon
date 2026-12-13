@@ -23,9 +23,9 @@ Thank you for your interest in contributing to **Rovon**! Issues and Pull Reques
 3. **Unidirectional Layer Dependencies**:
    - **Backend (`backend/src/rovon_server/`)**: API router boundary → domain/use-case modules → persistence/schema models. Keep routers thin and avoid holding DB sessions during heavy file or media I/O.
    - **Frontend (`frontend/src/`)**: UI components → state/sync stores/API clients → type definitions. Keep high-frequency playback synchronization decoupled from React component state to avoid full-tree re-renders.
-4. **SSR Safety & UI Consistency**:
+4. **UI Consistency & Safe Browser Storage Access**:
    - Use `@base-ui/react`-based `shadcn/ui` components and `lucide-react`. If you add a new component under `frontend/src/components/ui/`, list it in the Third-Party Components section of both `README.md` and `README.ja.md`.
-   - Avoid reading `localStorage` or `window` during initial React state initialization so SSR hydration matches the client render.
+   - Guard `window` and `localStorage` accesses so pure-logic tests running in Node (`vitest`) and restricted browser storage contexts remain safe.
 5. **Original Implementation & License Hygiene**:
    - All application logic and UI must be original implementations. Never copy, adapt, or port source code, UI layouts, CSS, configurations, or logic from similar external dataset viewer or annotation tools.
    - Only use standard open-source packages managed via `backend/pyproject.toml` and `frontend/package.json` or properly attributed UI primitives.
@@ -60,7 +60,7 @@ To run the Playwright smoke E2E suite (install Chromium once via `npx playwright
 cd frontend && npm run test:e2e
 ```
 
-To run the full-stack integration E2E suite against live PostgreSQL + FastAPI + Next.js (from the repository root):
+To run the full-stack integration E2E suite against live PostgreSQL + single-process FastAPI serving the built Vite SPA (from the repository root):
 
 ```bash
 bash scripts/run_fullstack_e2e.sh

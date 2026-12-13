@@ -1,5 +1,3 @@
-"use client";
-
 import { Switch } from "@/components/ui/switch";
 import { formatMessage, useLocale } from "@/lib/i18n";
 import {

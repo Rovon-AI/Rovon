@@ -43,6 +43,7 @@ from .order_key import generate_initial_keys
 
 DEFAULT_DATASETS_REL_PATH = Path("data") / "datasets"
 DEFAULT_CACHE_REL_PATH = Path("data") / ".rovon_cache"
+DEFAULT_FRONTEND_DIST_REL_PATH = Path("frontend") / "dist"
 
 _engine: Engine | None = None
 _engine_url: str | None = None
@@ -88,6 +89,11 @@ def get_datasets_dir() -> Path:
 def get_cache_dir() -> Path:
     """Return the runtime cache root directory for generated thumbnail sprites."""
     return _resolve_configured_path("ROVON_CACHE_DIR", DEFAULT_CACHE_REL_PATH)
+
+
+def get_frontend_dist_dir() -> Path:
+    """Return the built frontend dist directory served by FastAPI."""
+    return _resolve_configured_path("ROVON_FRONTEND_DIST_DIR", DEFAULT_FRONTEND_DIST_REL_PATH)
 
 
 def resolve_dataset_root(stored_root_path: str, datasets_dir: Path | None = None) -> Path:

@@ -1,5 +1,3 @@
-"use client";
-
 import {
   ArrowLeft,
   HelpCircle,
@@ -12,8 +10,8 @@ import {
   Undo2,
   User,
 } from "lucide-react";
-import Link from "next/link";
 import { memo } from "react";
+import { Link } from "react-router";
 import { ThemeModeControl } from "@/components/ThemeModeControl";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -133,7 +131,7 @@ function HeaderBarInner({
         </Button>
 
         <Link
-          href="/datasets"
+          to="/datasets"
           className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-zinc-600 transition-colors duration-100 hover:bg-zinc-100 hover:text-zinc-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
         >
           <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -145,7 +143,7 @@ function HeaderBarInner({
             <span className="hidden text-zinc-300 sm:inline dark:text-neutral-700">/</span>
             {teamId ? (
               <Link
-                href={`/teams/${encodeURIComponent(teamId)}`}
+                to={`/teams/${encodeURIComponent(teamId)}`}
                 className="hidden max-w-[140px] truncate rounded-md px-1 py-0.5 text-xs font-medium text-zinc-500 transition-colors duration-100 hover:bg-zinc-100 hover:text-zinc-900 sm:inline dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
               >
                 {teamName}
@@ -343,7 +341,7 @@ function HeaderBarInner({
 
             <div className="border-t border-zinc-100 pt-2 dark:border-neutral-800">
               <Link
-                href="/settings?section=playback"
+                to="/settings?section=playback"
                 className="block rounded px-2 py-1.5 text-center text-xs font-semibold text-[#0a4c95] transition-colors duration-100 hover:bg-neutral-100 dark:text-blue-400 dark:hover:bg-neutral-800"
               >
                 All settings...
@@ -431,7 +429,7 @@ function HeaderBarInner({
               )}
 
               <Link
-                href="/settings"
+                to="/settings"
                 className="flex h-8 w-full items-center justify-center gap-1.5 rounded border border-zinc-200 bg-white text-xs font-medium text-zinc-700 transition-colors duration-100 hover:bg-zinc-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
               >
                 <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />

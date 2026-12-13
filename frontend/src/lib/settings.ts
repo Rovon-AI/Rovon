@@ -1,8 +1,9 @@
-"use client";
-
 import { useCallback, useSyncExternalStore } from "react";
 
+import { SETTINGS_STORAGE_KEY } from "@/lib/themeInitScript";
 import type { PlaybackRate } from "@/types/rovon";
+
+export { SETTINGS_STORAGE_KEY };
 
 export type ThemeMode = "system" | "light" | "dark";
 
@@ -28,8 +29,6 @@ export const DEFAULT_ROVON_SETTINGS: RovonSettings = Object.freeze({
   defaultTelemetryExpanded: true,
   themeMode: "system",
 });
-
-export const SETTINGS_STORAGE_KEY = "rovon.workspace.settings.v1";
 
 const settingsListeners = new Set<() => void>();
 let cachedRawSettings: string | null | undefined;

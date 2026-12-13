@@ -1,32 +1,24 @@
-"use client";
-
 import { Loader2 } from "lucide-react";
-import { useParams, useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { useNavigate, useParams } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
 import { CurationStudio } from "@/components/CurationStudio";
 import { useLocale } from "@/lib/i18n";
 
 export default function DatasetStudioPage() {
   const params = useParams<{ datasetId: string }>();
-  const router = useRouter();
+  const navigate = useNavigate();
   const { messages } = useLocale();
   const { authStatus, authSession, logout, isLoggingOut } = useAppSession();
 
-  const rawDatasetId = params?.datasetId;
-  const datasetId =
-    typeof rawDatasetId === "string"
-      ? decodeURIComponent(rawDatasetId)
-      : Array.isArray(rawDatasetId) && rawDatasetId[0]
-        ? decodeURIComponent(rawDatasetId[0])
-        : "";
+  const datasetId = params.datasetId ?? "";
 
   useEffect(() => {
     if (authStatus === "unauthenticated") {
       const next = datasetId ? `/datasets/${encodeURIComponent(datasetId)}` : "/home";
-      router.replace(`/login?next=${encodeURIComponent(next)}`);
+      navigate(`/login?next=${encodeURIComponent(next)}`, { replace: true });
     }
-  }, [authStatus, datasetId, router]);
+  }, [authStatus, datasetId, navigate]);
 
   if (authStatus !== "authenticated" || !authSession) {
     return (

@@ -1,5 +1,3 @@
-"use client";
-
 import {
   ArrowLeft,
   Globe,
@@ -12,9 +10,8 @@ import {
   Shield,
   User,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
 import {
   SettingsSessionsSection,
@@ -58,19 +55,19 @@ function parseSectionParam(raw: string | null | undefined): SettingsSectionId {
   return "profile";
 }
 
-function SettingsPageContent() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
+export default function SettingsPage() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { messages } = useLocale();
   const { authStatus, authSession, teams, logout, isLoggingOut } = useAppSession();
   const s = messages.settings;
 
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(() =>
-    parseSectionParam(searchParams?.get("section")),
+    parseSectionParam(searchParams.get("section")),
   );
 
   useEffect(() => {
-    const param = searchParams?.get("section");
+    const param = searchParams.get("section");
     if (param && VALID_SECTIONS.has(param as SettingsSectionId)) {
       setActiveSection(param as SettingsSectionId);
     }
@@ -78,9 +75,9 @@ function SettingsPageContent() {
 
   useEffect(() => {
     if (authStatus === "unauthenticated") {
-      router.replace("/login?next=%2Fsettings");
+      navigate("/login?next=%2Fsettings", { replace: true });
     }
-  }, [authStatus, router]);
+  }, [authStatus, navigate]);
 
   if (authStatus !== "authenticated" || !authSession) {
     return (
@@ -95,7 +92,7 @@ function SettingsPageContent() {
 
   const handleSelectSection = (section: SettingsSectionId) => {
     setActiveSection(section);
-    router.replace(`/settings?section=${section}`, { scroll: false });
+    navigate(`/settings?section=${section}`, { replace: true });
   };
 
   const initials = (authSession.user.display_name || authSession.user.username)
@@ -181,7 +178,7 @@ function SettingsPageContent() {
       <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-neutral-200 bg-white px-5 dark:border-neutral-800 dark:bg-neutral-900">
         <div className="flex items-center gap-3">
           <Link
-            href="/home"
+            to="/home"
             className="flex shrink-0 items-center rounded px-1 py-1 transition-colors duration-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
           >
             <img
@@ -197,7 +194,7 @@ function SettingsPageContent() {
         </div>
 
         <div className="flex items-center gap-2.5">
-          <Link href="/home">
+          <Link to="/home">
             <Button
               type="button"
               variant="outline"
@@ -282,19 +279,5 @@ function SettingsPageContent() {
         </div>
       </div>
     </div>
-  );
-}
-
-export default function SettingsPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="flex h-dvh w-screen items-center justify-center bg-white text-neutral-500 dark:bg-neutral-950 dark:text-neutral-400">
-          <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
-        </div>
-      }
-    >
-      <SettingsPageContent />
-    </Suspense>
   );
 }

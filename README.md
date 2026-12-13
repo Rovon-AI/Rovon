@@ -41,8 +41,8 @@ Rovon/
 ├── LICENSE                   # Apache License 2.0
 ├── .env.example              # Environment variable template
 ├── docs/images/              # Documentation images
-├── backend/                  # FastAPI backend, PostgreSQL ORM, and LeRobot I/O
-├── frontend/                 # Next.js 16 + React 19 frontend UI
+├── backend/                  # FastAPI backend (API + static SPA serving), PostgreSQL ORM, and LeRobot I/O
+├── frontend/                 # Vite + React 19 + React Router SPA frontend UI (builds to frontend/dist/)
 ├── scripts/                  # Script
 └── data/datasets/            # Local datasets directory (ignored by Git)
 ```
@@ -143,40 +143,46 @@ DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>
 uv sync --project backend
 ```
 
-This creates two LeRobot v3.0-compliant sample datasets (`so101_sample` and `lekiwi_sample`) under `./data/datasets/`.
-
-### 3. Start the Backend Server
-
-```bash
-# Recommended: bind to localhost (Next.js forwards /api/* to 127.0.0.1:8000)
-uv run --project backend uvicorn rovon_server.main:app --host 127.0.0.1 --port 8000
-
-# Optional: bind to 0.0.0.0 if you also want direct LAN access to /docs
-uv run --project backend uvicorn rovon_server.main:app --host 0.0.0.0 --port 8000
-```
-
-### 4. Start the Frontend Server
+### 3. Build the Frontend UI
 
 ```bash
 cd frontend
 npm install
-
-# Development mode (hot reload)
-npm run dev
-
-# Production build (recommended for shared servers)
-npm run build && npm run start
+npm run build
+cd ..
 ```
 
-The frontend listens on `0.0.0.0:3000` by default and proxies `/api/*` requests to the local backend (`ROVON_BACKEND_URL`, default `http://127.0.0.1:8000`). Other machines on the same network can access `http://<server-ip>:3000` directly without CORS configuration (only port `3000` needs to be exposed).
+This builds the static SPA bundle into `frontend/dist/`.
+
+### 4. Start the Rovon Server
+
+```bash
+# Start FastAPI (serves both /api/* and the built frontend UI on port 8000)
+uv run --project backend rovon-server
+
+# Equivalent explicit Uvicorn command:
+uv run --project backend uvicorn rovon_server.main:app --host 0.0.0.0 --port 8000
+```
+
+FastAPI listens on `0.0.0.0:8000` by default and serves both the static UI (`frontend/dist/`) and all `/api/*` endpoints from a single origin and port. Other machines on the same network can open `http://<server-ip>:8000` directly without CORS or proxy overhead (only port `8000` needs to be exposed).
+
+#### Frontend UI Development Mode (Hot Reload / HMR)
+
+When actively editing the frontend UI, keep the Backend running on `:8000` and start the Vite dev server on `:3000` (which proxies `/api/*` to `ROVON_BACKEND_URL`, default `http://127.0.0.1:8000`):
+
+```bash
+cd frontend
+npm run dev
+```
 
 ### 5. Access URLs
 
 | Interface / API | Local Machine | LAN / Shared Server | Notes |
 | :--- | :--- | :--- | :--- |
-| **Rovon Web UI** | `http://localhost:3000` | `http://<server-ip>:3000` | Main 3-pane UI (only port `3000` needed) |
-| **Backend API Docs (Swagger UI)** | `http://localhost:8000/docs` | `http://<server-ip>:8000/docs` | Full REST API reference (start backend with `--host 0.0.0.0` for LAN access) |
+| **Rovon Web UI** | `http://localhost:8000` | `http://<server-ip>:8000` | Main 3-pane UI served directly by FastAPI (only port `8000` needed) |
+| **Backend API Docs (Swagger UI)** | `http://localhost:8000/docs` | `http://<server-ip>:8000/docs` | Full REST API reference (set `ROVON_ENABLE_DOCS=false` to disable) |
 | **Backend Health Check** | `http://localhost:8000/health` | `http://<server-ip>:8000/health` | Returns `{"status": "ok"}` |
+| **Frontend Dev Server (HMR only)** | `http://localhost:3000` | `http://<server-ip>:3000` | Optional hot-reload dev server via `npm run dev` |
 
 - **Live Dataset Updates & Team-Scoped Storage**: Imported datasets are stored in isolated per-team UUID paths (`./data/datasets/<team_id>/<dataset_id>`), so Personal, shared, and Default teams can independently import datasets with the same name without conflicts or cross-team existence leaks. Adding, removing, or updating datasets under `./data/datasets/` **does not require a server restart**—click **Rescan** in the top-right header (or call `POST /api/scan?team_id=...`) to refresh immediately.
 - **Schema Auto-Migration & Default Team Governance**: Existing PostgreSQL databases automatically migrate on server startup—creating `teams` and `team_members`, creating the shared `Default` team, assigning existing `datasets` to `Default`, and provisioning a `Personal` workspace for existing users. Newly registered users start on their `Personal` team and do **not** auto-join `Default` unless `ROVON_DEFAULT_TEAM_AUTO_JOIN=true` (which grants `viewer` access only). Designate the `Default` team owner explicitly via `ROVON_INITIAL_OWNER_USERNAME` or `uv run --project backend python -m rovon_server.team_cli set-default-owner <username>`.
@@ -189,11 +195,15 @@ The frontend listens on `0.0.0.0:3000` by default and proxies `/api/*` requests 
 | Variable | Required / Default | Description |
 | :--- | :--- | :--- |
 | `DATABASE_URL` | **Required** | PostgreSQL connection URL (`postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>`) |
+| `ROVON_HOST` | `0.0.0.0` | Bind host used by `rovon-server` CLI |
+| `ROVON_PORT` | `8000` | Bind port used by `rovon-server` CLI |
+| `ROVON_FRONTEND_DIST_DIR` | `<repo>/frontend/dist` | Built frontend directory served by FastAPI (relative paths resolve from repository root) |
+| `ROVON_ENABLE_DOCS` | `true` | Enable Swagger UI (`/docs`), ReDoc (`/redoc`), and `/openapi.json` (set `false` to disable) |
 | `ROVON_DATASETS_DIR` | `<repo>/data/datasets` | Root directory for datasets (relative paths resolve from repository root) |
 | `ROVON_CACHE_DIR` | `<repo>/data/.rovon_cache` | Cache directory for lazy-generated camera sprite sheets and binary telemetry blocks |
-| `ROVON_BACKEND_URL` | `http://127.0.0.1:8000` | Backend URL targeted by the Next.js `/api/*` proxy |
-| `ROVON_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed CORS origins (used only when connecting directly to the backend) |
-| `NEXT_PUBLIC_API_URL` | `""` (same-origin `/api/*` proxy) | Set only when connecting the frontend directly to a separate backend origin |
+| `ROVON_BACKEND_URL` | `http://127.0.0.1:8000` | Backend URL targeted by the Vite dev server `/api` proxy (UI development HMR only) |
+| `ROVON_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed CORS origins (used for Vite dev HMR or split-origin clients) |
+| `VITE_API_URL` | `""` (same-origin `/api/*`) | Set only when connecting a split-origin frontend build directly to a separate backend origin |
 | `ROVON_DEV_AUTH_MODE` | `false` | Enables local development-only one-click login (`POST /api/auth/dev-login`; returns `404` when disabled). Keep `false` in shared/production environments |
 | `ROVON_ALLOW_REGISTRATION` | `true` | Enables or disables self-service account creation on the login screen |
 | `ROVON_SESSION_TTL_HOURS` | `168` | Password session lifetime in hours (`1`–`720`) |
@@ -201,7 +211,6 @@ The frontend listens on `0.0.0.0:3000` by default and proxies `/api/*` requests 
 | `ROVON_COOKIE_SECURE` | `auto` | Sets cookie `Secure` flag (`auto` uses `true` on HTTPS / `X-Forwarded-Proto: https`, `false` on plain HTTP) |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | When `true`, automatically adds new users to the shared `Default` team with the read-only `viewer` role |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | Explicitly assigns the specified username (case-insensitive) as `owner` of the shared `Default` team when no owner is set |
-| `ROVON_ALLOWED_DEV_ORIGINS` | `""` | Additional comma-separated hostnames/IPs allowed by `next dev` (host LAN IPs are auto-detected) |
 
 ---
 
@@ -239,6 +248,6 @@ The **Rovon** source code is licensed under the **[Apache License, Version 2.0](
 
 The core Rovon application is developed from scratch according to the public LeRobot v3.0+ dataset specification. Third-party general-purpose UI components included directly in this repository:
 
-- **`frontend/src/components/ui/`** (`accordion.tsx`, `alert-dialog.tsx`, `badge.tsx`, `button.tsx`, `checkbox.tsx`, `dialog.tsx`, `input.tsx`, `popover.tsx`, `progress.tsx`, `switch.tsx`, `tabs.tsx`, `tooltip.tsx`) and base theme CSS variables in **`frontend/src/app/globals.css`**:
+- **`frontend/src/components/ui/`** (`accordion.tsx`, `alert-dialog.tsx`, `badge.tsx`, `button.tsx`, `checkbox.tsx`, `dialog.tsx`, `input.tsx`, `popover.tsx`, `progress.tsx`, `switch.tsx`, `tabs.tsx`, `tooltip.tsx`) and base theme CSS variables in **`frontend/src/styles/globals.css`**:
   - Standard UI components generated via **[shadcn/ui](https://ui.shadcn.com/)** (MIT License).
   - Built on **[@base-ui/react](https://base-ui.com/)** (MIT License), **[Tailwind CSS](https://tailwindcss.com/)** (MIT License), **[class-variance-authority](https://cva.style/)** (Apache-2.0 License), and **[lucide-react](https://lucide.dev/)** (ISC License).
