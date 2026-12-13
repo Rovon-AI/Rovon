@@ -1,5 +1,3 @@
-"use client";
-
 import { useLocale } from "@/lib/i18n";
 
 interface UnimplementedBadgeProps {

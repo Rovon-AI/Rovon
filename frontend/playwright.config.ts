@@ -4,13 +4,13 @@ import { defineConfig, devices } from "@playwright/test";
 
 const E2E_PORT = Number(process.env.PLAYWRIGHT_PORT ?? 3100);
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${E2E_PORT}`;
-const HAS_PROD_BUILD = fs.existsSync(path.join(process.cwd(), ".next", "BUILD_ID"));
-// Why: Serve the built Next.js output when present (and always in CI) for fast, deterministic
-// startup, falling back to `next dev` if a developer runs E2E before building.
+const HAS_PROD_BUILD = fs.existsSync(path.join(process.cwd(), "dist", "index.html"));
+// Why: Serve the built Vite SPA output via `vite preview` when present (and always in CI)
+// for fast, deterministic startup, falling back to `vite dev` before a production build.
 const DEFAULT_SERVER_CMD =
   process.env.CI || HAS_PROD_BUILD
-    ? `npm run start -- -H 127.0.0.1 -p ${E2E_PORT}`
-    : `npm run dev -- -H 127.0.0.1 -p ${E2E_PORT}`;
+    ? `npm run preview -- --host 127.0.0.1 --port ${E2E_PORT} --strictPort`
+    : `npm run dev -- --host 127.0.0.1 --port ${E2E_PORT} --strictPort`;
 
 export default defineConfig({
   testDir: "./e2e",

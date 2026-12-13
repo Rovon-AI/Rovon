@@ -1,5 +1,3 @@
-"use client";
-
 import {
   ArrowRightLeft,
   Database,
@@ -7,8 +5,8 @@ import {
   Loader2,
   Trash2,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -50,7 +48,7 @@ export function TeamDatasetsTab({
   onBulkMove,
   onBulkDelete,
 }: TeamDatasetsTabProps) {
-  const router = useRouter();
+  const navigate = useNavigate();
   const { messages } = useLocale();
   const t = messages.team;
   const td = messages.teamsPage.datasets;
@@ -312,7 +310,7 @@ export function TeamDatasetsTab({
                     <td className="px-4 py-3.5">
                       <button
                         type="button"
-                        onClick={() => router.push(`/datasets/${encodeURIComponent(ds.id)}`)}
+                        onClick={() => navigate(`/datasets/${encodeURIComponent(ds.id)}`)}
                         className="text-left text-[15px] font-semibold text-neutral-950 hover:text-[#0a4c95] dark:text-neutral-100 dark:hover:text-blue-400"
                       >
                         {displayName}
@@ -354,7 +352,7 @@ export function TeamDatasetsTab({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => router.push(`/datasets/${encodeURIComponent(ds.id)}`)}
+                        onClick={() => navigate(`/datasets/${encodeURIComponent(ds.id)}`)}
                         className="h-8 gap-1.5 rounded border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-800"
                       >
                         <span>{messages.home.openStudio}</span>

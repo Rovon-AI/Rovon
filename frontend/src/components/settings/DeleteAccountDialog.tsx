@@ -1,5 +1,3 @@
-"use client";
-
 import { AlertTriangle, Eye, EyeOff, Loader2, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";

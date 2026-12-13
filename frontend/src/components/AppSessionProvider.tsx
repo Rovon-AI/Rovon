@@ -1,5 +1,3 @@
-"use client";
-
 import {
   createContext,
   useCallback,
@@ -10,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { useLocation, useNavigate } from "react-router";
 import {
   ApiError,
   deleteAccount as deleteAccountApi,
@@ -136,8 +134,8 @@ interface AppSessionContextValue {
 const AppSessionContext = createContext<AppSessionContextValue | null>(null);
 
 export function AppSessionProvider({ children }: { children: ReactNode }) {
-  const router = useRouter();
-  const pathname = usePathname();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   const pathnameRef = useRef<string>(pathname || "/");
   pathnameRef.current = pathname || "/";
 
@@ -186,11 +184,11 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
       setAuthNoticeKind("expired");
       const current = pathnameRef.current;
       if (current && current !== "/login") {
-        router.replace(`/login?next=${encodeURIComponent(current)}`);
+        navigate(`/login?next=${encodeURIComponent(current)}`, { replace: true });
       }
     });
     return () => setUnauthorizedHandler(null);
-  }, [router]);
+  }, [navigate]);
 
   useEffect(() => {
     let active = true;
@@ -304,11 +302,11 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
       setSelectedTeamId("");
       setAuthNoticeKind("none");
       setAuthStatus("unauthenticated");
-      router.replace("/login");
+      navigate("/login", { replace: true });
     } finally {
       setIsLoggingOut(false);
     }
-  }, [router]);
+  }, [navigate]);
 
   const deleteAccount = useCallback(
     async (password: string): Promise<DeleteAccountResponse> => {
@@ -324,7 +322,7 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
         setSelectedTeamId("");
         setAuthNoticeKind("deleted");
         setAuthStatus("unauthenticated");
-        router.replace("/login");
+        navigate("/login", { replace: true });
         return result;
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
@@ -333,7 +331,7 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
           setSelectedTeamId("");
           setAuthNoticeKind("expired");
           setAuthStatus("unauthenticated");
-          router.replace("/login");
+          navigate("/login", { replace: true });
         } else if (error instanceof ApiError && error.status === 409) {
           void refreshTeams().catch(() => {
             // Keep original 409 conflict error visible in the dialog if team refresh fails.
@@ -344,7 +342,7 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
         setIsDeletingAccount(false);
       }
     },
-    [refreshTeams, router],
+    [navigate, refreshTeams],
   );
 
   const activeTeam = useMemo(

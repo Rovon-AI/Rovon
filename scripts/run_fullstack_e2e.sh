@@ -2,10 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BACKEND_PORT="${ROVON_FULLSTACK_BACKEND_PORT:-8101}"
-FRONTEND_PORT="${PLAYWRIGHT_FULLSTACK_PORT:-3101}"
-BACKEND_URL="http://127.0.0.1:${BACKEND_PORT}"
-FRONTEND_URL="http://127.0.0.1:${FRONTEND_PORT}"
+SERVER_PORT="${ROVON_FULLSTACK_PORT:-${PLAYWRIGHT_FULLSTACK_PORT:-8101}}"
+SERVER_URL="http://127.0.0.1:${SERVER_PORT}"
 
 if [[ -z "${DATABASE_URL:-}" && -f "${ROOT_DIR}/.env" ]]; then
   set -a
@@ -24,17 +22,12 @@ DATASETS_DIR="${TMP_DIR}/datasets"
 STAGING_DIR="${TMP_DIR}/staging"
 mkdir -p "${DATASETS_DIR}" "${STAGING_DIR}"
 
-BACKEND_PID=""
-FRONTEND_PID=""
+SERVER_PID=""
 
 cleanup() {
-  if [[ -n "${FRONTEND_PID}" ]] && kill -0 "${FRONTEND_PID}" 2>/dev/null; then
-    kill "${FRONTEND_PID}" 2>/dev/null || true
-    wait "${FRONTEND_PID}" 2>/dev/null || true
-  fi
-  if [[ -n "${BACKEND_PID}" ]] && kill -0 "${BACKEND_PID}" 2>/dev/null; then
-    kill "${BACKEND_PID}" 2>/dev/null || true
-    wait "${BACKEND_PID}" 2>/dev/null || true
+  if [[ -n "${SERVER_PID}" ]] && kill -0 "${SERVER_PID}" 2>/dev/null; then
+    kill "${SERVER_PID}" 2>/dev/null || true
+    wait "${SERVER_PID}" 2>/dev/null || true
   fi
   rm -rf "${TMP_DIR}"
 }
@@ -49,71 +42,45 @@ import generate_dummy_dataset as g
 g.generate_dataset(g.DATASET_SPECS[0], Path(sys.argv[2]))
 ' "${ROOT_DIR}/scripts" "${STAGING_DIR}"
 
-echo "[fullstack-e2e] Building Next.js production bundle for ${BACKEND_URL}..."
-ROVON_BACKEND_URL="${BACKEND_URL}" npm --prefix "${ROOT_DIR}/frontend" run build
+echo "[fullstack-e2e] Building Vite production SPA bundle..."
+npm --prefix "${ROOT_DIR}/frontend" run build
 
-echo "[fullstack-e2e] Starting FastAPI backend on ${BACKEND_URL}..."
+echo "[fullstack-e2e] Starting single-process FastAPI server (API + static SPA) on ${SERVER_URL}..."
 (
   cd "${ROOT_DIR}/backend"
   exec env \
     DATABASE_URL="${DATABASE_URL}" \
     ROVON_DATASETS_DIR="${DATASETS_DIR}" \
     ROVON_LOCAL_IMPORT_ROOTS="${STAGING_DIR}" \
+    ROVON_FRONTEND_DIST_DIR="${ROOT_DIR}/frontend/dist" \
     ROVON_DEV_MODE="false" \
     ROVON_SECURE_COOKIES="false" \
     ROVON_ALLOW_REGISTRATION="true" \
     ROVON_AUTO_JOIN_DEFAULT_TEAM="false" \
-    uv run uvicorn rovon_server.main:app --host 127.0.0.1 --port "${BACKEND_PORT}"
-) >"${TMP_DIR}/backend.log" 2>&1 &
-BACKEND_PID=$!
+    uv run uvicorn rovon_server.main:app --host 127.0.0.1 --port "${SERVER_PORT}"
+) >"${TMP_DIR}/server.log" 2>&1 &
+SERVER_PID=$!
 
 for _ in $(seq 1 60); do
-  if curl -fsS "${BACKEND_URL}/health" >/dev/null 2>&1; then
+  if curl -fsS "${SERVER_URL}/health" >/dev/null 2>&1 && curl -fsS "${SERVER_URL}/login" >/dev/null 2>&1; then
     break
   fi
-  if ! kill -0 "${BACKEND_PID}" 2>/dev/null; then
-    cat "${TMP_DIR}/backend.log" >&2 || true
-    echo "ERROR: Backend exited unexpectedly." >&2
+  if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+    cat "${TMP_DIR}/server.log" >&2 || true
+    echo "ERROR: Server exited unexpectedly." >&2
     exit 1
   fi
   sleep 0.5
 done
 
-if ! curl -fsS "${BACKEND_URL}/health" >/dev/null 2>&1; then
-  cat "${TMP_DIR}/backend.log" >&2 || true
-  echo "ERROR: Backend failed to become healthy within 30s." >&2
+if ! curl -fsS "${SERVER_URL}/health" >/dev/null 2>&1 || ! curl -fsS "${SERVER_URL}/login" >/dev/null 2>&1; then
+  cat "${TMP_DIR}/server.log" >&2 || true
+  echo "ERROR: Server failed to serve /health and /login within 30s." >&2
   exit 1
 fi
 
-echo "[fullstack-e2e] Starting Next.js frontend on ${FRONTEND_URL}..."
-(
-  cd "${ROOT_DIR}/frontend"
-  exec env \
-    ROVON_BACKEND_URL="${BACKEND_URL}" \
-    npm run start -- -H 127.0.0.1 -p "${FRONTEND_PORT}"
-) >"${TMP_DIR}/frontend.log" 2>&1 &
-FRONTEND_PID=$!
-
-for _ in $(seq 1 60); do
-  if curl -fsS "${FRONTEND_URL}/login" >/dev/null 2>&1; then
-    break
-  fi
-  if ! kill -0 "${FRONTEND_PID}" 2>/dev/null; then
-    cat "${TMP_DIR}/frontend.log" >&2 || true
-    echo "ERROR: Frontend exited unexpectedly." >&2
-    exit 1
-  fi
-  sleep 0.5
-done
-
-if ! curl -fsS "${FRONTEND_URL}/login" >/dev/null 2>&1; then
-  cat "${TMP_DIR}/frontend.log" >&2 || true
-  echo "ERROR: Frontend failed to respond within 30s." >&2
-  exit 1
-fi
-
-echo "[fullstack-e2e] Running Playwright full-stack tests..."
+echo "[fullstack-e2e] Running Playwright full-stack tests against ${SERVER_URL}..."
 FULLSTACK_IMPORT_SOURCE="${STAGING_DIR}/so101_sample" \
-PLAYWRIGHT_FULLSTACK_PORT="${FRONTEND_PORT}" \
-PLAYWRIGHT_FULLSTACK_BASE_URL="${FRONTEND_URL}" \
+PLAYWRIGHT_FULLSTACK_PORT="${SERVER_PORT}" \
+PLAYWRIGHT_FULLSTACK_BASE_URL="${SERVER_URL}" \
   npm --prefix "${ROOT_DIR}/frontend" run test:e2e:fullstack

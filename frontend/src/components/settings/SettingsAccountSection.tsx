@@ -1,8 +1,6 @@
-"use client";
-
 import { AlertTriangle, ExternalLink } from "lucide-react";
-import Link from "next/link";
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
 import { DeleteAccountDialog } from "@/components/settings/DeleteAccountDialog";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
@@ -225,7 +223,7 @@ export function SettingsAccountSection({ authSession, teams }: SettingsAccountSe
                   >
                     <span className="font-semibold text-neutral-900 dark:text-neutral-100">{team.name}</span>
                     <Link
-                      href={`/teams/${encodeURIComponent(team.id)}`}
+                      to={`/teams/${encodeURIComponent(team.id)}`}
                       className="inline-flex items-center gap-1 text-xs font-semibold text-[#0a4c95] hover:underline dark:text-blue-400"
                     >
                       <span>{a.openTeamSettings}</span>

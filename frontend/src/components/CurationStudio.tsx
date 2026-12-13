@@ -1,9 +1,6 @@
-"use client";
-
 import { ArrowLeft, Database } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router";
 import { CameraGrid } from "@/components/CameraGrid";
 import { EpisodeSidebar } from "@/components/EpisodeSidebar";
 import { HeaderBar } from "@/components/HeaderBar";
@@ -220,7 +217,7 @@ export function CurationStudio({
   logoutError = "",
   onLogout,
 }: CurationStudioProps) {
-  const router = useRouter();
+  const navigate = useNavigate();
   const { messages } = useLocale();
   const { settings, setShowDeleted, setConfirmBeforeDelete, setAutoPlay } = useRovonSettings();
 
@@ -1763,7 +1760,7 @@ export function CurationStudio({
       clearPendingNavigation();
       episodeDetailCacheRef.current.clear();
       if (result.dataset_id && result.dataset_id !== selectedDatasetIdRef.current) {
-        router.push(`/datasets/${encodeURIComponent(result.dataset_id)}`);
+        navigate(`/datasets/${encodeURIComponent(result.dataset_id)}`);
         return;
       }
       await loadTeamWorkspace(
@@ -1772,7 +1769,7 @@ export function CurationStudio({
       );
       setScanRevision((prev) => prev + 1);
     },
-    [clearPendingNavigation, loadTeamWorkspace, router],
+    [clearPendingNavigation, loadTeamWorkspace, navigate],
   );
 
   const handleExportZip = useCallback(async () => {
@@ -1973,7 +1970,7 @@ export function CurationStudio({
         <p className="mt-1 max-w-sm text-xs text-zinc-500 dark:text-neutral-400">
           {messages.studio.datasetNotFoundDescription}
         </p>
-        <Link href="/datasets" className="mt-5">
+        <Link to="/datasets" className="mt-5">
           <Button
             type="button"
             variant="outline"

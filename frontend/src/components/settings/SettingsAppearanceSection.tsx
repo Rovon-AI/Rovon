@@ -1,5 +1,3 @@
-"use client";
-
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { formatMessage, useLocale } from "@/lib/i18n";
 import { useRovonSettings, type ThemeMode } from "@/lib/settings";
