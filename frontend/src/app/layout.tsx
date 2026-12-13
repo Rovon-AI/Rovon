@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { AppSessionProvider } from "@/components/AppSessionProvider";
+import { LocaleSynchronizer } from "@/components/LocaleSynchronizer";
 import { ThemeSynchronizer } from "@/components/ThemeSynchronizer";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "./globals.css";
@@ -32,6 +33,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
         className="overflow-hidden bg-zinc-50 text-zinc-900 antialiased selection:bg-blue-100 selection:text-blue-900 dark:bg-neutral-950 dark:text-neutral-100 dark:selection:bg-blue-900/70 dark:selection:text-blue-100"
       >
         <ThemeSynchronizer />
+        <LocaleSynchronizer />
         <AppSessionProvider>{children}</AppSessionProvider>
       </body>
     </html>

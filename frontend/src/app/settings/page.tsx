@@ -2,6 +2,7 @@
 
 import {
   ArrowLeft,
+  Globe,
   HardDrive,
   KeyRound,
   Loader2,
@@ -21,18 +22,20 @@ import {
 } from "@/components/settings/SettingsAccessSections";
 import { SettingsAccountSection } from "@/components/settings/SettingsAccountSection";
 import { SettingsAppearanceSection } from "@/components/settings/SettingsAppearanceSection";
+import { SettingsLanguageSection } from "@/components/settings/SettingsLanguageSection";
 import { SettingsPlaybackSection } from "@/components/settings/SettingsPlaybackSection";
 import { SettingsProfileSection } from "@/components/settings/SettingsProfileSection";
 import { SettingsTokensSection } from "@/components/settings/SettingsTokensSection";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
-import { SUPPORTED_LOCALES, useLocale } from "@/lib/i18n";
+import { useLocale } from "@/lib/i18n";
 
 type SettingsSectionId =
   | "profile"
   | "account"
   | "appearance"
   | "playback"
+  | "language"
   | "sessions"
   | "storage"
   | "tokens";
@@ -42,6 +45,7 @@ const VALID_SECTIONS = new Set<SettingsSectionId>([
   "account",
   "appearance",
   "playback",
+  "language",
   "sessions",
   "storage",
   "tokens",
@@ -57,9 +61,9 @@ function parseSectionParam(raw: string | null | undefined): SettingsSectionId {
 function SettingsPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { locale, setLocale, messages } = useLocale();
+  const { messages } = useLocale();
   const { authStatus, authSession, teams, logout, isLoggingOut } = useAppSession();
-  const isJa = locale === "ja";
+  const s = messages.settings;
 
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(() =>
     parseSectionParam(searchParams?.get("section")),
@@ -104,14 +108,11 @@ function SettingsPageContent() {
     icon: typeof User;
     unimplemented?: boolean;
   }> = [
-    { id: "profile", label: isJa ? "プロフィール" : "Profile", icon: User, unimplemented: true },
-    { id: "account", label: isJa ? "アカウント" : "Account", icon: Shield },
-    { id: "appearance", label: isJa ? "外観・レイアウト" : "Appearance", icon: Palette },
-    {
-      id: "playback",
-      label: isJa ? "再生・エディタ" : "Playback & Editor",
-      icon: PlayCircle,
-    },
+    { id: "profile", label: s.nav.profile, icon: User, unimplemented: true },
+    { id: "account", label: s.nav.account, icon: Shield },
+    { id: "appearance", label: s.nav.appearance, icon: Palette },
+    { id: "playback", label: s.nav.playback, icon: PlayCircle },
+    { id: "language", label: s.nav.language, icon: Globe },
   ];
 
   const accessItems: ReadonlyArray<{
@@ -120,13 +121,8 @@ function SettingsPageContent() {
     icon: typeof User;
     unimplemented?: boolean;
   }> = [
-    { id: "sessions", label: isJa ? "セッション" : "Sessions", icon: MonitorSmartphone },
-    {
-      id: "storage",
-      label: isJa ? "ストレージとキャッシュ" : "Storage & Cache",
-      icon: HardDrive,
-      unimplemented: true,
-    },
+    { id: "sessions", label: s.nav.sessions, icon: MonitorSmartphone },
+    { id: "storage", label: s.nav.storage, icon: HardDrive, unimplemented: true },
   ];
 
   const developerItems: ReadonlyArray<{
@@ -135,12 +131,7 @@ function SettingsPageContent() {
     icon: typeof User;
     unimplemented?: boolean;
   }> = [
-    {
-      id: "tokens",
-      label: isJa ? "個人用アクセストークン" : "Personal access tokens",
-      icon: KeyRound,
-      unimplemented: true,
-    },
+    { id: "tokens", label: s.nav.tokens, icon: KeyRound, unimplemented: true },
   ];
 
   const renderNavItem = (item: {
@@ -201,31 +192,11 @@ function SettingsPageContent() {
           </Link>
           <span className="text-neutral-300 dark:text-neutral-700">/</span>
           <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-            {isJa ? "個人設定" : "Settings"}
+            {s.headerTitle}
           </span>
         </div>
 
         <div className="flex items-center gap-2.5">
-          <div className="hidden items-center rounded border border-neutral-300 bg-neutral-50 p-0.5 sm:flex dark:border-neutral-800 dark:bg-neutral-950">
-            {SUPPORTED_LOCALES.map((item) => {
-              const active = locale === item.code;
-              return (
-                <button
-                  key={item.code}
-                  type="button"
-                  onClick={() => setLocale(item.code)}
-                  className={`rounded-xs px-2.5 py-1 text-xs font-semibold transition-colors duration-100 ${
-                    active
-                      ? "bg-white text-neutral-950 ring-1 ring-neutral-300 dark:bg-neutral-800 dark:text-neutral-50 dark:ring-neutral-700"
-                      : "text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100"
-                  }`}
-                >
-                  {item.code.toUpperCase()}
-                </button>
-              );
-            })}
-          </div>
-
           <Link href="/home">
             <Button
               type="button"
@@ -234,7 +205,7 @@ function SettingsPageContent() {
               className="h-9 gap-1.5 rounded border-neutral-300 bg-white px-3.5 text-sm font-medium text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
             >
               <ArrowLeft className="h-4 w-4 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
-              <span>{isJa ? "ワークスペースに戻る" : "Back to workspace"}</span>
+              <span>{s.backToWorkspace}</span>
             </Button>
           </Link>
         </div>
@@ -259,9 +230,7 @@ function SettingsPageContent() {
                   </span>
                 </div>
                 <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                  {isJa
-                    ? "個人アカウントとアプリケーション全体の設定（チーム固有の設定は各チームのページから変更します）"
-                    : "Personal settings (team-specific settings live under each team's page)"}
+                  {s.identitySubtitle}
                 </p>
               </div>
             </div>
@@ -275,14 +244,14 @@ function SettingsPageContent() {
 
                 <div className="border-t border-neutral-200 pt-4 dark:border-neutral-800">
                   <div className="mb-1.5 px-3 text-[11px] font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
-                    Access
+                    {s.groupAccess}
                   </div>
                   <div className="space-y-0.5">{accessItems.map(renderNavItem)}</div>
                 </div>
 
                 <div className="border-t border-neutral-200 pt-4 dark:border-neutral-800">
                   <div className="mb-1.5 px-3 text-[11px] font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
-                    Developer settings
+                    {s.groupDeveloper}
                   </div>
                   <div className="space-y-0.5">{developerItems.map(renderNavItem)}</div>
                 </div>
@@ -298,6 +267,7 @@ function SettingsPageContent() {
               )}
               {activeSection === "appearance" && <SettingsAppearanceSection />}
               {activeSection === "playback" && <SettingsPlaybackSection />}
+              {activeSection === "language" && <SettingsLanguageSection />}
               {activeSection === "sessions" && (
                 <SettingsSessionsSection
                   authSession={authSession}

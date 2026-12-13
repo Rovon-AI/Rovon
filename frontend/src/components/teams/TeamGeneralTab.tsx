@@ -43,8 +43,9 @@ export function TeamGeneralTab({
   onLeaveTeam,
   onDeleteTeam,
 }: TeamGeneralTabProps) {
-  const { locale, messages } = useLocale();
+  const { messages } = useLocale();
   const t = messages.team;
+  const tg = messages.teamsPage.general;
 
   const [renameInput, setRenameInput] = useState(team.name);
   const [newTeamInput, setNewTeamInput] = useState("");
@@ -99,13 +100,7 @@ export function TeamGeneralTab({
       <section className="rounded border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
         <h2 className="text-base font-bold text-neutral-950 dark:text-neutral-50">{t.renameTeamTitle}</h2>
         <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-          {isSystemTeam
-            ? locale === "ja"
-              ? "システム標準の Personal / Default チームは名前を変更できません。"
-              : "System Personal and Default teams cannot be renamed."
-            : locale === "ja"
-              ? "チームの表示名を変更します。URL や保存先ディレクトリ（UUID）は変更されません。"
-              : "Update the display name for this team. The team UUID and storage paths remain unchanged."}
+          {isSystemTeam ? tg.renameSystemDesc : tg.renameSharedDesc}
         </p>
 
         <form onSubmit={(e) => void handleRenameSubmit(e)} className="mt-4 flex flex-wrap gap-2.5">
@@ -137,9 +132,7 @@ export function TeamGeneralTab({
       <section className="rounded border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
         <h2 className="text-base font-bold text-neutral-950 dark:text-neutral-50">{t.createTeamTitle}</h2>
         <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-          {locale === "ja"
-            ? "プロジェクトやロボット種別ごとに新しい共有チームを作成できます。作成すると自動的にオーナーとして参加します。"
-            : "Create a new shared workspace for a project or robot fleet. You will be assigned as the owner."}
+          {tg.createTeamDesc}
         </p>
 
         <form onSubmit={(e) => void handleCreateSubmit(e)} className="mt-4 flex flex-wrap gap-2.5">
@@ -182,12 +175,8 @@ export function TeamGeneralTab({
                 </div>
                 <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
                   {transferCandidates.length === 0
-                    ? locale === "ja"
-                      ? "オーナーを移譲するには、先に他のメンバーを 1 名以上追加してください。"
-                      : "Add at least one other team member before transferring ownership."
-                    : locale === "ja"
-                      ? "指定したメンバーを新しいオーナーに昇格し、あなたのロールを Admin へ変更します。"
-                      : "Promote the selected member to Owner and demote your role to Admin."}
+                    ? tg.transferNoCandidates
+                    : tg.transferDesc}
                 </p>
               </div>
 
@@ -255,9 +244,7 @@ export function TeamGeneralTab({
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] font-semibold text-zinc-900 dark:text-neutral-100">{t.leaveTeam}</div>
                 <p className="mt-0.5 text-xs text-zinc-500 dark:text-neutral-400">
-                  {locale === "ja"
-                    ? "このチームから退出します。退出後は再度招待されるまでチーム内のデータセットにアクセスできなくなります。"
-                    : "Leave this team workspace. You will lose access to its datasets until re-added."}
+                  {tg.leaveTeamDesc}
                 </p>
               </div>
 
@@ -305,7 +292,7 @@ export function TeamGeneralTab({
                 {t.deleteTeamDescription}
                 {canManageTeam && datasetCount > 0 && (
                   <span className="ml-1 font-mono text-rose-700 tabular-nums dark:text-rose-400">
-                    ({locale === "ja" ? `現在 ${datasetCount} 件のデータセットあり` : `${datasetCount} datasets remaining`})
+                    ({formatMessage(tg.datasetsRemaining, { count: datasetCount })})
                   </span>
                 )}
               </p>

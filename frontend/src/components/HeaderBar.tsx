@@ -2,7 +2,6 @@
 
 import {
   ArrowLeft,
-  Globe,
   HelpCircle,
   LogOut,
   PanelLeft,
@@ -26,7 +25,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
-import { SUPPORTED_LOCALES, useLocale, type Locale } from "@/lib/i18n";
+import { useLocale } from "@/lib/i18n";
 import type { AuthSession, EditHistoryState } from "@/types/rovon";
 
 interface HeaderBarProps {
@@ -109,7 +108,7 @@ function HeaderBarInner({
   onToggleAutoPlay,
   onLogout,
 }: HeaderBarProps) {
-  const { locale, setLocale, messages } = useLocale();
+  const { messages } = useLocale();
   const canUndo = canEdit && Boolean(history?.can_undo) && !isMutating;
   const canRedo = canEdit && Boolean(history?.can_redo) && !isMutating;
 
@@ -417,29 +416,10 @@ function HeaderBarInner({
 
               <div className="space-y-1.5 border-t border-zinc-100 pt-2 dark:border-neutral-800">
                 <div className="text-xs text-zinc-600 dark:text-neutral-400">
-                  {locale === "ja" ? "テーマ" : "Theme"}
+                  {messages.common.themeLabel}
                 </div>
                 <ThemeModeControl compact className="w-full" />
               </div>
-
-              <label className="flex items-center justify-between gap-2 border-t border-zinc-100 pt-2 text-xs text-zinc-600 dark:border-neutral-800 dark:text-neutral-300">
-                <span className="flex items-center gap-1.5">
-                  <Globe className="h-3.5 w-3.5 text-zinc-400 dark:text-neutral-500" strokeWidth={1.75} />
-                  <span>{messages.account.languageLabel}</span>
-                </span>
-                <select
-                  aria-label={messages.account.languageLabel}
-                  value={locale}
-                  onChange={(event) => setLocale(event.target.value as Locale)}
-                  className="cursor-pointer rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-xs text-zinc-700 outline-none dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
-                >
-                  {SUPPORTED_LOCALES.map((item) => (
-                    <option key={item.code} value={item.code}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
 
               {logoutError && (
                 <p
