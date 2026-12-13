@@ -355,10 +355,19 @@ export interface AuthUser {
   id: string;
   username: string;
   display_name: string;
+  email: string | null;
+  show_email_to_team: boolean;
+  avatar_url: string | null;
   role: string;
   is_dev_account: boolean;
   created_at: string;
   last_login_at: string | null;
+}
+
+export interface UpdateProfileRequest {
+  display_name: string;
+  email: string | null;
+  show_email_to_team: boolean;
 }
 
 export interface AuthConfig {
@@ -426,6 +435,8 @@ export interface TeamMemberSummary {
   user_id: string;
   username: string;
   display_name: string;
+  email: string | null;
+  avatar_url: string | null;
   role: TeamRole;
   custom_permissions: Partial<Record<OverridablePermissionKey, boolean>>;
   effective_permissions: TeamPermissions;

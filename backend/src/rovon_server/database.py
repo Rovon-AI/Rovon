@@ -20,6 +20,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     Text,
     UniqueConstraint,
     create_engine,
@@ -360,6 +361,14 @@ class User(Base):
     username: Mapped[str] = mapped_column(Text, nullable=False)
     username_normalized: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     display_name: Mapped[str] = mapped_column(Text, nullable=False)
+    email: Mapped[str | None] = mapped_column(Text, nullable=True)
+    show_email_to_team: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    avatar_version: Mapped[str | None] = mapped_column(Text, nullable=True)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(
         Text,
@@ -403,6 +412,40 @@ class User(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    avatar: Mapped[UserAvatar | None] = relationship(
+        "UserAvatar",
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class UserAvatar(Base):
+    """Sanitized 256x256 WebP avatar bytes stored per user in PostgreSQL."""
+
+    __tablename__ = "user_avatars"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    content_type: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="image/webp",
+        server_default="image/webp",
+    )
+    image_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    sha256_etag: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+
+    user: Mapped[User] = relationship("User", back_populates="avatar")
 
 
 class Team(Base):
@@ -858,6 +901,15 @@ def _ensure_schema_migrations(engine: Engine) -> None:
             conn.execute(text("DROP TABLE IF EXISTS edit_histories"))
 
         _ensure_team_schema_migrations(conn, inspector)
+
+        if inspector.has_table("users"):
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT"))
+            conn.execute(
+                text(
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS show_email_to_team BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+            )
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_version TEXT"))
 
 
 def init_db(database_url: str | None = None) -> None:
