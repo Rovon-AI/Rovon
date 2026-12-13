@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import uuid
+from datetime import UTC, datetime
+from pathlib import Path
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
@@ -27,7 +27,6 @@ from .authorization import (
 )
 from .database import Dataset, Team, TeamMember, User, get_cache_dir, get_datasets_dir
 from .models import (
-    AxisGroupInfo,
     CameraInfo,
     DatasetSummary,
     DeleteDatasetResponse,
@@ -851,7 +850,7 @@ def _cleanup_dataset_caches(dataset_id: str, cameras_json: str) -> None:
         cam_key = cam.get("key") if isinstance(cam, dict) else None
         if not cam_key:
             continue
-        sprite_ns = hashlib.sha256(f"{dataset_id}\0{cam_key}".encode("utf-8")).hexdigest()[:24]
+        sprite_ns = hashlib.sha256(f"{dataset_id}\0{cam_key}".encode()).hexdigest()[:24]
         shutil.rmtree(cache_root / "sprites" / sprite_ns, ignore_errors=True)
 
 

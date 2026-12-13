@@ -24,3 +24,31 @@ dependencies = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rovon_server"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "I", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Query",
+    "fastapi.Header",
+    "fastapi.Cookie",
+    "fastapi.File",
+    "fastapi.Form",
+    "fastapi.Path",
+    "fastapi.Body",
+    "rovon_server.authorization.require_dataset_permission",
+    "rovon_server.authorization.require_episode_permission",
+    "rovon_server.authorization.require_team_permission",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.7",
+]

@@ -221,9 +221,10 @@ Frontend はデフォルトで `0.0.0.0:3000` で待ち受け、`/api/*` のリ�
 テストの実行方法やコントリビュート手順については [CONTRIBUTING.md](./CONTRIBUTING.md) を参照してください。
 
 ```bash
-cd backend && uv run python -m unittest discover -s tests
-cd frontend && npx tsc --noEmit && npm run test && npm run build
+cd backend && uv run ruff check src tests && uv run python -m unittest discover -s tests
+cd frontend && npm run lint && npx tsc --noEmit && npm run test && npm run build
 cd frontend && npm run test:e2e
+bash scripts/run_fullstack_e2e.sh
 ```
 
 ---
