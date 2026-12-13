@@ -13,8 +13,8 @@ interface SettingsProfileSectionProps {
 }
 
 export function SettingsProfileSection({ authSession }: SettingsProfileSectionProps) {
-  const { locale } = useLocale();
-  const isJa = locale === "ja";
+  const { messages } = useLocale();
+  const p = messages.settings.profile;
 
   const [displayName, setDisplayName] = useState(authSession.user.display_name);
   const [email, setEmail] = useState("");
@@ -26,11 +26,7 @@ export function SettingsProfileSection({ authSession }: SettingsProfileSectionPr
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    setNotice(
-      isJa
-        ? "プロフィール更新（表示名・メールアドレス・アバター）のバックエンド API は次期フェーズで接続予定です。"
-        : "Backend API for updating display name, email, and avatar will be wired in the next phase.",
-    );
+    setNotice(p.updateNotice);
   };
 
   return (
@@ -38,15 +34,11 @@ export function SettingsProfileSection({ authSession }: SettingsProfileSectionPr
       <div className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
         <div className="flex flex-wrap items-center gap-2.5">
           <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-            {isJa ? "公開プロフィール" : "Public profile"}
+            {p.title}
           </h2>
           <UnimplementedBadge />
         </div>
-        <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-          {isJa
-            ? "チームメンバー一覧や編集履歴に表示されるプロフィール情報です。"
-            : "Information shown across team rosters and curation activity."}
-        </p>
+        <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{p.description}</p>
       </div>
 
       <form
@@ -59,7 +51,7 @@ export function SettingsProfileSection({ authSession }: SettingsProfileSectionPr
               htmlFor="settings-display-name"
               className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100"
             >
-              {isJa ? "表示名" : "Display name"}
+              {p.displayNameLabel}
             </label>
             <Input
               id="settings-display-name"
@@ -68,11 +60,7 @@ export function SettingsProfileSection({ authSession }: SettingsProfileSectionPr
               maxLength={64}
               className="h-10 max-w-md rounded border-neutral-300 bg-white text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
             />
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {isJa
-                ? "チーム内での表示に使用されます（最大 64 文字）。"
-                : "Your name as displayed across teams (max 64 characters)."}
-            </p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">{p.displayNameHint}</p>
           </div>
 
           <div className="space-y-1.5">
@@ -80,7 +68,7 @@ export function SettingsProfileSection({ authSession }: SettingsProfileSectionPr
               htmlFor="settings-email"
               className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100"
             >
-              {isJa ? "メールアドレス" : "Email"}
+              {p.emailLabel}
             </label>
             <Input
               id="settings-email"
@@ -90,11 +78,7 @@ export function SettingsProfileSection({ authSession }: SettingsProfileSectionPr
               placeholder="you@example.com"
               className="h-10 max-w-md rounded border-neutral-300 bg-white text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
             />
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {isJa
-                ? "招待通知やエクスポート完了通知の受け取り用メールアドレス（任意）。"
-                : "Optional contact address for future team invites and export notifications."}
-            </p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">{p.emailHint}</p>
           </div>
 
           {notice && (
@@ -109,7 +93,7 @@ export function SettingsProfileSection({ authSession }: SettingsProfileSectionPr
               size="sm"
               className="h-9 rounded bg-[#0a4c95] px-4 text-sm font-medium text-white hover:bg-[#083c78] dark:bg-blue-600 dark:hover:bg-blue-500"
             >
-              {isJa ? "プロフィールを更新" : "Update profile"}
+              {p.submitButton}
             </Button>
           </div>
         </div>
@@ -117,7 +101,7 @@ export function SettingsProfileSection({ authSession }: SettingsProfileSectionPr
         {/* Avatar column */}
         <div className="space-y-3">
           <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-            {isJa ? "プロフィール画像" : "Profile picture"}
+            {p.avatarLabel}
           </div>
           <div className="flex flex-col items-start gap-3">
             <div className="flex h-28 w-28 items-center justify-center rounded border border-neutral-300 bg-neutral-100 font-mono text-2xl font-bold text-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100">
@@ -127,17 +111,11 @@ export function SettingsProfileSection({ authSession }: SettingsProfileSectionPr
               type="button"
               variant="outline"
               size="sm"
-              onClick={() =>
-                setNotice(
-                  isJa
-                    ? "アバター画像のアップロード API は次期フェーズで実装予定です。"
-                    : "Avatar upload API is planned for the next phase.",
-                )
-              }
+              onClick={() => setNotice(p.avatarNotice)}
               className="h-8 gap-1.5 rounded border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
             >
               <Camera className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
-              <span>{isJa ? "画像を変更" : "Change avatar"}</span>
+              <span>{p.changeAvatarButton}</span>
               <UnimplementedBadge compact />
             </Button>
           </div>
