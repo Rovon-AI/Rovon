@@ -1,5 +1,3 @@
-"use client";
-
 import { Loader2, Shield, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";

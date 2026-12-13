@@ -1,8 +1,6 @@
-"use client";
-
 import { AlertCircle, Loader2, Users } from "lucide-react";
-import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
 import { TeamActivityTab } from "@/components/teams/TeamActivityTab";
 import { TeamDatasetsTab } from "@/components/teams/TeamDatasetsTab";
@@ -35,17 +33,11 @@ type TeamTabValue = "members" | "datasets" | "activity" | "general";
 
 export default function TeamDetailPage() {
   const params = useParams<{ teamId: string }>();
-  const router = useRouter();
+  const navigate = useNavigate();
   const { messages } = useLocale();
   const { authSession, teams, selectTeam, refreshTeams } = useAppSession();
 
-  const rawTeamId = params?.teamId;
-  const teamId =
-    typeof rawTeamId === "string"
-      ? decodeURIComponent(rawTeamId)
-      : Array.isArray(rawTeamId) && rawTeamId[0]
-        ? decodeURIComponent(rawTeamId[0])
-        : "";
+  const teamId = params.teamId ?? "";
 
   const [activeTab, setActiveTab] = useState<TeamTabValue>("members");
   const [detail, setDetail] = useState<TeamDetailResponse | null>(null);
@@ -286,7 +278,7 @@ export default function TeamDetailPage() {
                   const created = await createTeam(name);
                   await refreshTeams(created.id);
                   selectTeam(created.id);
-                  router.push(`/teams/${encodeURIComponent(created.id)}`);
+                  navigate(`/teams/${encodeURIComponent(created.id)}`);
                 });
               }}
               onTransferOwnership={async (targetUserId) => {
@@ -302,9 +294,9 @@ export default function TeamDetailPage() {
                   const fallback = nextTeams.find((item) => item.is_personal) ?? nextTeams[0];
                   if (fallback) {
                     selectTeam(fallback.id);
-                    router.replace(`/teams/${encodeURIComponent(fallback.id)}`);
+                    navigate(`/teams/${encodeURIComponent(fallback.id)}`, { replace: true });
                   } else {
-                    router.replace("/home");
+                    navigate("/home", { replace: true });
                   }
                 });
               }}
@@ -315,9 +307,9 @@ export default function TeamDetailPage() {
                   const fallback = nextTeams.find((item) => item.is_personal) ?? nextTeams[0];
                   if (fallback) {
                     selectTeam(fallback.id);
-                    router.replace(`/teams/${encodeURIComponent(fallback.id)}`);
+                    navigate(`/teams/${encodeURIComponent(fallback.id)}`, { replace: true });
                   } else {
-                    router.replace("/home");
+                    navigate("/home", { replace: true });
                   }
                 });
               }}

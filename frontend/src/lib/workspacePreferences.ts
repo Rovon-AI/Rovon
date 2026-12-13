@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useSyncExternalStore } from "react";
 
 const TUTORIAL_DISMISSED_KEY = "rovon.home.tutorial_dismissed.v1";

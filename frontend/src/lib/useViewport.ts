@@ -1,5 +1,3 @@
-"use client";
-
 import { useSyncExternalStore } from "react";
 
 // Matches Tailwind's `lg` breakpoint (1024px) where sidebars switch between drawers and docked panes.

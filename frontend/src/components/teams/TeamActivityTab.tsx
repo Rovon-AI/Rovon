@@ -1,5 +1,3 @@
-"use client";
-
 import { Activity, Search } from "lucide-react";
 import { useState } from "react";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";

@@ -16,6 +16,7 @@ from .export_jobs import export_job_manager
 from .realtime import dataset_event_hub
 from .routers import router
 from .scanner import scan_datasets
+from .static_frontend import register_frontend_routes
 from .team_router import team_router
 
 load_env()
@@ -34,6 +35,17 @@ def _get_cors_origins() -> list[str]:
     if not raw.strip():
         return DEFAULT_CORS_ORIGINS
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+
+def _is_docs_enabled() -> bool:
+    """Return True unless ``ROVON_ENABLE_DOCS`` is explicitly set to a falsy value."""
+    raw = os.getenv("ROVON_ENABLE_DOCS")
+    if raw is None or not raw.strip():
+        return True
+    normalized = raw.strip().lower()
+    if normalized in ("0", "false", "no", "off"):
+        return False
+    return True
 
 
 @asynccontextmanager
@@ -55,56 +67,66 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         dispose_engine()
 
 
-app = FastAPI(
-    title="Rovon API",
-    description="PaisyaluAI Rovon MVP API for LeRobot v3.0+ dataset inspection",
-    version="0.1.0",
-    lifespan=lifespan,
-)
+def create_app() -> FastAPI:
+    """Create and configure the FastAPI application instance."""
+    docs_enabled = _is_docs_enabled()
+    application = FastAPI(
+        title="Rovon API",
+        description="PaisyaluAI Rovon MVP API for LeRobot v3.0+ dataset inspection",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
+    )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_get_cors_origins(),
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=[
-        "Accept-Ranges",
-        "Content-Range",
-        "Content-Length",
-        "ETag",
-        "X-Rovon-Sprite-Cols",
-        "X-Rovon-Sprite-Rows",
-        "X-Rovon-Sprite-Tile-Width",
-        "X-Rovon-Sprite-Tile-Height",
-        "X-Rovon-Telemetry-Slots",
-        "X-Rovon-Telemetry-Samples",
-        "X-Rovon-Telemetry-State-Dim",
-        "X-Rovon-Telemetry-Action-Dim",
-    ],
-)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=_get_cors_origins(),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=[
+            "Accept-Ranges",
+            "Content-Range",
+            "Content-Length",
+            "ETag",
+            "X-Rovon-Sprite-Cols",
+            "X-Rovon-Sprite-Rows",
+            "X-Rovon-Sprite-Tile-Width",
+            "X-Rovon-Sprite-Tile-Height",
+            "X-Rovon-Telemetry-Slots",
+            "X-Rovon-Telemetry-Samples",
+            "X-Rovon-Telemetry-State-Dim",
+            "X-Rovon-Telemetry-Action-Dim",
+        ],
+    )
 
-app.include_router(auth_router)
-app.include_router(team_router)
-app.include_router(router)
+    application.include_router(auth_router)
+    application.include_router(team_router)
+    application.include_router(router)
+
+    @application.middleware("http")
+    async def add_security_headers(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        """Attach baseline defensive HTTP security headers to all responses."""
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if request.url.path.startswith("/api/auth/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
+    @application.get("/health")
+    def health_check() -> dict[str, str]:
+        """Lightweight liveness probe."""
+        return {"status": "ok"}
+
+    register_frontend_routes(application)
+    return application
 
 
-@app.middleware("http")
-async def add_security_headers(
-    request: Request,
-    call_next: Callable[[Request], Awaitable[Response]],
-) -> Response:
-    """Attach baseline defensive HTTP security headers to all API responses."""
-    response = await call_next(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    if request.url.path.startswith("/api/auth/"):
-        response.headers.setdefault("Cache-Control", "no-store")
-    return response
-
-
-@app.get("/health")
-def health_check() -> dict[str, str]:
-    """Lightweight liveness probe."""
-    return {"status": "ok"}
+app = create_app()

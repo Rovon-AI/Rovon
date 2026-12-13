@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect } from "react";
 import { applyLocaleToDocument, useLocale } from "@/lib/i18n";
 

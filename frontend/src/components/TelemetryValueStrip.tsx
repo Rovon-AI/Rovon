@@ -1,5 +1,3 @@
-"use client";
-
 import { memo } from "react";
 import { TELEMETRY_EMPTY_VALUE, type TelemetryAxisMeta } from "@/lib/telemetry";
 

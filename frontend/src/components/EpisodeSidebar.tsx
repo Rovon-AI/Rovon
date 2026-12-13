@@ -1,5 +1,3 @@
-"use client";
-
 import { Download, GitMerge, Loader2, Search, Upload, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";

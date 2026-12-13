@@ -1,5 +1,3 @@
-"use client";
-
 import { Camera } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";

@@ -84,7 +84,7 @@ jobs:
       - name: Run Vitest unit tests
         run: npm run test
 
-      - name: Build Next.js production bundle
+      - name: Build Vite production bundle
         run: npm run build
 
   frontend-e2e:
@@ -116,7 +116,7 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Build Next.js production bundle
+      - name: Build Vite production bundle
         run: npm run build
 
       - name: Run Playwright smoke E2E tests
@@ -133,7 +133,7 @@ jobs:
           retention-days: 7
 
   fullstack-e2e:
-    name: Full-Stack Integration E2E (PostgreSQL + Backend + Frontend)
+    name: Full-Stack Integration E2E (PostgreSQL + FastAPI Single Server)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -185,7 +185,7 @@ jobs:
         working-directory: frontend
         run: npx playwright install --with-deps chromium
 
-      - name: Run full-stack PostgreSQL + Backend + Frontend E2E suite
+      - name: Run full-stack PostgreSQL + FastAPI single-server E2E suite
         env:
           DATABASE_URL: postgresql+psycopg://rovon:rovon@127.0.0.1:5432/rovon
         run: bash scripts/run_fullstack_e2e.sh

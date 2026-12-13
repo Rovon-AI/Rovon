@@ -1,5 +1,3 @@
-"use client";
-
 import {
   BookOpen,
   ChevronDown,
@@ -16,8 +14,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { Link, useLocation, useNavigate } from "react-router";
 import { useEffect, useState, type ReactNode } from "react";
 import { useAppSession } from "@/components/AppSessionProvider";
 import { ThemeModeControl } from "@/components/ThemeModeControl";
@@ -30,8 +27,9 @@ import { setHomeTutorialDismissed } from "@/lib/workspacePreferences";
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "rovon.workspace.sidebar_collapsed.v1";
 
 export function WorkspaceShell({ children }: { children: ReactNode }) {
-  const router = useRouter();
-  const pathname = usePathname() || "/home";
+  const navigate = useNavigate();
+  const { pathname: rawPathname } = useLocation();
+  const pathname = rawPathname || "/home";
   const { messages } = useLocale();
   const {
     authStatus,
@@ -73,9 +71,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (authStatus === "unauthenticated") {
-      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+      navigate(`/login?next=${encodeURIComponent(pathname)}`, { replace: true });
     }
-  }, [authStatus, pathname, router]);
+  }, [authStatus, navigate, pathname]);
 
   // Keep selected team in sync when navigating directly to /teams/[teamId].
   useEffect(() => {
@@ -142,14 +140,14 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const handleShowTutorial = () => {
     setHomeTutorialDismissed(false);
     if (pathname !== "/home") {
-      router.push("/home");
+      navigate("/home");
     }
   };
 
   const handleTeamChange = (nextTeamId: string) => {
     selectTeam(nextTeamId);
     if (pathname.startsWith("/teams/")) {
-      router.push(`/teams/${nextTeamId}`);
+      navigate(`/teams/${nextTeamId}`);
     }
   };
 
@@ -191,7 +189,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           </Button>
 
           <Link
-            href="/home"
+            to="/home"
             className="flex shrink-0 items-center rounded px-1 py-1 transition-colors duration-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
           >
             <img
@@ -287,7 +285,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
                 <div className="flex flex-col gap-1 border-t border-neutral-200 pt-2 dark:border-neutral-800">
                   <Link
-                    href="/settings"
+                    to="/settings"
                     className="flex h-9 w-full items-center gap-2.5 rounded px-2.5 text-left text-sm font-medium text-neutral-800 transition-colors duration-100 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
                   >
                     <Settings className="h-4 w-4 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
@@ -370,7 +368,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               return (
                 <Link
                   key={item.id}
-                  href={item.href}
+                  to={item.href}
                   title={sidebarCollapsed ? item.label : undefined}
                   onClick={() => setMobileNavOpen(false)}
                   className={`relative flex h-11 items-center rounded text-[15px] transition-colors duration-100 ${
