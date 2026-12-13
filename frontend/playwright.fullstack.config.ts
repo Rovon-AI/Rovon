@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const FULLSTACK_PORT = Number(process.env.PLAYWRIGHT_FULLSTACK_PORT ?? 3101);
+const FULLSTACK_PORT = Number(process.env.PLAYWRIGHT_FULLSTACK_PORT ?? 8101);
 const BASE_URL = process.env.PLAYWRIGHT_FULLSTACK_BASE_URL ?? `http://127.0.0.1:${FULLSTACK_PORT}`;
 
 export default defineConfig({

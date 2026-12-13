@@ -1,23 +1,21 @@
-"use client";
-
 import { Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { useNavigate } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
 import { useLocale } from "@/lib/i18n";
 
 export default function RootRedirectPage() {
-  const router = useRouter();
+  const navigate = useNavigate();
   const { messages } = useLocale();
   const { authStatus } = useAppSession();
 
   useEffect(() => {
     if (authStatus === "authenticated") {
-      router.replace("/home");
+      navigate("/home", { replace: true });
     } else if (authStatus === "unauthenticated") {
-      router.replace("/login");
+      navigate("/login", { replace: true });
     }
-  }, [authStatus, router]);
+  }, [authStatus, navigate]);
 
   return (
     <div className="flex h-dvh w-screen items-center justify-center bg-zinc-50 text-zinc-600 dark:bg-neutral-950 dark:text-neutral-400">

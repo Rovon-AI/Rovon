@@ -1,12 +1,10 @@
-"use client";
-
 import { Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { useNavigate } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
 
-export default function TeamsIndexRedirectPage() {
-  const router = useRouter();
+export default function TeamsIndexPage() {
+  const navigate = useNavigate();
   const { selectedTeamId, teams, teamsLoading } = useAppSession();
 
   useEffect(() => {
@@ -15,11 +13,11 @@ export default function TeamsIndexRedirectPage() {
     }
     const targetId = selectedTeamId || teams[0]?.id;
     if (targetId) {
-      router.replace(`/teams/${encodeURIComponent(targetId)}`);
+      navigate(`/teams/${encodeURIComponent(targetId)}`, { replace: true });
     } else {
-      router.replace("/home");
+      navigate("/home", { replace: true });
     }
-  }, [router, selectedTeamId, teams, teamsLoading]);
+  }, [navigate, selectedTeamId, teams, teamsLoading]);
 
   return (
     <div className="flex h-64 items-center justify-center gap-2 text-xs text-zinc-500 dark:text-neutral-400">

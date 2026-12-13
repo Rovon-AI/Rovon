@@ -1,5 +1,3 @@
-"use client";
-
 import {
   ArrowRight,
   BookOpen,
@@ -11,9 +9,8 @@ import {
   Settings,
   Users,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
 import { ImportDatasetModal } from "@/components/ImportDatasetModal";
 import { Button } from "@/components/ui/button";
@@ -29,7 +26,7 @@ import type { DatasetSummary, ImportDatasetResult } from "@/types/rovon";
 const MAX_HOME_RECENT_DATASETS = 3;
 
 export default function HomePage() {
-  const router = useRouter();
+  const navigate = useNavigate();
   const { messages } = useLocale();
   const { authSession, selectedTeamId, activeTeam, refreshTeams } = useAppSession();
   const { showTutorial, dismissForever, showAgain } = useHomeTutorialVisibility();
@@ -111,9 +108,9 @@ export default function HomePage() {
       if (userId && tid && datasetId) {
         recordRecentDataset(userId, tid, datasetId);
       }
-      router.push(`/datasets/${encodeURIComponent(datasetId)}`);
+      navigate(`/datasets/${encodeURIComponent(datasetId)}`);
     },
-    [router, selectedTeamId, userId],
+    [navigate, selectedTeamId, userId],
   );
 
   const handleImported = async (result: ImportDatasetResult) => {
@@ -132,7 +129,7 @@ export default function HomePage() {
       title: hp.tutorialStep1Title,
       desc: hp.tutorialStep1Desc,
       actionLabel: hp.tutorialStep1Action,
-      onAction: () => router.push(teamHref),
+      onAction: () => navigate(teamHref),
     },
     {
       step: "02",
@@ -146,7 +143,7 @@ export default function HomePage() {
       title: hp.tutorialStep3Title,
       desc: hp.tutorialStep3Desc,
       actionLabel: hp.tutorialStep3Action,
-      onAction: () => router.push("/datasets"),
+      onAction: () => navigate("/datasets"),
     },
   ];
 
@@ -218,7 +215,7 @@ export default function HomePage() {
           </div>
 
           <Link
-            href="/datasets"
+            to="/datasets"
             className="inline-flex items-center gap-1 text-sm font-semibold text-[#0a4c95] transition-colors duration-100 hover:text-[#083c78] dark:text-blue-400 dark:hover:text-blue-300"
           >
             <span>{hp.viewAllDatasets}</span>
@@ -314,7 +311,7 @@ export default function HomePage() {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Link
-            href="/datasets"
+            to="/datasets"
             className="group flex flex-col justify-between rounded border border-neutral-200 bg-white p-5 transition-colors duration-100 hover:border-[#0a4c95] hover:bg-neutral-50/70 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-blue-500 dark:hover:bg-neutral-800/70"
           >
             <div className="flex items-start justify-between gap-3">
@@ -361,7 +358,7 @@ export default function HomePage() {
           </button>
 
           <Link
-            href={teamHref}
+            to={teamHref}
             className="group flex flex-col justify-between rounded border border-neutral-200 bg-white p-5 transition-colors duration-100 hover:border-[#0a4c95] hover:bg-neutral-50/70 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-blue-500 dark:hover:bg-neutral-800/70"
           >
             <div className="flex items-start justify-between gap-3">
@@ -383,7 +380,7 @@ export default function HomePage() {
           </Link>
 
           <Link
-            href="/settings"
+            to="/settings"
             className="group flex flex-col justify-between rounded border border-neutral-200 bg-white p-5 transition-colors duration-100 hover:border-[#0a4c95] hover:bg-neutral-50/70 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-blue-500 dark:hover:bg-neutral-800/70"
           >
             <div className="flex items-start justify-between gap-3">

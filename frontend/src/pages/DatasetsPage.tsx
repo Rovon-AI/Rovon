@@ -1,5 +1,3 @@
-"use client";
-
 import {
   ArrowDown,
   ArrowUp,
@@ -13,8 +11,8 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
 import { ImportDatasetModal } from "@/components/ImportDatasetModal";
 import {
@@ -55,7 +53,7 @@ function formatShortTimestamp(iso: string): string {
 }
 
 export default function DatasetsPage() {
-  const router = useRouter();
+  const navigate = useNavigate();
   const { messages } = useLocale();
   const { authSession, selectedTeamId, activeTeam, refreshTeams } = useAppSession();
 
@@ -164,9 +162,9 @@ export default function DatasetsPage() {
       if (uid && tid && datasetId) {
         recordRecentDataset(uid, tid, datasetId);
       }
-      router.push(`/datasets/${encodeURIComponent(datasetId)}`);
+      navigate(`/datasets/${encodeURIComponent(datasetId)}`);
     },
-    [authSession?.user.id, router, selectedTeamId],
+    [authSession?.user.id, navigate, selectedTeamId],
   );
 
   const handleImported = async (result: ImportDatasetResult) => {

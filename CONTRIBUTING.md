@@ -60,7 +60,7 @@ To run the Playwright smoke E2E suite (install Chromium once via `npx playwright
 cd frontend && npm run test:e2e
 ```
 
-To run the full-stack integration E2E suite against live PostgreSQL + FastAPI + Next.js (from the repository root):
+To run the full-stack integration E2E suite against live PostgreSQL + single-process FastAPI serving the built Vite SPA (from the repository root):
 
 ```bash
 bash scripts/run_fullstack_e2e.sh
