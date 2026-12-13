@@ -10,7 +10,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
-  User,
   Users,
   X,
 } from "lucide-react";
@@ -19,6 +18,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useAppSession } from "@/components/AppSessionProvider";
 import { ThemeModeControl } from "@/components/ThemeModeControl";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
+import { UserAvatar } from "@/components/UserAvatar";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useLocale } from "@/lib/i18n";
@@ -240,19 +240,24 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         </div>
 
         <div className="flex shrink-0 items-center gap-2.5">
-          {/* Account popover */}
+          {/* Circular avatar-only account trigger */}
           <Popover>
             <PopoverTrigger
               render={
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-9 gap-2 rounded border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-900 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
+                <button
+                  type="button"
+                  title={`${authSession.user.display_name} (@${authSession.user.username})`}
+                  aria-label={`${messages.account.menuTitle}: ${authSession.user.display_name} (@${authSession.user.username})`}
+                  className="relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full p-0 outline-none transition-colors duration-100 hover:ring-2 hover:ring-neutral-300 focus-visible:ring-2 focus-visible:ring-[#0a4c95] dark:hover:ring-neutral-600 dark:focus-visible:ring-blue-500"
                 />
               }
             >
-              <User className="h-4 w-4 text-neutral-600 dark:text-neutral-400" strokeWidth={1.75} />
-              <span className="max-w-[130px] truncate">{authSession.user.display_name}</span>
+              <UserAvatar
+                displayName={authSession.user.display_name}
+                username={authSession.user.username}
+                avatarUrl={authSession.user.avatar_url}
+                size="md"
+              />
             </PopoverTrigger>
             <PopoverContent
               align="end"
@@ -260,19 +265,32 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               className="w-64 rounded-md border-neutral-200 p-3.5 shadow-md dark:border-neutral-800 dark:bg-neutral-900"
             >
               <div className="space-y-3">
-                <div className="space-y-0.5 border-b border-neutral-200 pb-3 dark:border-neutral-800">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                      {authSession.user.display_name}
-                    </span>
-                    {authSession.user.is_dev_account && (
-                      <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200">
-                        {messages.account.devModeBadge}
+                <div className="flex items-start gap-2.5 border-b border-neutral-200 pb-3 dark:border-neutral-800">
+                  <UserAvatar
+                    displayName={authSession.user.display_name}
+                    username={authSession.user.username}
+                    avatarUrl={authSession.user.avatar_url}
+                    size="md"
+                  />
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                        {authSession.user.display_name}
                       </span>
+                      {authSession.user.is_dev_account && (
+                        <span className="shrink-0 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200">
+                          {messages.account.devModeBadge}
+                        </span>
+                      )}
+                    </div>
+                    <div className="truncate font-mono text-xs text-neutral-500 dark:text-neutral-400">
+                      @{authSession.user.username}
+                    </div>
+                    {authSession.user.email && (
+                      <div className="truncate text-xs text-neutral-600 dark:text-neutral-300">
+                        {authSession.user.email}
+                      </div>
                     )}
-                  </div>
-                  <div className="font-mono text-xs text-neutral-500 dark:text-neutral-400">
-                    @{authSession.user.username}
                   </div>
                 </div>
 

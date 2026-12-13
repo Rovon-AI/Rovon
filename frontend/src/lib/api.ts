@@ -25,6 +25,7 @@ import type {
   TeamDetailResponse,
   TeamMemberSummary,
   TeamSummary,
+  UpdateProfileRequest,
   WorkspaceBootstrapResponse,
 } from "@/types/rovon";
 
@@ -33,6 +34,16 @@ import type {
 export const API_BASE_URL: string = (import.meta.env?.VITE_API_URL ?? "")
   .trim()
   .replace(/\/+$/, "");
+
+export function resolveApiUrl(path: string | null | undefined): string | null {
+  if (!path) {
+    return null;
+  }
+  if (path.startsWith("/")) {
+    return `${API_BASE_URL}${path}`;
+  }
+  return path;
+}
 
 // Why delay object URL revocation: browsers initiate Blob downloads asynchronously after link.click();
 // revoking immediately on the same tick can cancel downloads before the stream starts.
@@ -285,6 +296,40 @@ export async function deleteAccount(password: string): Promise<DeleteAccountResp
   return requestJson<DeleteAccountResponse>(
     "/api/auth/delete-account",
     jsonRequestInit("POST", { password }),
+    AUTH_MUTATION_TIMEOUT_MS,
+  );
+}
+
+export async function updateProfile(
+  payload: UpdateProfileRequest,
+): Promise<AuthSession> {
+  return requestJson<AuthSession>(
+    "/api/auth/profile",
+    jsonRequestInit("PATCH", payload),
+    AUTH_MUTATION_TIMEOUT_MS,
+  );
+}
+
+export async function uploadProfileAvatar(
+  blob: Blob,
+  filename: string = "avatar.webp",
+): Promise<AuthSession> {
+  const formData = new FormData();
+  formData.append("file", blob, filename);
+  return requestJson<AuthSession>(
+    "/api/auth/profile/avatar",
+    {
+      method: "PUT",
+      body: formData,
+    },
+    AUTH_MUTATION_TIMEOUT_MS,
+  );
+}
+
+export async function deleteProfileAvatar(): Promise<AuthSession> {
+  return requestJson<AuthSession>(
+    "/api/auth/profile/avatar",
+    { method: "DELETE" },
     AUTH_MUTATION_TIMEOUT_MS,
   );
 }

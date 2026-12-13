@@ -344,9 +344,12 @@ _delete_account_limiter = SlidingWindowRateLimiter()
 
 def reset_rate_limiters() -> None:
     """Reset in-memory auth rate limiters (intended for unit/integration tests)."""
+    from .profile import reset_profile_rate_limiters
+
     _login_limiter.clear()
     _register_limiter.clear()
     _delete_account_limiter.clear()
+    reset_profile_rate_limiters()
 
 
 def get_client_ip(request: Request) -> str:
@@ -455,10 +458,15 @@ def _as_utc(dt: datetime) -> datetime:
 
 def build_auth_user_response(user: User) -> AuthUserResponse:
     """Serialize a ``User`` ORM instance into ``AuthUserResponse``."""
+    from .profile import build_avatar_url
+
     return AuthUserResponse(
         id=str(user.id),
         username=str(user.username),
         display_name=str(user.display_name),
+        email=str(user.email) if user.email else None,
+        show_email_to_team=bool(user.show_email_to_team),
+        avatar_url=build_avatar_url(user.id, user.avatar_version),
         role=str(user.role),
         is_dev_account=bool(user.is_dev_account),
         created_at=_as_utc(user.created_at).isoformat(),

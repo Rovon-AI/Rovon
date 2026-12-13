@@ -125,6 +125,7 @@ interface AppSessionContextValue {
   refreshTeams: (preferredTeamId?: string) => Promise<TeamSummary[]>;
   retryAuth: () => void;
   onAuthenticated: (session: AuthSession) => Promise<void>;
+  updateAuthSession: (session: AuthSession) => void;
   logout: () => Promise<void>;
   isLoggingOut: boolean;
   deleteAccount: (password: string) => Promise<DeleteAccountResponse>;
@@ -293,6 +294,10 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
     [loadTeamsForUser],
   );
 
+  const updateAuthSession = useCallback((session: AuthSession) => {
+    setAuthSession(session);
+  }, []);
+
   const logout = useCallback(async () => {
     setIsLoggingOut(true);
     try {
@@ -364,6 +369,7 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
       refreshTeams,
       retryAuth,
       onAuthenticated,
+      updateAuthSession,
       logout,
       isLoggingOut,
       deleteAccount,
@@ -386,6 +392,7 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
       selectedTeamId,
       teams,
       teamsLoading,
+      updateAuthSession,
     ],
   );
 
