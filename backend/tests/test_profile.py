@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import threading
 import unittest
 import uuid
 from http.cookies import SimpleCookie
@@ -16,7 +17,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from rovon_server.auth import SESSION_COOKIE_NAME, reset_rate_limiters
-from rovon_server.database import User, UserAvatar
+from rovon_server.database import User, UserAvatar, init_db
 from rovon_server.models import UpdateProfileRequest
 from rovon_server.profile import (
     AVATAR_MAX_UPLOAD_BYTES,
@@ -505,6 +506,28 @@ class ProfileIntegrationTests(PostgreSQLTransactionTestCase):
         self.assertIsNone(
             self.db.scalar(select(UserAvatar.user_id).where(UserAvatar.user_id == user_uuid))
         )
+
+    def test_init_db_does_not_deadlock_while_transaction_holds_users_access_share(self) -> None:
+        # Hold ACCESS SHARE on `users` inside the open test transaction.
+        self.db.scalar(select(User.id).limit(1))
+
+        thread_error: list[BaseException] = []
+
+        def _run_init() -> None:
+            try:
+                init_db()
+            except BaseException as exc:  # pragma: no cover - captured for assertion
+                thread_error.append(exc)
+
+        worker = threading.Thread(target=_run_init, daemon=True)
+        worker.start()
+        worker.join(timeout=5.0)
+
+        self.assertFalse(
+            worker.is_alive(),
+            "init_db() deadlocked while another transaction held ACCESS SHARE on users",
+        )
+        self.assertEqual(thread_error, [])
 
 
 if __name__ == "__main__":
