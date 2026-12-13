@@ -1,7 +1,7 @@
 "use client";
 
 import { Switch } from "@/components/ui/switch";
-import { useLocale } from "@/lib/i18n";
+import { formatMessage, useLocale } from "@/lib/i18n";
 import {
   SUPPORTED_FRAME_SKIP_STEPS,
   SUPPORTED_PLAYBACK_RATES,
@@ -9,8 +9,8 @@ import {
 } from "@/lib/settings";
 
 export function SettingsPlaybackSection() {
-  const { locale } = useLocale();
-  const isJa = locale === "ja";
+  const { messages } = useLocale();
+  const p = messages.settings.playback;
   const {
     settings,
     setAutoPlay,
@@ -20,35 +20,20 @@ export function SettingsPlaybackSection() {
     setConfirmBeforeDelete,
   } = useRovonSettings();
 
-  const shortcuts: ReadonlyArray<{ keys: string; action: string }> = isJa
-    ? [
-        { keys: "Space", action: "再生 / 一時停止" },
-        { keys: "← / →", action: "1 フレーム戻る / 進む" },
-        {
-          keys: "Shift + ← / →",
-          action: `${settings.frameSkipStep} フレーム戻る / 進む（下のスキップ幅と連動）`,
-        },
-        { keys: "↑ / ↓", action: "前のエピソード / 次のエピソード" },
-        { keys: "I / O", action: "現在フレームで Trim In / Out" },
-        { keys: "S", action: "現在フレームでエピソードを分割（Split）" },
-        { keys: "Del / ⌫", action: "選択中のエピソードを論理削除" },
-        { keys: "Ctrl / ⌘ + Z", action: "キュレーション操作を元に戻す（Undo）" },
-        { keys: "Ctrl + Y / ⌘⇧Z", action: "キュレーション操作をやり直す（Redo）" },
-      ]
-    : [
-        { keys: "Space", action: "Play / Pause" },
-        { keys: "← / →", action: "Step backward / forward 1 frame" },
-        {
-          keys: "Shift + ← / →",
-          action: `Skip backward / forward ${settings.frameSkipStep} frames`,
-        },
-        { keys: "↑ / ↓", action: "Previous / Next episode" },
-        { keys: "I / O", action: "Trim In / Out at current frame" },
-        { keys: "S", action: "Split episode at current frame" },
-        { keys: "Del / ⌫", action: "Soft-delete selected episode" },
-        { keys: "Ctrl / ⌘ + Z", action: "Undo curation edit" },
-        { keys: "Ctrl + Y / ⌘⇧Z", action: "Redo curation edit" },
-      ];
+  const shortcuts: ReadonlyArray<{ keys: string; action: string }> = [
+    { keys: "Space", action: p.shortcutPlayPause },
+    { keys: "← / →", action: p.shortcutStepFrame },
+    {
+      keys: "Shift + ← / →",
+      action: formatMessage(p.shortcutSkipFrames, { frames: settings.frameSkipStep }),
+    },
+    { keys: "↑ / ↓", action: p.shortcutSwitchEpisode },
+    { keys: "I / O", action: p.shortcutTrim },
+    { keys: "S", action: p.shortcutSplit },
+    { keys: "Del / ⌫", action: p.shortcutDelete },
+    { keys: "Ctrl / ⌘ + Z", action: p.shortcutUndo },
+    { keys: "Ctrl + Y / ⌘⇧Z", action: p.shortcutRedo },
+  ];
 
   return (
     <div className="space-y-8">
@@ -56,25 +41,19 @@ export function SettingsPlaybackSection() {
       <section className="space-y-4">
         <div className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
           <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-            {isJa ? "再生設定" : "Playback"}
+            {p.playbackTitle}
           </h2>
-          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            {isJa
-              ? "変更内容はブラウザに自動保存され、キュレーションスタジオへ即座に反映されます。"
-              : "Changes save automatically and take effect immediately in Curation Studio."}
-          </p>
+          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{p.playbackDesc}</p>
         </div>
 
         <div className="divide-y divide-neutral-200 rounded border border-neutral-200 bg-white dark:divide-neutral-800 dark:border-neutral-800 dark:bg-neutral-900">
           <label className="flex cursor-pointer items-center justify-between gap-4 px-5 py-4 hover:bg-neutral-50 dark:hover:bg-neutral-800/60">
             <div>
               <div className="text-sm font-semibold text-neutral-950 dark:text-neutral-100">
-                {isJa ? "エピソード選択時に自動再生（Autoplay）" : "Autoplay on episode select"}
+                {p.autoPlayTitle}
               </div>
               <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
-                {isJa
-                  ? "サイドバーやキーボードでエピソードを切り替えたときに自動再生を開始します。"
-                  : "Automatically begin playback whenever you switch episodes."}
+                {p.autoPlayDesc}
               </p>
             </div>
             <Switch checked={settings.autoPlay} onCheckedChange={setAutoPlay} />
@@ -83,12 +62,10 @@ export function SettingsPlaybackSection() {
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div>
               <div className="text-sm font-semibold text-neutral-950 dark:text-neutral-100">
-                {isJa ? "デフォルト再生速度" : "Default playback speed"}
+                {p.defaultRateTitle}
               </div>
               <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
-                {isJa
-                  ? "スタジオ起動時の基準再生速度を選択します。"
-                  : "Initial playback rate used when opening Curation Studio."}
+                {p.defaultRateDesc}
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -115,12 +92,10 @@ export function SettingsPlaybackSection() {
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div>
               <div className="text-sm font-semibold text-neutral-950 dark:text-neutral-100">
-                {isJa ? "コマ送りスキップ幅（Shift + ← / →）" : "Frame skip step (Shift + ← / →)"}
+                {p.frameSkipTitle}
               </div>
               <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
-                {isJa
-                  ? "Shift キーを押しながら左右矢印を押したときにスキップするフレーム数です。"
-                  : "Number of frames jumped when holding Shift with Left/Right arrow keys."}
+                {p.frameSkipDesc}
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -150,7 +125,7 @@ export function SettingsPlaybackSection() {
       <section className="space-y-4">
         <div className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
           <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-            {isJa ? "キュレーション編集" : "Curation"}
+            {p.curationTitle}
           </h2>
         </div>
 
@@ -158,12 +133,10 @@ export function SettingsPlaybackSection() {
           <label className="flex cursor-pointer items-center justify-between gap-4 px-5 py-4 hover:bg-neutral-50 dark:hover:bg-neutral-800/60">
             <div>
               <div className="text-sm font-semibold text-neutral-950 dark:text-neutral-100">
-                {isJa ? "論理削除済みエピソードをデフォルト表示" : "Show soft-deleted episodes by default"}
+                {p.showDeletedTitle}
               </div>
               <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
-                {isJa
-                  ? "オフにすると削除済みエピソードを一覧から隠し、有効なエピソードだけに集中できます。"
-                  : "Hide soft-deleted episodes in the sidebar to focus on active episodes."}
+                {p.showDeletedDesc}
               </p>
             </div>
             <Switch checked={settings.showDeleted} onCheckedChange={setShowDeleted} />
@@ -172,12 +145,10 @@ export function SettingsPlaybackSection() {
           <label className="flex cursor-pointer items-center justify-between gap-4 px-5 py-4 hover:bg-neutral-50 dark:hover:bg-neutral-800/60">
             <div>
               <div className="text-sm font-semibold text-neutral-950 dark:text-neutral-100">
-                {isJa ? "削除時の確認ダイアログを表示" : "Show confirmation dialog before deleting"}
+                {p.confirmDeleteTitle}
               </div>
               <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
-                {isJa
-                  ? "オフにするとキーボードやボタンからワンアクションで高速に論理削除できます（Undo 可）。"
-                  : "Turn off for rapid one-key soft-deletion while curating large datasets (Undo still available)."}
+                {p.confirmDeleteDesc}
               </p>
             </div>
             <Switch
@@ -192,21 +163,17 @@ export function SettingsPlaybackSection() {
       <section className="space-y-4">
         <div className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
           <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-            {isJa ? "キーボードショートカット" : "Keyboard shortcuts"}
+            {p.shortcutsTitle}
           </h2>
-          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            {isJa
-              ? "キュレーションスタジオで利用できるキーボード操作一覧です。"
-              : "Keyboard shortcuts active inside Curation Studio."}
-          </p>
+          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{p.shortcutsDesc}</p>
         </div>
 
         <div className="overflow-hidden rounded border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
           <table className="w-full border-collapse text-left text-sm">
             <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold tracking-wider text-neutral-600 uppercase dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
               <tr>
-                <th className="w-48 px-5 py-2.5">{isJa ? "キー" : "Shortcut"}</th>
-                <th className="px-5 py-2.5">{isJa ? "動作" : "Action"}</th>
+                <th className="w-48 px-5 py-2.5">{p.colShortcut}</th>
+                <th className="px-5 py-2.5">{p.colAction}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
@@ -217,7 +184,9 @@ export function SettingsPlaybackSection() {
                       {item.keys}
                     </kbd>
                   </td>
-                  <td className="px-5 py-3 text-sm text-neutral-700 dark:text-neutral-300">{item.action}</td>
+                  <td className="px-5 py-3 text-sm text-neutral-700 dark:text-neutral-300">
+                    {item.action}
+                  </td>
                 </tr>
               ))}
             </tbody>

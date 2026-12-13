@@ -5,7 +5,6 @@ import {
   ChevronDown,
   Cpu,
   Database,
-  Globe,
   Home,
   Loader2,
   LogOut,
@@ -25,7 +24,7 @@ import { ThemeModeControl } from "@/components/ThemeModeControl";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { SUPPORTED_LOCALES, useLocale } from "@/lib/i18n";
+import { useLocale } from "@/lib/i18n";
 import { setHomeTutorialDismissed } from "@/lib/workspacePreferences";
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "rovon.workspace.sidebar_collapsed.v1";
@@ -33,7 +32,7 @@ const SIDEBAR_COLLAPSED_STORAGE_KEY = "rovon.workspace.sidebar_collapsed.v1";
 export function WorkspaceShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname() || "/home";
-  const { locale, setLocale, messages } = useLocale();
+  const { messages } = useLocale();
   const {
     authStatus,
     authSession,
@@ -132,7 +131,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     },
     {
       id: "robots",
-      label: locale === "ja" ? "ロボット連携" : "Robots",
+      label: messages.workspace.robotsNavLabel,
       icon: Cpu,
       isActive: false,
       disabled: true,
@@ -243,27 +242,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         </div>
 
         <div className="flex shrink-0 items-center gap-2.5">
-          {/* Language toggle */}
-          <div className="hidden items-center rounded border border-neutral-300 bg-neutral-50 p-0.5 sm:flex dark:border-neutral-800 dark:bg-neutral-950">
-            {SUPPORTED_LOCALES.map((item) => {
-              const active = locale === item.code;
-              return (
-                <button
-                  key={item.code}
-                  type="button"
-                  onClick={() => setLocale(item.code)}
-                  className={`rounded-xs px-2.5 py-1 text-xs font-semibold transition-colors duration-100 ${
-                    active
-                      ? "bg-white text-neutral-950 ring-1 ring-neutral-300 dark:bg-neutral-800 dark:text-neutral-50 dark:ring-neutral-700"
-                      : "text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100"
-                  }`}
-                >
-                  {item.code.toUpperCase()}
-                </button>
-              );
-            })}
-          </div>
-
           {/* Account popover */}
           <Popover>
             <PopoverTrigger
@@ -302,32 +280,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
                 <div className="space-y-1.5">
                   <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-                    {locale === "ja" ? "テーマ" : "Theme"}
+                    {messages.common.themeLabel}
                   </div>
                   <ThemeModeControl className="w-full" />
-                </div>
-
-                <div className="space-y-1.5 sm:hidden">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-neutral-500 dark:text-neutral-400">
-                    <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    <span>{messages.account.languageLabel}</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {SUPPORTED_LOCALES.map((item) => (
-                      <button
-                        key={item.code}
-                        type="button"
-                        onClick={() => setLocale(item.code)}
-                        className={`rounded border px-2.5 py-1.5 text-xs font-semibold transition-colors duration-100 ${
-                          locale === item.code
-                            ? "border-[#0a4c95] bg-blue-50 text-[#0a4c95] dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-300"
-                            : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
                 </div>
 
                 <div className="flex flex-col gap-1 border-t border-neutral-200 pt-2 dark:border-neutral-800">
@@ -395,7 +350,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                     key={item.id}
                     title={
                       sidebarCollapsed
-                        ? `${item.label} (${locale === "ja" ? "未実装" : "Not implemented"})`
+                        ? `${item.label} (${messages.common.unimplemented})`
                         : undefined
                     }
                     aria-disabled="true"
@@ -477,7 +432,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               ) : (
                 <>
                   <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
-                  <span>{locale === "ja" ? "サイドバーを折りたたむ" : "Collapse sidebar"}</span>
+                  <span>{messages.workspace.collapseSidebar}</span>
                 </>
               )}
             </button>
