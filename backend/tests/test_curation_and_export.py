@@ -20,9 +20,9 @@ from unittest.mock import patch
 import av
 import numpy as np
 import pandas as pd
-from PIL import Image
 import pyarrow as pa
 import pyarrow.parquet as pq
+from PIL import Image
 
 from rovon_server.editor import EditValidationError, slice_clips
 from rovon_server.exporter import export_dataset_zip

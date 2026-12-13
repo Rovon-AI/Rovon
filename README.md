@@ -223,9 +223,10 @@ The frontend listens on `0.0.0.0:3000` by default and proxies `/api/*` requests 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture guidelines and contribution details.
 
 ```bash
-cd backend && uv run python -m unittest discover -s tests
-cd frontend && npx tsc --noEmit && npm run test && npm run build
+cd backend && uv run ruff check src tests && uv run python -m unittest discover -s tests
+cd frontend && npm run lint && npx tsc --noEmit && npm run test && npm run build
 cd frontend && npm run test:e2e
+bash scripts/run_fullstack_e2e.sh
 ```
 
 ---

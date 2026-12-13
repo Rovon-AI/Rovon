@@ -1,0 +1,91 @@
+name: Dependency Security Audit
+
+on:
+  schedule:
+    # Weekly audit on Monday at 00:00 UTC
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "backend/pyproject.toml"
+      - "backend/uv.lock"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+
+permissions:
+  contents: read
+
+jobs:
+  python-audit:
+    name: Backend Dependency Audit (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Export locked production requirements and audit for high/critical advisories
+        working-directory: backend
+        run: |
+          uv export --frozen --no-hashes --no-dev -o /tmp/requirements.txt
+          set +e
+          uvx pip-audit -r /tmp/requirements.txt --format json --output /tmp/pip-audit.json
+          audit_rc=$?
+          set -e
+          if [ ! -f /tmp/pip-audit.json ]; then
+            echo "pip-audit failed before producing JSON output (exit $audit_rc)"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          import sys
+          import urllib.request
+
+          data = json.load(open("/tmp/pip-audit.json", encoding="utf-8"))
+          high_or_critical = []
+          for dep in data.get("dependencies", []):
+              for vuln in dep.get("vulns", []):
+                  vid = vuln.get("id", "UNKNOWN")
+                  severity = "UNKNOWN"
+                  try:
+                      req = urllib.request.urlopen(f"https://api.osv.dev/v1/vulns/{vid}", timeout=5)
+                      osv = json.loads(req.read().decode("utf-8"))
+                      severity = str(osv.get("database_specific", {}).get("severity", "UNKNOWN")).upper()
+                  except Exception:
+                      pass
+                  msg = f"{dep['name']}=={dep['version']} {vid} (severity={severity}, fix={vuln.get('fix_versions')})"
+                  if severity in {"HIGH", "CRITICAL"}:
+                      print(f"::error::{msg}")
+                      high_or_critical.append(msg)
+                  else:
+                      print(f"::warning::{msg}")
+          if high_or_critical:
+              sys.exit(1)
+          print("No HIGH or CRITICAL Python production vulnerabilities detected.")
+          PY
+
+  npm-audit:
+    name: Frontend Dependency Audit (npm audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Audit production npm dependencies (high/critical)
+        run: npm audit --omit=dev --audit-level=high

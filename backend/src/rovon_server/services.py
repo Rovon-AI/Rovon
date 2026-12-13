@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import math
+import threading
+import uuid
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
-import json
-import math
 from pathlib import Path
-import threading
 from typing import Any, Generic, TypeVar
 from urllib.parse import quote
-import uuid
 
 import numpy as np
 import pyarrow as pa
