@@ -102,6 +102,9 @@ export const MOCK_USERS: Record<"alice01" | "bob01", AuthUser> = {
     id: "user-alice",
     username: "alice01",
     display_name: "Alice Owner",
+    email: null,
+    show_email_to_team: false,
+    avatar_url: null,
     role: "user",
     is_dev_account: false,
     created_at: "2026-01-01T00:00:00Z",
@@ -111,6 +114,9 @@ export const MOCK_USERS: Record<"alice01" | "bob01", AuthUser> = {
     id: "user-bob",
     username: "bob01",
     display_name: "Bob Viewer",
+    email: null,
+    show_email_to_team: false,
+    avatar_url: null,
     role: "user",
     is_dev_account: false,
     created_at: "2026-01-02T00:00:00Z",
@@ -165,7 +171,11 @@ export interface MockApiOptions {
  * a shared PostgreSQL database or encoding MP4 fixtures on every run.
  */
 export async function installMockRovonApi(page: Page, options: MockApiOptions = {}) {
-  const users: AuthUser[] = [MOCK_USERS.alice01, MOCK_USERS.bob01];
+  const users: AuthUser[] = [
+    { ...MOCK_USERS.alice01 },
+    { ...MOCK_USERS.bob01 },
+  ];
+  const avatarPayloads = new Map<string, { bytes: Buffer; contentType: string }>();
   const passwords = new Map<string, string>([
     ["alice01", "TestPass123"],
     ["bob01", "TestPass123"],
@@ -190,11 +200,26 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
     user_id: user.id,
     username: user.username,
     display_name: user.display_name,
+    email: user.show_email_to_team && user.email ? user.email : null,
+    avatar_url: user.avatar_url,
     role,
     custom_permissions: { ...overrides },
     effective_permissions: resolvePermissions(role, overrides),
     joined_at: "2026-06-01T00:00:00Z",
   });
+
+  const syncMemberProfile = (member: TeamMemberSummary): TeamMemberSummary => {
+    const latest = users.find((u) => u.id === member.user_id);
+    if (!latest) {
+      return member;
+    }
+    return {
+      ...member,
+      display_name: latest.display_name,
+      email: latest.show_email_to_team && latest.email ? latest.email : null,
+      avatar_url: latest.avatar_url,
+    };
+  };
 
   const teams: TeamRecord[] = [
     {
@@ -580,6 +605,9 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
         id: `user-${username}`,
         username,
         display_name: body.display_name?.trim() || username,
+        email: null,
+        show_email_to_team: false,
+        avatar_url: null,
         role: "user",
         is_dev_account: false,
         created_at: new Date().toISOString(),
@@ -670,6 +698,64 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
       return fulfillJson(route, { detail: "Authentication required." }, 401);
     }
 
+    if (pathname === "/api/auth/profile" && method === "PATCH") {
+      const body = request.postDataJSON() as {
+        display_name?: string;
+        email?: string | null;
+        show_email_to_team?: boolean;
+      };
+      const cleanedName = (body.display_name ?? "").trim();
+      if (!cleanedName) {
+        return fulfillJson(route, { detail: "Display name is required." }, 422);
+      }
+      const cleanedEmail = body.email ? body.email.trim().toLowerCase() : null;
+      user.display_name = cleanedName;
+      user.email = cleanedEmail || null;
+      user.show_email_to_team = Boolean(user.email && body.show_email_to_team);
+      return fulfillJson(route, currentSession());
+    }
+
+    if (pathname === "/api/auth/profile/avatar" && method === "PUT") {
+      const bodyBuffer = request.postDataBuffer() ?? Buffer.alloc(0);
+      const tinyPng = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "base64",
+      );
+      avatarPayloads.set(user.id, {
+        bytes: bodyBuffer.length > 0 ? tinyPng : tinyPng,
+        contentType: "image/png",
+      });
+      user.avatar_url = `/api/users/${user.id}/avatar?v=${Date.now()}`;
+      return fulfillJson(route, currentSession());
+    }
+
+    if (pathname === "/api/auth/profile/avatar" && method === "DELETE") {
+      avatarPayloads.delete(user.id);
+      user.avatar_url = null;
+      return fulfillJson(route, currentSession());
+    }
+
+    const userAvatarMatch = /^\/api\/users\/([^/]+)\/avatar$/.exec(pathname);
+    if (userAvatarMatch && method === "GET") {
+      const targetUserId = decodeURIComponent(userAvatarMatch[1]);
+      const sharesTeam =
+        targetUserId === user.id ||
+        teams.some(
+          (t) =>
+            t.members.some((m) => m.user_id === user.id) &&
+            t.members.some((m) => m.user_id === targetUserId),
+        );
+      const stored = avatarPayloads.get(targetUserId);
+      if (!sharesTeam || !stored) {
+        return fulfillJson(route, { detail: "Avatar not found." }, 404);
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: stored.contentType,
+        body: stored.bytes,
+      });
+    }
+
     // Teams list
     if (pathname === "/api/teams" && method === "GET") {
       const list = teams
@@ -689,7 +775,7 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
       }
       const payload: TeamDetailResponse = {
         team: summary,
-        members: record.members,
+        members: record.members.map(syncMemberProfile),
       };
       return fulfillJson(route, payload);
     }
@@ -720,7 +806,7 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
         role: AssignableTeamRole;
         custom_permissions?: Partial<Record<OverridablePermissionKey, boolean>> | null;
       };
-      const targetUser = Object.values(MOCK_USERS).find((u) => u.username === body.username);
+      const targetUser = users.find((u) => u.username === body.username);
       if (!targetUser) {
         return fulfillJson(route, { detail: "User not found." }, 404);
       }

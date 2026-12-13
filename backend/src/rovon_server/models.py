@@ -484,9 +484,15 @@ PASSWORD_MAX_LENGTH = 20
 USERNAME_MIN_LENGTH = 3
 USERNAME_MAX_LENGTH = 32
 DISPLAY_NAME_MAX_LENGTH = 64
+EMAIL_MAX_LENGTH = 254
 
 _PASSWORD_PATTERN = re.compile(r"[A-Za-z0-9]{5,20}")
 _USERNAME_PATTERN = re.compile(r"[A-Za-z0-9]{3,32}")
+_EMAIL_PATTERN = re.compile(
+    r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
+)
 
 
 def validate_password_format(value: str) -> str:
@@ -519,6 +525,36 @@ def validate_display_name(value: str | None) -> str | None:
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
         raise ValueError("Display name contains invalid control characters.")
     return cleaned
+
+
+def validate_required_display_name(value: str) -> str:
+    """Require a non-empty display name within length and character bounds."""
+    if not isinstance(value, str):
+        raise ValueError("Display name must be a string.")
+    cleaned = validate_display_name(value)
+    if cleaned is None:
+        raise ValueError("Display name is required.")
+    return cleaned
+
+
+def validate_optional_email(value: str | None) -> str | None:
+    """Normalize optional email address and validate RFC-like structure without whitespace/control chars."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Email must be a string.")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > EMAIL_MAX_LENGTH:
+        raise ValueError(f"Email must be at most {EMAIL_MAX_LENGTH} characters.")
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in cleaned):
+        raise ValueError("Email contains invalid whitespace or control characters.")
+    if ".." in cleaned:
+        raise ValueError("Email format is invalid.")
+    if not _EMAIL_PATTERN.fullmatch(cleaned):
+        raise ValueError("Email format is invalid.")
+    return cleaned.lower()
 
 
 class AuthConfigResponse(BaseModel):
@@ -572,12 +608,33 @@ class LoginRequest(BaseModel):
         return validate_password_format(value)
 
 
+class UpdateProfileRequest(BaseModel):
+    """Payload for updating the authenticated user's public profile."""
+
+    display_name: str
+    email: str | None = None
+    show_email_to_team: StrictBool = False
+
+    @field_validator("display_name")
+    @classmethod
+    def _validate_display_name(cls, value: str) -> str:
+        return validate_required_display_name(value)
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, value: str | None) -> str | None:
+        return validate_optional_email(value)
+
+
 class AuthUserResponse(BaseModel):
     """Authenticated user profile returned to the frontend."""
 
     id: str
     username: str
     display_name: str
+    email: str | None = None
+    show_email_to_team: bool = False
+    avatar_url: str | None = None
     role: str
     is_dev_account: bool
     created_at: str
@@ -618,6 +675,8 @@ class TeamMemberSummary(BaseModel):
     user_id: str
     username: str
     display_name: str
+    email: str | None = None
+    avatar_url: str | None = None
     role: TeamRole
     custom_permissions: dict[str, bool] = Field(default_factory=dict)
     effective_permissions: TeamPermissions

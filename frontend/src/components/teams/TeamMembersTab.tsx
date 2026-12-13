@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MemberPermissionDrawer } from "@/components/teams/MemberPermissionDrawer";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
+import { UserAvatar } from "@/components/UserAvatar";
 import { ASSIGNABLE_ROLES, formatIsoDate } from "@/components/teams/teamPermissions";
 import { formatMessage, useLocale } from "@/lib/i18n";
 import type {
@@ -186,17 +187,36 @@ export function TeamMembersTab({
               return (
                 <tr key={member.user_id} className="transition-colors duration-100 hover:bg-neutral-50 dark:hover:bg-neutral-800/60">
                   <td className="px-5 py-3.5">
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-[15px] font-semibold text-neutral-950 dark:text-neutral-100">{member.display_name}</span>
-                      <span className="font-mono text-xs text-neutral-500 dark:text-neutral-400">@{member.username}</span>
-                      {isSelf && (
-                        <Badge
-                          variant="outline"
-                          className="h-5 rounded border-neutral-300 bg-neutral-50 px-1.5 text-[11px] font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
-                        >
-                          {tm.youBadge}
-                        </Badge>
-                      )}
+                    <div className="flex items-center gap-3">
+                      <UserAvatar
+                        displayName={member.display_name}
+                        username={member.username}
+                        avatarUrl={member.avatar_url}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-[15px] font-semibold text-neutral-950 dark:text-neutral-100">
+                            {member.display_name}
+                          </span>
+                          <span className="font-mono text-xs text-neutral-500 dark:text-neutral-400">
+                            @{member.username}
+                          </span>
+                          {isSelf && (
+                            <Badge
+                              variant="outline"
+                              className="h-5 rounded border-neutral-300 bg-neutral-50 px-1.5 text-[11px] font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
+                            >
+                              {tm.youBadge}
+                            </Badge>
+                          )}
+                        </div>
+                        {member.email && (
+                          <div className="truncate text-xs text-neutral-500 dark:text-neutral-400">
+                            {member.email}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </td>
 

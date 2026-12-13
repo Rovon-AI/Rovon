@@ -35,6 +35,7 @@ from .models import (
     TeamRole,
     TeamSummary,
 )
+from .profile import build_avatar_url
 from .realtime import emit_access_change_in_tx
 
 DEFAULT_TEAM_SLUG = "default"
@@ -379,6 +380,8 @@ def _build_member_summary(member: TeamMember, user: User) -> TeamMemberSummary:
         user_id=str(user.id),
         username=user.username,
         display_name=user.display_name,
+        email=str(user.email) if (user.show_email_to_team and user.email) else None,
+        avatar_url=build_avatar_url(user.id, user.avatar_version),
         role=role_val,
         custom_permissions=raw_custom,
         effective_permissions=resolve_member_permissions(member.role, member.permissions_json),

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from .auth import (
@@ -41,9 +42,24 @@ from .models import (
     LoginRequest,
     LogoutResponse,
     RegisterRequest,
+    UpdateProfileRequest,
+)
+from .profile import (
+    AVATAR_MAX_UPLOAD_BYTES,
+    AVATAR_UPLOAD_READ_CHUNK_BYTES,
+    AvatarPayloadTooLargeError,
+    ProfileValidationError,
+    check_avatar_upload_rate_limit,
+    check_profile_update_rate_limit,
+    delete_user_avatar,
+    get_authorized_user_avatar,
+    sanitize_and_encode_avatar,
+    update_user_profile,
+    upsert_user_avatar,
 )
 
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
+user_router = APIRouter(prefix="/api/users", tags=["users"])
 
 
 def _apply_no_store(response: Response) -> None:
@@ -223,3 +239,127 @@ def post_delete_account(
 
     clear_session_cookie(response, request)
     return result
+
+
+@auth_router.patch("/profile", response_model=AuthSessionResponse)
+def patch_profile(
+    payload: UpdateProfileRequest,
+    response: Response,
+    ctx: AuthenticatedContext = Depends(require_authenticated_context),
+    db: Session = Depends(get_db),
+) -> AuthSessionResponse:
+    """Update display name, optional email, and email team-visibility for the authenticated user."""
+    _apply_no_store(response)
+    try:
+        check_profile_update_rate_limit(str(ctx.user.id))
+        updated_user = update_user_profile(db, ctx.user.id, payload)
+    except AuthRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
+    except AuthCredentialsError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+
+    return build_auth_session_response(updated_user, ctx.session)
+
+
+@auth_router.put("/profile/avatar", response_model=AuthSessionResponse)
+async def put_profile_avatar(
+    response: Response,
+    file: UploadFile = File(...),
+    ctx: AuthenticatedContext = Depends(require_authenticated_context),
+    db: Session = Depends(get_db),
+) -> AuthSessionResponse:
+    """Validate, EXIF-strip, re-encode to WebP, and store the authenticated user's avatar."""
+    _apply_no_store(response)
+    try:
+        check_avatar_upload_rate_limit(str(ctx.user.id))
+        chunks: list[bytes] = []
+        total_bytes = 0
+        while True:
+            chunk = await file.read(AVATAR_UPLOAD_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+            if total_bytes > AVATAR_MAX_UPLOAD_BYTES:
+                raise AvatarPayloadTooLargeError("Avatar image must be 5 MB or smaller.")
+            chunks.append(chunk)
+        raw_bytes = b"".join(chunks)
+
+        webp_bytes, sha256_etag = await run_in_threadpool(sanitize_and_encode_avatar, raw_bytes)
+        updated_user = upsert_user_avatar(db, ctx.user.id, webp_bytes, sha256_etag)
+    except AuthRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
+    except AvatarPayloadTooLargeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=str(exc),
+        ) from exc
+    except ProfileValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except AuthCredentialsError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    finally:
+        await file.close()
+
+    return build_auth_session_response(updated_user, ctx.session)
+
+
+@auth_router.delete("/profile/avatar", response_model=AuthSessionResponse)
+def delete_profile_avatar_endpoint(
+    response: Response,
+    ctx: AuthenticatedContext = Depends(require_authenticated_context),
+    db: Session = Depends(get_db),
+) -> AuthSessionResponse:
+    """Remove the authenticated user's custom avatar image."""
+    _apply_no_store(response)
+    try:
+        check_avatar_upload_rate_limit(str(ctx.user.id))
+        updated_user = delete_user_avatar(db, ctx.user.id)
+    except AuthRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
+    except AuthCredentialsError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+
+    return build_auth_session_response(updated_user, ctx.session)
+
+
+@user_router.get("/{user_id}/avatar")
+def get_user_avatar(
+    user_id: str,
+    request: Request,
+    ctx: AuthenticatedContext = Depends(require_authenticated_context),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Serve a user's sanitized WebP avatar only to self or shared-team members."""
+    avatar = get_authorized_user_avatar(db, ctx.user.id, user_id)
+    if avatar is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Avatar not found.")
+
+    etag = f'"{avatar.sha256_etag}"'
+    headers = {
+        "Cache-Control": "private, no-cache",
+        "Vary": "Cookie",
+        "ETag": etag,
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": 'inline; filename="avatar.webp"',
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+    }
+    if request.headers.get("if-none-match", "").strip() == etag:
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+
+    return Response(
+        content=avatar.image_bytes,
+        media_type=avatar.content_type,
+        headers=headers,
+    )
