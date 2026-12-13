@@ -466,7 +466,6 @@ export const EN_MESSAGES: AppMessages = {
         "Choose the interface language for Rovon. Your selection is saved in your browser and applied immediately.",
       currentLabel: "Current language",
       listLabel: "Available languages",
-      selectedBadge: "Selected",
     },
     sessions: {
       title: "Active sessions",
