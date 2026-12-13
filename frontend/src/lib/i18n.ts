@@ -4,7 +4,7 @@ import { useCallback, useSyncExternalStore } from "react";
 
 import { EN_MESSAGES } from "@/lib/locales/en";
 import { JA_MESSAGES } from "@/lib/locales/ja";
-import type { AppMessages, Locale, LocaleFlagId, LocaleMeta } from "@/lib/locales/types";
+import type { AppMessages, Locale, LocaleMeta } from "@/lib/locales/types";
 
 export type { AppMessages, Locale, LocaleFlagId, LocaleMeta } from "@/lib/locales/types";
 export { EN_MESSAGES, JA_MESSAGES };
