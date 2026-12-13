@@ -28,9 +28,9 @@ import type {
   WorkspaceBootstrapResponse,
 } from "@/types/rovon";
 
-// Default to same-origin relative paths so Next.js proxies /api/* to the local backend.
-// Setting NEXT_PUBLIC_API_URL explicitly still overrides this for split deployments.
-export const API_BASE_URL: string = (process.env.NEXT_PUBLIC_API_URL ?? "")
+// Default to same-origin relative paths so FastAPI serves both UI and /api/* on one port
+// (or Vite dev server proxies /api/* during local HMR). Setting VITE_API_URL overrides for split deployments.
+export const API_BASE_URL: string = (import.meta.env?.VITE_API_URL ?? "")
   .trim()
   .replace(/\/+$/, "");
 

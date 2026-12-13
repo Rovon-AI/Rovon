@@ -13,6 +13,6 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.ts"],
-    exclude: ["e2e/**", "node_modules/**", ".next/**"],
+    exclude: ["e2e/**", "e2e-fullstack/**", "node_modules/**", "dist/**"],
   },
 });

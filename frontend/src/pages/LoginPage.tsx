@@ -1,15 +1,13 @@
-"use client";
-
 import { Loader2 } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect } from "react";
+import { useEffect } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import { sanitizeNextPath, useAppSession } from "@/components/AppSessionProvider";
 import { AuthGate } from "@/components/AuthGate";
 import { useLocale } from "@/lib/i18n";
 
-function LoginPageContent() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
+export default function LoginPage() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { messages } = useLocale();
   const {
     authStatus,
@@ -19,13 +17,13 @@ function LoginPageContent() {
     onAuthenticated,
   } = useAppSession();
 
-  const nextPath = sanitizeNextPath(searchParams?.get("next"));
+  const nextPath = sanitizeNextPath(searchParams.get("next"));
 
   useEffect(() => {
     if (authStatus === "authenticated") {
-      router.replace(nextPath);
+      navigate(nextPath, { replace: true });
     }
-  }, [authStatus, nextPath, router]);
+  }, [authStatus, navigate, nextPath]);
 
   if (authStatus === "checking" || authStatus === "authenticated") {
     return (
@@ -60,22 +58,8 @@ function LoginPageContent() {
       }
       onAuthenticated={async (session) => {
         await onAuthenticated(session);
-        router.replace(nextPath);
+        navigate(nextPath, { replace: true });
       }}
     />
-  );
-}
-
-export default function LoginPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="flex h-dvh w-screen items-center justify-center bg-zinc-50 text-zinc-500 dark:bg-neutral-950 dark:text-neutral-400">
-          <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
-        </div>
-      }
-    >
-      <LoginPageContent />
-    </Suspense>
   );
 }
