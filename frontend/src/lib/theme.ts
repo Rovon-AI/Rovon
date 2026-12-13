@@ -1,5 +1,3 @@
-"use client";
-
 import { useSyncExternalStore } from "react";
 import { type ThemeMode, useRovonSettings } from "@/lib/settings";
 import { SYSTEM_DARK_MEDIA_QUERY, THEME_INIT_SCRIPT } from "@/lib/themeInitScript";

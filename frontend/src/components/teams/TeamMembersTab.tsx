@@ -1,5 +1,3 @@
-"use client";
-
 import { Link2, Loader2, SlidersHorizontal, Trash2, UserPlus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import {

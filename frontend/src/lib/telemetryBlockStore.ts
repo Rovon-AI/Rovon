@@ -1,5 +1,3 @@
-"use client";
-
 import { buildTelemetryBlockUrl, clampNumber } from "@/lib/clipPlayback";
 import { LruCache } from "@/lib/lruCache";
 import type { EpisodeSummary, EpisodeTelemetryResponse } from "@/types/rovon";
