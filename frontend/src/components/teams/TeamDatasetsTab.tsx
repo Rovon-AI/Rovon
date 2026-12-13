@@ -24,7 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
-import { useLocale } from "@/lib/i18n";
+import { formatMessage, useLocale } from "@/lib/i18n";
 import type {
   DatasetSummary,
   TeamMemberSummary,
@@ -51,8 +51,9 @@ export function TeamDatasetsTab({
   onBulkDelete,
 }: TeamDatasetsTabProps) {
   const router = useRouter();
-  const { locale, messages } = useLocale();
+  const { messages } = useLocale();
   const t = messages.team;
+  const td = messages.teamsPage.datasets;
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [targetTeamId, setTargetTeamId] = useState<string>("");
@@ -133,18 +134,18 @@ export function TeamDatasetsTab({
   const resolveReviewStatus = (ds: DatasetSummary): { label: string; tone: string } => {
     if (ds.active_episodes === 0 && ds.total_episodes > 0) {
       return {
-        label: locale === "ja" ? "全削除済み" : "All deleted",
+        label: td.statusAllDeleted,
         tone: "border-zinc-300 bg-zinc-100 text-zinc-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400",
       };
     }
     if (ds.deleted_episodes > 0) {
       return {
-        label: locale === "ja" ? "キュレーション中" : "In curation",
+        label: td.statusInCuration,
         tone: "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800/80 dark:bg-blue-950/60 dark:text-blue-300",
       };
     }
     return {
-      label: locale === "ja" ? "未整理" : "Unreviewed",
+      label: td.statusUnreviewed,
       tone: "border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400",
     };
   };
@@ -158,18 +159,14 @@ export function TeamDatasetsTab({
             <span className="font-mono font-bold text-neutral-950 tabular-nums dark:text-neutral-50">
               {selectedIds.length}
             </span>
-            <span>
-              {locale === "ja"
-                ? `件を選択中（全 ${datasets.length} 件）`
-                : `selected of ${datasets.length}`}
-            </span>
+            <span>{formatMessage(td.selectedCount, { total: datasets.length })}</span>
             {selectedIds.length > 0 && (
               <button
                 type="button"
                 onClick={() => setSelectedIds([])}
                 className="ml-1 text-sm font-semibold text-[#0a4c95] hover:underline dark:text-blue-400"
               >
-                {locale === "ja" ? "選択解除" : "Clear"}
+                {td.clearSelection}
               </button>
             )}
           </div>
@@ -203,7 +200,7 @@ export function TeamDatasetsTab({
                   ) : (
                     <ArrowRightLeft className="h-4 w-4 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
                   )}
-                  <span>{locale === "ja" ? "一括移動" : "Move Selected"}</span>
+                  <span>{td.moveSelected}</span>
                 </Button>
               </div>
             )}
@@ -222,20 +219,14 @@ export function TeamDatasetsTab({
                   }
                 >
                   <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-                  <span>{locale === "ja" ? "一括安全削除" : "Delete Selected"}</span>
+                  <span>{td.deleteSelected}</span>
                 </AlertDialogTrigger>
                 <AlertDialogContent>
                   <AlertDialogHeader>
                     <AlertDialogTitle>
-                      {locale === "ja"
-                        ? `${selectedIds.length} 件のデータセットを削除しますか？`
-                        : `Delete ${selectedIds.length} selected datasets?`}
+                      {formatMessage(td.deleteConfirmTitle, { count: selectedIds.length })}
                     </AlertDialogTitle>
-                    <AlertDialogDescription>
-                      {locale === "ja"
-                        ? "選択したデータセットのインデックスと管理ファイルを削除します。ローカルリンク（シンボリックリンク）の場合はリンクのみ解除され、元のディレクトリは保護されます。"
-                        : "Remove the selected datasets from this team. Local symlinked datasets are safely unlinked without deleting the original source folders."}
-                    </AlertDialogDescription>
+                    <AlertDialogDescription>{td.deleteConfirmBody}</AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
                     <AlertDialogCancel>{t.cancel}</AlertDialogCancel>
@@ -270,35 +261,27 @@ export function TeamDatasetsTab({
                   <th className="w-10 px-4 py-3">
                     <Checkbox
                       checked={allSelected}
-                      aria-label={locale === "ja" ? "すべて選択" : "Select all datasets"}
+                      aria-label={td.selectAllAria}
                       onCheckedChange={(checked) => toggleAll(Boolean(checked))}
                     />
                   </th>
                 )}
-                <th className="px-4 py-3">
-                  {locale === "ja" ? "データセット名" : "Dataset"}
-                </th>
+                <th className="px-4 py-3">{td.colDataset}</th>
                 <th className="px-3 py-3 text-right">
                   <span className="inline-flex items-center justify-end gap-1.5">
-                    <span>{locale === "ja" ? "ディスク使用量" : "Disk Size"}</span>
+                    <span>{td.colDiskSize}</span>
                     <UnimplementedBadge compact className="normal-case tracking-normal" />
                   </span>
                 </th>
                 <th className="px-3 py-3">
                   <span className="inline-flex items-center gap-1.5">
-                    <span>{locale === "ja" ? "取り込み元" : "Source"}</span>
+                    <span>{td.colSource}</span>
                     <UnimplementedBadge compact className="normal-case tracking-normal" />
                   </span>
                 </th>
-                <th className="px-3 py-3">
-                  {locale === "ja" ? "レビュー状態" : "Review Status"}
-                </th>
-                <th className="px-3 py-3">
-                  {locale === "ja" ? "作成者" : "Creator"}
-                </th>
-                <th className="px-4 py-3 text-right">
-                  {locale === "ja" ? "操作" : "Actions"}
-                </th>
+                <th className="px-3 py-3">{td.colReviewStatus}</th>
+                <th className="px-3 py-3">{td.colCreator}</th>
+                <th className="px-4 py-3 text-right">{td.colActions}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">

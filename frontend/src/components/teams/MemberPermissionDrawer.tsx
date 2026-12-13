@@ -40,8 +40,9 @@ export function MemberPermissionDrawer({
   onClose,
   onSave,
 }: MemberPermissionDrawerProps) {
-  const { locale, messages } = useLocale();
+  const { messages } = useLocale();
   const t = messages.team;
+  const td = messages.teamsPage.drawer;
 
   const [roleDraft, setRoleDraft] = useState<AssignableTeamRole>("viewer");
   const [flagsDraft, setFlagsDraft] = useState<Record<OverridablePermissionKey, boolean>>(
@@ -78,60 +79,14 @@ export function MemberPermissionDrawer({
   const canEditTarget =
     canManage && !isTargetOwner && (isOwnerActor || member.role !== "admin");
 
-  const permLabels: Record<OverridablePermissionKey, { title: string; desc: string }> =
-    locale === "ja"
-      ? {
-          can_edit: {
-            title: t.permEdit,
-            desc: "エピソードの Trim・Split・Merge・Task 変更・削除を実行できます。",
-          },
-          can_import: {
-            title: t.permImport,
-            desc: "ZIP アップロード・ローカルインポート・再スキャンを実行できます。",
-          },
-          can_export: {
-            title: t.permExport,
-            desc: "キュレーション済みデータセットの ZIP エクスポートを実行できます。",
-          },
-          can_delete_dataset: {
-            title: t.permDeleteDataset,
-            desc: "チームに所属するデータセットを安全削除できます。",
-          },
-          can_move_dataset: {
-            title: t.permMoveDataset,
-            desc: "権限のある他チームへデータセットを移動できます。",
-          },
-          can_manage_members: {
-            title: t.permManageMembers,
-            desc: "メンバーの追加・ロール変更・個別権限設定・削除を行えます。",
-          },
-        }
-      : {
-          can_edit: {
-            title: t.permEdit,
-            desc: "Trim, split, merge, edit task text, and soft-delete episodes.",
-          },
-          can_import: {
-            title: t.permImport,
-            desc: "Import datasets via ZIP or local path and trigger rescans.",
-          },
-          can_export: {
-            title: t.permExport,
-            desc: "Start and download curated ZIP exports.",
-          },
-          can_delete_dataset: {
-            title: t.permDeleteDataset,
-            desc: "Safely delete datasets from this team workspace.",
-          },
-          can_move_dataset: {
-            title: t.permMoveDataset,
-            desc: "Move datasets into another team with import access.",
-          },
-          can_manage_members: {
-            title: t.permManageMembers,
-            desc: "Add members, update roles, edit permission overrides, and remove members.",
-          },
-        };
+  const permLabels: Record<OverridablePermissionKey, { title: string; desc: string }> = {
+    can_edit: { title: t.permEdit, desc: td.permEditDesc },
+    can_import: { title: t.permImport, desc: td.permImportDesc },
+    can_export: { title: t.permExport, desc: td.permExportDesc },
+    can_delete_dataset: { title: t.permDeleteDataset, desc: td.permDeleteDatasetDesc },
+    can_move_dataset: { title: t.permMoveDataset, desc: td.permMoveDatasetDesc },
+    can_manage_members: { title: t.permManageMembers, desc: td.permManageMembersDesc },
+  };
 
   const roleLabel = (role: string): string => {
     switch (role) {
@@ -175,7 +130,7 @@ export function MemberPermissionDrawer({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={locale === "ja" ? "メンバー権限詳細" : "Member permission details"}
+        aria-label={td.ariaLabel}
         className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-zinc-200 bg-white shadow-lg dark:border-neutral-800 dark:bg-neutral-900"
       >
         {/* Drawer header */}
@@ -184,7 +139,7 @@ export function MemberPermissionDrawer({
             <div className="flex items-center gap-2">
               <Shield className="h-4 w-4 text-[#0a4c95] dark:text-blue-400" strokeWidth={1.75} />
               <h2 className="text-base font-bold text-neutral-950 dark:text-neutral-50">
-                {locale === "ja" ? "個別権限の設定" : "Permission Details"}
+                {td.title}
               </h2>
             </div>
             <div className="mt-1.5 flex items-center gap-2">
@@ -217,9 +172,7 @@ export function MemberPermissionDrawer({
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
           {isTargetOwner ? (
             <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3.5 text-xs leading-relaxed text-zinc-600 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
-              {locale === "ja"
-                ? "チームオーナーはすべての権限を常時保持します。権限を変更するには一般設定タブからオーナー権限を移譲してください。"
-                : "The team owner always retains all permissions. Transfer ownership in General settings to change this member's permissions."}
+              {td.ownerNotice}
             </div>
           ) : (
             <div className="space-y-1.5">
@@ -227,7 +180,7 @@ export function MemberPermissionDrawer({
                 htmlFor="drawer-base-role"
                 className="block text-xs font-medium text-zinc-700 dark:text-neutral-300"
               >
-                {locale === "ja" ? "ベースロール" : "Base Role"}
+                {td.baseRoleLabel}
               </label>
               <select
                 id="drawer-base-role"
