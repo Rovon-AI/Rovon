@@ -11,8 +11,10 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { formatMessage, useLocale } from "@/lib/i18n";
 import type { TeamMemberSummary, TeamSummary } from "@/types/rovon";
 
@@ -23,6 +25,7 @@ interface TeamGeneralTabProps {
   currentUserId: string;
   isBusy: boolean;
   onRenameTeam: (newName: string) => Promise<void>;
+  onUpdateAutoLock: (enabled: boolean) => Promise<void>;
   onCreateTeam: (name: string) => Promise<void>;
   onTransferOwnership: (targetUserId: string) => Promise<void>;
   onLeaveTeam: () => Promise<void>;
@@ -36,6 +39,7 @@ export function TeamGeneralTab({
   currentUserId,
   isBusy,
   onRenameTeam,
+  onUpdateAutoLock,
   onCreateTeam,
   onTransferOwnership,
   onLeaveTeam,
@@ -125,6 +129,46 @@ export function TeamGeneralTab({
           </Button>
         </form>
       </section>
+
+      {/* Collaboration / Episode Auto-Lock (strictly hidden on Personal teams) */}
+      {!team.is_personal && (
+        <section className="rounded border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-neutral-950 dark:text-neutral-50">
+              {tg.autoLockTitle}
+            </h2>
+            <Badge
+              variant="outline"
+              className={`rounded px-2 py-0.5 text-xs font-medium ${
+                team.episode_auto_lock
+                  ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200"
+                  : "border-neutral-200 bg-neutral-50 text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
+              }`}
+            >
+              {team.episode_auto_lock ? tg.autoLockEnabledBadge : tg.autoLockDisabledBadge}
+            </Badge>
+          </div>
+          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+            {tg.autoLockDesc}
+          </p>
+
+          <label className="mt-4 flex cursor-pointer items-center justify-between gap-4 rounded border border-neutral-200 bg-neutral-50/60 px-4 py-3 dark:border-neutral-800 dark:bg-neutral-950/50">
+            <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+              {tg.autoLockToggleLabel}
+            </span>
+            <Switch
+              checked={Boolean(team.episode_auto_lock)}
+              disabled={isBusy || !team.my_permissions.can_manage_members}
+              onCheckedChange={(checked) => void onUpdateAutoLock(checked)}
+            />
+          </label>
+          {!team.my_permissions.can_manage_members && (
+            <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+              {tg.autoLockPermissionHint}
+            </p>
+          )}
+        </section>
+      )}
 
       {/* Create a new shared team */}
       <section className="rounded border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">

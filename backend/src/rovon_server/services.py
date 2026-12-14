@@ -9,6 +9,7 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Generic, TypeVar
 from urllib.parse import quote
@@ -45,6 +46,7 @@ from .models import (
     CompactResolvedClipCamera,
     CuratedEpisodeDetail,
     DatasetSummary,
+    EpisodeEditorSummary,
     EpisodeStatusResult,
     EpisodeSummary,
     EpisodeTelemetryResponse,
@@ -58,6 +60,7 @@ from .models import (
     ResolvedDatasetEpisodesResponse,
     WorkspaceBootstrapResponse,
 )
+from .profile import build_avatar_url
 from .scanner import resolve_video_rel_path
 from .teams import list_user_teams
 from .telemetry_blocks import TELEMETRY_BLOCK_SIZE, TelemetrySlotSpec
@@ -239,11 +242,37 @@ def list_datasets(
     return summaries
 
 
+def _format_iso_timestamp(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    utc_dt = dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+    return utc_dt.isoformat()
+
+
+def _load_editors_by_id(
+    db: Session,
+    user_ids: set[uuid.UUID],
+) -> dict[uuid.UUID, EpisodeEditorSummary]:
+    if not user_ids:
+        return {}
+    users = list(db.scalars(select(User).where(User.id.in_(user_ids))).all())
+    return {
+        usr.id: EpisodeEditorSummary(
+            user_id=str(usr.id),
+            username=usr.username,
+            display_name=usr.display_name,
+            avatar_url=build_avatar_url(usr.id, usr.avatar_version),
+        )
+        for usr in users
+    }
+
+
 def _build_episode_summary(
     ce: CuratedEpisode,
     ordinal_index: int,
     fps: int,
     source_by_id: dict[str, Episode],
+    editor_by_id: dict[uuid.UUID, EpisodeEditorSummary] | None = None,
 ) -> EpisodeSummary:
     """Build a lightweight ``EpisodeSummary`` from a curated episode row."""
     length = compute_total_frames(ce.clips)
@@ -278,6 +307,12 @@ def _build_episode_summary(
         is_edited=is_edited,
         preview_source_episode_index=first_src_episode_index,
         preview_start_frame=first_start_frame,
+        updated_at=_format_iso_timestamp(ce.updated_at),
+        updated_by_user=(
+            editor_by_id.get(ce.updated_by)
+            if (editor_by_id is not None and ce.updated_by is not None)
+            else None
+        ),
     )
 
 
@@ -348,8 +383,13 @@ def list_episodes(
             ep.id: ep
             for ep in db.scalars(select(Episode).where(Episode.dataset_id == dataset_id)).all()
         }
+        editor_ids = {ce.updated_by for ce, _ in ordered_pairs if ce.updated_by is not None}
+        editor_by_id = _load_editors_by_id(db, editor_ids)
 
-    return [_build_episode_summary(ce, ordinal_idx, fps, source_by_id) for ce, ordinal_idx in ordered_pairs]
+    return [
+        _build_episode_summary(ce, ordinal_idx, fps, source_by_id, editor_by_id)
+        for ce, ordinal_idx in ordered_pairs
+    ]
 
 
 def list_paginated_dataset_episodes(
@@ -510,6 +550,8 @@ def list_paginated_dataset_episodes(
             else {}
         )
         history = get_history_state(dataset_id, actor_id=actor_id, session=db)
+        editor_ids = {ce.updated_by for ce, _ in ordered_pairs if ce.updated_by is not None}
+        editor_by_id = _load_editors_by_id(db, editor_ids)
 
         fps = int(dataset.fps) if int(dataset.fps) > 0 else 30
         robot_type = dataset.robot_type
@@ -529,7 +571,7 @@ def list_paginated_dataset_episodes(
         )
 
     summaries = [
-        _build_episode_summary(ce, ordinal_idx, fps, source_by_id)
+        _build_episode_summary(ce, ordinal_idx, fps, source_by_id, editor_by_id)
         for ce, ordinal_idx in ordered_pairs
     ]
     next_cursor = summaries[-1].sort_key if (has_more and summaries) else None
@@ -1321,6 +1363,12 @@ def get_episode_detail(
         ce_ordinal_index = compute_episode_ordinal_index(db, dataset_id, ce_sort_key)
         ce_task_text = ce.task_text
         ce_is_deleted = bool(ce.is_deleted)
+        ce_updated_at = _format_iso_timestamp(ce.updated_at)
+        ce_updated_by_user = (
+            _load_editors_by_id(db, {ce.updated_by}).get(ce.updated_by)
+            if ce.updated_by is not None
+            else None
+        )
         raw_clips = list(ce.clips)
 
     if include_preview:
@@ -1390,6 +1438,8 @@ def get_episode_detail(
         parquet_columns=parquet_columns,
         preview_rows=preview_rows,
         history=history,
+        updated_at=ce_updated_at,
+        updated_by_user=ce_updated_by_user,
     )
 
 
@@ -1398,6 +1448,7 @@ def set_episode_deleted(
     is_deleted: bool,
     expected_version: int | None = None,
     actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
     session: Session | None = None,
 ) -> EpisodeStatusResult | None:
     """Toggle logical ``is_deleted`` on a curated episode (returning ``None`` when missing)."""
@@ -1407,6 +1458,7 @@ def set_episode_deleted(
             is_deleted=is_deleted,
             expected_version=expected_version,
             actor_id=actor_id,
+            editor_user_id=editor_user_id,
             session=session,
         )
     except EditNotFoundError:

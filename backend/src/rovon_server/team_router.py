@@ -19,6 +19,7 @@ from .models import (
     TransferOwnershipRequest,
     UpdateTeamMemberRequest,
     UpdateTeamRequest,
+    UpdateTeamSettingsRequest,
 )
 from .teams import (
     TeamConflictError,
@@ -34,6 +35,7 @@ from .teams import (
     transfer_team_ownership,
     update_team,
     update_team_member,
+    update_team_settings,
 )
 
 team_router = APIRouter(
@@ -92,6 +94,23 @@ def patch_team(
     """Rename a user-created team workspace (owner only)."""
     try:
         return update_team(db, auth_ctx, payload.name)
+    except (TeamNotFoundError, TeamPermissionError, TeamConflictError, TeamValidationError) as exc:
+        _raise_team_http_error(exc)
+
+
+@team_router.patch("/{team_id}/settings", response_model=TeamSummary)
+def patch_team_settings(
+    payload: UpdateTeamSettingsRequest,
+    auth_ctx: AuthorizedTeamContext = Depends(require_team_permission("can_manage_members")),
+    db: Session = Depends(get_db),
+) -> TeamSummary:
+    """Update shared team collaboration settings such as ``episode_auto_lock`` (owner/admin)."""
+    try:
+        return update_team_settings(
+            db,
+            auth_ctx,
+            episode_auto_lock=bool(payload.episode_auto_lock),
+        )
     except (TeamNotFoundError, TeamPermissionError, TeamConflictError, TeamValidationError) as exc:
         _raise_team_http_error(exc)
 
