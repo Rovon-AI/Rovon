@@ -9,7 +9,7 @@ import { formatMessage, useLocale } from "@/lib/i18n";
 import { computeScrollTargetForIndex, computeVirtualWindow } from "@/lib/virtualList";
 import type { EpisodeSummary, PresenceParticipant } from "@/types/rovon";
 
-const EPISODE_ROW_HEIGHT_PX = 50;
+const EPISODE_ROW_HEIGHT_PX = 56;
 const VIRTUAL_OVERSCAN_ROWS = 8;
 const LOAD_MORE_THRESHOLD_ROWS = 40;
 // Why fixed SSR fallback: ensures deterministic initial render before post-mount ResizeObserver runs.
@@ -113,7 +113,7 @@ function EpisodeRowInner({
   return (
     <div
       onClick={() => onSelectEpisode(episode.id)}
-      className={`flex h-[50px] cursor-pointer select-none items-stretch border-b border-l-2 border-b-zinc-100 transition-colors duration-100 dark:border-b-neutral-800/80 ${rowStyle}`}
+      className={`flex h-[56px] cursor-pointer select-none items-stretch border-b border-l-2 border-b-zinc-100 transition-colors duration-100 dark:border-b-neutral-800/80 ${rowStyle}`}
     >
       {canEdit && (
         <div
@@ -147,7 +147,7 @@ function EpisodeRowInner({
           event.stopPropagation();
           onSelectEpisode(episode.id);
         }}
-        className={`flex h-full min-w-0 flex-1 cursor-pointer select-none flex-col justify-center py-1.5 pr-3 ${
+        className={`flex h-full min-w-0 flex-1 cursor-pointer select-none flex-col justify-center py-2 pr-3 ${
           canEdit ? "pl-1" : "pl-3"
         } text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500`}
       >
@@ -489,7 +489,7 @@ function EpisodeSidebarInner({
         </div>
       </div>
 
-      {/* Virtualized episode list with selected row pinned to the top */}
+      {/* Virtualized episode list */}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={scrollContainerRef}

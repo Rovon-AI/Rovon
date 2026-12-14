@@ -45,14 +45,12 @@ import type {
   AxisGroupInfo,
   EpisodeDetail,
   EpisodeSummary,
-  ParquetCellValue,
   ParquetPreviewResponse,
   PresenceParticipant,
 } from "@/types/rovon";
 
-type InspectorTab = "overview" | "data" | "edit";
+type InspectorTab = "overview" | "edit";
 
-const MAX_ARRAY_PREVIEW_ITEMS = 4;
 const PREVIEW_CACHE_CAPACITY = 64;
 
 const previewCache = new LruCache<string, ParquetPreviewResponse>(PREVIEW_CACHE_CAPACITY);
@@ -89,23 +87,6 @@ interface InspectorPaneProps {
   onUnmergeClip: (episodeId: string, clipIndex: number) => void;
   onClose?: () => void;
   className?: string;
-}
-
-function formatCellValue(value: ParquetCellValue): string {
-  if (value === null || value === undefined) {
-    return "null";
-  }
-  if (typeof value === "number") {
-    return Number.isInteger(value) ? String(value) : value.toFixed(2);
-  }
-  if (Array.isArray(value)) {
-    const items = value
-      .slice(0, MAX_ARRAY_PREVIEW_ITEMS)
-      .map((item) => (typeof item === "number" ? item.toFixed(2) : String(item)));
-    const suffix = value.length > MAX_ARRAY_PREVIEW_ITEMS ? ", ..." : "";
-    return `[${items.join(", ")}${suffix}]`;
-  }
-  return String(value);
 }
 
 function AxisAccordion({
@@ -271,6 +252,7 @@ function formatShortUpdatedAt(iso: string | null | undefined): string {
 function OverviewTab({
   episode,
   selectedSummary,
+  clipsSignature,
   isMutating,
   canEdit,
   confirmBeforeDelete,
@@ -279,6 +261,7 @@ function OverviewTab({
 }: {
   episode: EpisodeDetail;
   selectedSummary?: EpisodeSummary | null;
+  clipsSignature: string;
   isMutating: boolean;
   canEdit: boolean;
   confirmBeforeDelete: boolean;
@@ -289,6 +272,7 @@ function OverviewTab({
   const c = messages.studio.collaboration;
   const [openState, setOpenState] = useState<boolean>(false);
   const [openAction, setOpenAction] = useState<boolean>(false);
+  const [openSchema, setOpenSchema] = useState<boolean>(false);
 
   const liveId = selectedSummary?.id ?? episode.id;
   const liveEpisodeIndex = selectedSummary?.episode_index ?? episode.episode_index;
@@ -429,28 +413,37 @@ function OverviewTab({
           </div>
         </section>
       )}
+
+      <section>
+        <ParquetSchemaAccordion
+          episodeId={episode.id}
+          clipsSignature={clipsSignature}
+          isOpen={openSchema}
+          onToggle={() => setOpenSchema((prev) => !prev)}
+        />
+      </section>
     </div>
   );
 }
 
-function DataTab({
+function ParquetSchemaAccordion({
   episodeId,
   clipsSignature,
-  isActive,
+  isOpen,
+  onToggle,
 }: {
   episodeId: string;
   clipsSignature: string;
-  isActive: boolean;
+  isOpen: boolean;
+  onToggle: () => void;
 }) {
   const cacheKey = episodeId ? `${episodeId}:${clipsSignature}` : "";
-  // Why: Initialize null so SSR and initial client hydration match before post-mount cache read.
   const [preview, setPreview] = useState<ParquetPreviewResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>("");
 
-  // Fetch heavy Parquet preview rows only when the user actually opens the Data tab.
   useEffect(() => {
-    if (!isActive || !episodeId || !cacheKey) {
+    if (!isOpen || !episodeId || !cacheKey) {
       return;
     }
     const cached = previewCache.get(cacheKey);
@@ -473,7 +466,7 @@ function DataTab({
       })
       .catch((err) => {
         if (!controller.signal.aborted && !isAbortError(err)) {
-          setErrorMessage(err instanceof Error ? err.message : "Failed to load Parquet preview");
+          setErrorMessage(err instanceof Error ? err.message : "Failed to load Parquet schema");
         }
       })
       .finally(() => {
@@ -485,90 +478,55 @@ function DataTab({
     return () => {
       controller.abort();
     };
-  }, [isActive, episodeId, cacheKey]);
-
-  if (isLoading) {
-    return (
-      <div className="flex flex-1 items-center justify-center gap-2 text-xs text-slate-500 dark:text-neutral-400">
-        <Loader2 className="h-4 w-4 animate-spin text-slate-400 dark:text-neutral-500" />
-        <span>Loading Parquet preview...</span>
-      </div>
-    );
-  }
-
-  if (errorMessage) {
-    return (
-      <div className="p-4">
-        <div className="rounded-md border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-900/80 dark:bg-rose-950/50 dark:text-rose-300">
-          {errorMessage}
-        </div>
-      </div>
-    );
-  }
+  }, [isOpen, episodeId, cacheKey]);
 
   const columns = preview?.parquet_columns ?? [];
-  const rows = preview?.preview_rows ?? [];
 
   return (
-    <div className="flex-1 space-y-5 overflow-y-auto p-4">
-      <section>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-neutral-500">
-          Parquet Columns
-        </h3>
-        <div className="divide-y divide-slate-100 rounded-md border border-slate-200 bg-white px-3 py-1 dark:divide-neutral-800 dark:border-neutral-800 dark:bg-neutral-950">
-          {columns.map((col) => (
-            <div
-              key={col.name}
-              className="flex items-center justify-between gap-2 py-1.5 font-mono text-xs"
-            >
-              <span className="truncate font-medium text-slate-900 dark:text-neutral-100">{col.name}</span>
-              <span className="shrink-0 text-slate-500 dark:text-neutral-400">{col.arrow_type}</span>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-neutral-500">
-          Preview (Top 10 Rows)
-        </h3>
-        {rows.length === 0 ? (
-          <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
-            No preview rows available
-          </div>
+    <div className="rounded-md border border-slate-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors hover:bg-slate-100 dark:hover:bg-neutral-800"
+      >
+        <span className="font-medium text-slate-900 dark:text-neutral-100">
+          Parquet Schema
+        </span>
+        {isOpen ? (
+          <ChevronDown className="h-3.5 w-3.5 text-slate-500 dark:text-neutral-400" />
         ) : (
-          <div className="overflow-x-auto rounded-md border border-slate-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
-            <table className="w-full border-collapse text-left font-mono text-xs tabular-nums">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400">
-                <tr>
-                  {columns.map((col) => (
-                    <th
-                      key={col.name}
-                      className="whitespace-nowrap px-2.5 py-1.5 font-semibold"
-                    >
-                      {col.name}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-neutral-800/80">
-                {rows.map((row, rowIdx) => (
-                  <tr key={rowIdx} className="hover:bg-slate-100 dark:hover:bg-neutral-900">
-                    {columns.map((col) => (
-                      <td
-                        key={`${rowIdx}:${col.name}`}
-                        className="whitespace-nowrap px-2.5 py-1.5 text-slate-700 dark:text-neutral-300"
-                      >
-                        {formatCellValue(row[col.name] ?? null)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ChevronRight className="h-3.5 w-3.5 text-slate-500 dark:text-neutral-400" />
         )}
-      </section>
+      </button>
+
+      {isOpen && (
+        <div className="border-t border-slate-100 bg-slate-50 px-3 py-2 dark:border-neutral-800 dark:bg-neutral-950">
+          {isLoading ? (
+            <div className="flex items-center gap-2 py-2 text-xs text-slate-500 dark:text-neutral-400">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>Loading schema...</span>
+            </div>
+          ) : errorMessage ? (
+            <div className="text-xs text-rose-600 dark:text-rose-400">{errorMessage}</div>
+          ) : (
+            <div className="divide-y divide-slate-200/70 dark:divide-neutral-800">
+              {columns.map((col) => (
+                <div
+                  key={col.name}
+                  className="flex items-center justify-between gap-2 py-1.5 font-mono text-xs"
+                >
+                  <span className="truncate font-medium text-slate-900 dark:text-neutral-100">
+                    {col.name}
+                  </span>
+                  <span className="shrink-0 text-slate-500 dark:text-neutral-400">
+                    {col.arrow_type}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1083,7 +1041,6 @@ function InspectorPaneInner({
       >
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="data">Data</TabsTrigger>
           <TabsTrigger value="edit">Edit</TabsTrigger>
         </TabsList>
 
@@ -1229,19 +1186,12 @@ function InspectorPaneInner({
               <OverviewTab
                 episode={episode}
                 selectedSummary={selectedSummary}
+                clipsSignature={clipsSignature}
                 isMutating={isMutating}
                 canEdit={canEdit}
                 confirmBeforeDelete={confirmBeforeDelete}
                 onDeleteEpisode={onDeleteEpisode}
                 onRestoreEpisode={onRestoreEpisode}
-              />
-            </TabsContent>
-
-            <TabsContent value="data">
-              <DataTab
-                episodeId={episode.id}
-                clipsSignature={clipsSignature}
-                isActive={activeTab === "data"}
               />
             </TabsContent>
 

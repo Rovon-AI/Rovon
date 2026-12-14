@@ -8,6 +8,7 @@ test("performs soft delete/restore, trim, split, merge, and undo inside Curation
 
   await page.goto("/datasets/ds-so101");
   await expect(page.getByText("Pick up the red cube").first()).toBeVisible();
+  await page.getByRole("button", { name: "Toggle right panel" }).click();
 
   // 1) Soft delete & restore episode
   await page.getByRole("button", { name: "Delete Episode" }).click();
@@ -58,6 +59,7 @@ test("clicking a visible episode keeps the sidebar scroll position instead of pi
   await expect(page.getByText("Pick up the red cube").first()).toBeVisible();
 
   // Split once so we have 2 visible episodes (#0 and #1).
+  await page.getByRole("button", { name: "Toggle right panel" }).click();
   await page.getByRole("tab", { name: "Edit" }).click();
   await page.getByRole("button", { name: "Split", exact: true }).click();
   await page.getByRole("button", { name: "Next frame" }).click();
