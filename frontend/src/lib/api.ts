@@ -2,6 +2,8 @@ import type {
   AssignableTeamRole,
   AuthConfig,
   AuthSession,
+  ClearPreviewCacheRequest,
+  ClearPreviewCacheResponse,
   DatasetSummary,
   DeleteAccountResponse,
   DeleteDatasetResponse,
@@ -22,6 +24,7 @@ import type {
   ParquetPreviewResponse,
   ResolvedDatasetEpisodesResponse,
   ScanResult,
+  StorageSummaryResponse,
   TeamDetailResponse,
   TeamMemberSummary,
   TeamSummary,
@@ -966,4 +969,19 @@ export function getVideoStreamUrl(streamPath: string): string {
   }
   const normalized = streamPath.startsWith("/") ? streamPath : `/${streamPath}`;
   return `${API_BASE_URL}${normalized}`;
+}
+
+export async function fetchStorageSummary(
+  signal?: AbortSignal,
+): Promise<StorageSummaryResponse> {
+  return requestJson<StorageSummaryResponse>("/api/storage/summary", { signal });
+}
+
+export async function clearPreviewCache(
+  payload: ClearPreviewCacheRequest,
+): Promise<ClearPreviewCacheResponse> {
+  return requestJson<ClearPreviewCacheResponse>(
+    "/api/storage/cache/clear",
+    jsonRequestInit("POST", payload),
+  );
 }
