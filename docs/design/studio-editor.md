@@ -10,7 +10,7 @@
 
 ## 1. 3-Pane Layout & Large-Dataset Optimization
 
-Renders as a 3-pane workspace on desktop and slide-over drawers on mobile/tablet.
+Renders as a 3-pane workspace on desktop and slide-over drawers on mobile/tablet. On desktop, the right Inspector pane (`Overview` / `Edit` tabs, with collapsible Parquet schema inside `Overview`) is **closed by default** to maximize camera video and timeline space and can be toggled from the header.
 
 - **Bootstrap & Pagination**:
   - `GET /api/workspace/bootstrap` loads workspace metadata in one request; `GET /api/datasets/{dataset_id}/episodes` fetches paginated slices (`200` episodes per page).

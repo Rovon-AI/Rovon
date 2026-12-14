@@ -6,7 +6,7 @@
 
 English | [日本語](./README.ja.md)
 
-**Rovon** is a unified dataset inspection and curation platform for heterogeneous robotics and physical AI, developed by **PaisyaluAI** (`PaisyaluAI/rovon`).
+**Rovon** is a unified dataset inspection and curation platform for heterogeneous robotics and physical AI, developed by **Rovon-AI** (`Rovon-AI/rovon`).
 It provides fast indexing for local **LeRobot v3.0+** datasets, 60fps synchronized multi-camera video playback, interactive time-series telemetry visualization, and non-destructive dataset curation and export.
 
 ---
@@ -26,7 +26,7 @@ It provides fast indexing for local **LeRobot v3.0+** datasets, 60fps synchroniz
   - **Header (Curation Studio)**: Back-to-datasets / team breadcrumbs, read-only role badge, Undo / Redo (up to 30 steps), dataset rescan, keyboard shortcut reference, quick playback/theme settings (autoplay on select, show deleted episodes, delete confirmation), and account/logout menu.
   - **Left Pane (Episode List & Import)**: LeRobot v3.0+ ZIP archive upload import (with archive security validation and automatic indexing), clean ZIP export, instant search filter, and multi-episode selection for merging.
   - **Center Pane (Camera Grid & Timeline)**: Dynamic multi-camera grid layout, collapsible multi-axis time-series waveform graph overlaying `observation.state` and `action` with live per-dimension playhead readouts (`All` / `Graph` scope toggle, checkbox axis selector, and click/drag seeking), one-click timeline edit icons (Trim In, Trim Out, Split, Reset), playback speed control (`0.5x / 1x / 1.5x / 2x`), and frame stepping.
-  - **Right Pane (Inspector)**: `Overview` (task text, soft delete/restore, camera and feature dimensions, collapsible Parquet schema) and `Edit` (exact-frame Trim, task editing, Split, and merged clip reordering/unmerging).
+  - **Right Pane (Inspector, closed by default — toggleable from the header)**: `Overview` (task text, soft delete/restore, camera and feature dimensions, collapsible Parquet schema) and `Edit` (exact-frame Trim, task editing, Split, and merged clip reordering/unmerging).
 - **Frame-Exact LeRobot v3.0+ ZIP Export**:
   - Reconstructs Parquet rows and MP4 video frames with zero frame drift across active curated clips, re-indexing `episode_index`, `frame_index`, `timestamp`, and `meta/tasks.parquet` into a clean LeRobot v3.0+ ZIP archive.
   - Uses keyframe seeking with presentation-timestamp frame selection and per-camera parallel re-encoding so export time scales linearly with output frame count.
@@ -42,7 +42,7 @@ Rovon/
 ├── CONTRIBUTING.md           # Contribution & architecture guide
 ├── LICENSE                   # Apache License 2.0
 ├── .env.example              # Environment variable template
-├── docs/images/              # Documentation images
+├── docs/                     # Architecture, schema, API, and design docs (EN & JA under docs/ja/) + images
 ├── backend/                  # FastAPI backend (API + static SPA serving), PostgreSQL ORM, and LeRobot I/O
 ├── frontend/                 # Vite + React 19 + React Router SPA frontend UI (builds to frontend/dist/)
 ├── scripts/                  # Script
@@ -245,7 +245,7 @@ bash scripts/run_fullstack_e2e.sh
 
 ## License
 
-The **Rovon** source code is licensed under the **[Apache License, Version 2.0](./LICENSE)** (Copyright 2026 PaisyaluAI).
+The **Rovon** source code is licensed under the **[Apache License, Version 2.0](./LICENSE)** (Copyright 2026 Rovon-AI).
 
 ### Third-Party Components
 

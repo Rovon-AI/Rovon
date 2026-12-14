@@ -60,7 +60,7 @@ bash scripts/run_fullstack_e2e.sh
 
 ## License & Contributor Agreement
 
-By submitting a Pull Request or Contribution to **Rovon**, you agree that your contribution will be licensed under the [Apache License, Version 2.0](./LICENSE), and you grant **PaisyaluAI** the right to use, reproduce, modify, sublicense, and distribute your contribution as part of Rovon (including commercial support and enterprise distributions).
+By submitting a Pull Request or Contribution to **Rovon**, you agree that your contribution will be licensed under the [Apache License, Version 2.0](./LICENSE), and you grant **Rovon-AI** the right to use, reproduce, modify, sublicense, and distribute your contribution as part of Rovon (including commercial support and enterprise distributions).
 
 ---
 

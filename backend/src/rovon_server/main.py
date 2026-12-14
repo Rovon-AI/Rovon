@@ -74,7 +74,7 @@ def create_app() -> FastAPI:
     docs_enabled = _is_docs_enabled()
     application = FastAPI(
         title="Rovon API",
-        description="PaisyaluAI Rovon MVP API for LeRobot v3.0+ dataset inspection",
+        description="Rovon-AI Rovon API for LeRobot v3.0+ dataset inspection",
         version="0.1.0",
         lifespan=lifespan,
         docs_url="/docs" if docs_enabled else None,
