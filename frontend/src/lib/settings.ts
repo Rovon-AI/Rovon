@@ -15,6 +15,8 @@ export interface RovonSettings {
   frameSkipStep: number;
   defaultTelemetryExpanded: boolean;
   themeMode: ThemeMode;
+  showPresenceViewers: boolean;
+  showConflictModal: boolean;
 }
 
 export const SUPPORTED_PLAYBACK_RATES: readonly PlaybackRate[] = [0.5, 1, 1.5, 2] as const;
@@ -28,6 +30,8 @@ export const DEFAULT_ROVON_SETTINGS: RovonSettings = Object.freeze({
   frameSkipStep: 10,
   defaultTelemetryExpanded: true,
   themeMode: "system",
+  showPresenceViewers: true,
+  showConflictModal: true,
 });
 
 const settingsListeners = new Set<() => void>();
@@ -76,6 +80,14 @@ export function parseStoredSettings(raw: string | null): RovonSettings {
       themeMode: isValidThemeMode(parsed.themeMode)
         ? parsed.themeMode
         : DEFAULT_ROVON_SETTINGS.themeMode,
+      showPresenceViewers:
+        typeof parsed.showPresenceViewers === "boolean"
+          ? parsed.showPresenceViewers
+          : DEFAULT_ROVON_SETTINGS.showPresenceViewers,
+      showConflictModal:
+        typeof parsed.showConflictModal === "boolean"
+          ? parsed.showConflictModal
+          : DEFAULT_ROVON_SETTINGS.showConflictModal,
     };
   } catch {
     return DEFAULT_ROVON_SETTINGS;
@@ -198,6 +210,14 @@ export function useRovonSettings() {
     ),
     setThemeMode: useCallback(
       (mode: ThemeMode) => updateSetting("themeMode", mode),
+      [updateSetting],
+    ),
+    setShowPresenceViewers: useCallback(
+      (checked: boolean) => updateSetting("showPresenceViewers", checked),
+      [updateSetting],
+    ),
+    setShowConflictModal: useCallback(
+      (checked: boolean) => updateSetting("showConflictModal", checked),
       [updateSetting],
     ),
   };

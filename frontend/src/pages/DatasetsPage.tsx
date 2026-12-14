@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
 import { ImportDatasetModal } from "@/components/ImportDatasetModal";
+import { UserAvatar } from "@/components/UserAvatar";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,10 +29,12 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { deleteDataset, fetchDatasets, triggerScan } from "@/lib/api";
+import { deleteDataset, fetchDatasets, fetchTeamPresence, triggerScan } from "@/lib/api";
+import { filterVisibleParticipants } from "@/lib/collaboration";
 import { formatMessage, useLocale } from "@/lib/i18n";
+import { useRovonSettings } from "@/lib/settings";
 import { recordRecentDataset } from "@/lib/workspacePreferences";
-import type { DatasetSummary, ImportDatasetResult } from "@/types/rovon";
+import type { DatasetSummary, ImportDatasetResult, PresenceParticipant } from "@/types/rovon";
 
 type SortColumn = "name" | "robot_type" | "active_episodes" | "total_frames" | "fps" | "updated_at";
 type SortDirection = "asc" | "desc";
@@ -55,9 +58,11 @@ function formatShortTimestamp(iso: string): string {
 export default function DatasetsPage() {
   const navigate = useNavigate();
   const { messages } = useLocale();
+  const { settings } = useRovonSettings();
   const { authSession, selectedTeamId, activeTeam, refreshTeams } = useAppSession();
 
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
+  const [presenceByDataset, setPresenceByDataset] = useState<Record<string, PresenceParticipant[]>>({});
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [deletingDatasetId, setDeletingDatasetId] = useState<string | null>(null);
@@ -92,6 +97,39 @@ export default function DatasetsPage() {
   useEffect(() => {
     void loadDatasets(selectedTeamId);
   }, [loadDatasets, selectedTeamId]);
+
+  useEffect(() => {
+    if (!selectedTeamId) {
+      setPresenceByDataset({});
+      return;
+    }
+    let cancelled = false;
+    const loadPresence = async () => {
+      try {
+        const res = await fetchTeamPresence(selectedTeamId);
+        if (cancelled) {
+          return;
+        }
+        const nextMap: Record<string, PresenceParticipant[]> = {};
+        for (const dsEntry of res.datasets) {
+          nextMap[dsEntry.dataset_id] = dsEntry.participants;
+        }
+        setPresenceByDataset(nextMap);
+      } catch {
+        // Presence indicator on dataset list is best-effort.
+      }
+    };
+    void loadPresence();
+    const timer = window.setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void loadPresence();
+      }
+    }, 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [selectedTeamId]);
 
   const handleSort = (column: SortColumn) => {
     if (sortCol === column) {
@@ -362,6 +400,7 @@ export default function DatasetsPage() {
                     {renderSortIcon("updated_at")}
                   </button>
                 </th>
+                <th className="hidden px-4 py-3 md:table-cell">{h.colActive}</th>
                 <th className="px-6 py-3 text-right sm:px-8">{h.colActions}</th>
               </tr>
             </thead>
@@ -426,6 +465,60 @@ export default function DatasetsPage() {
                     </td>
                     <td className="hidden px-4 py-3.5 font-mono text-[13px] text-neutral-600 tabular-nums xl:table-cell dark:text-neutral-400">
                       {formatShortTimestamp(ds.updated_at)}
+                    </td>
+                    <td className="hidden px-4 py-3.5 md:table-cell">
+                      {(() => {
+                        const rawActive = presenceByDataset[ds.id] ?? [];
+                        const activeUsers = filterVisibleParticipants(
+                          rawActive,
+                          settings.showPresenceViewers,
+                        );
+                        if (activeUsers.length === 0) {
+                          return (
+                            <span className="font-mono text-xs text-neutral-400 dark:text-neutral-600">
+                              —
+                            </span>
+                          );
+                        }
+                        const visible = activeUsers.slice(0, 3);
+                        const extra = activeUsers.length - visible.length;
+                        const tooltip = activeUsers
+                          .map((p) =>
+                            p.episode_index !== null
+                              ? `${p.display_name} (@${p.username}) · #${String(p.episode_index).padStart(2, "0")}`
+                              : `${p.display_name} (@${p.username})`,
+                          )
+                          .join("\n");
+                        return (
+                          <div title={tooltip} className="flex items-center -space-x-1.5">
+                            {visible.map((participant) => (
+                              <span
+                                key={participant.actor_id}
+                                className={`inline-flex rounded-full ring-2 ${
+                                  participant.has_lock
+                                    ? "ring-amber-500 dark:ring-amber-400"
+                                    : participant.mode === "editing"
+                                      ? "ring-blue-600 dark:ring-blue-400"
+                                      : "ring-white dark:ring-neutral-950"
+                                }`}
+                              >
+                                <UserAvatar
+                                  displayName={participant.display_name}
+                                  username={participant.username}
+                                  avatarUrl={participant.avatar_url}
+                                  size="xs"
+                                  className="h-5 w-5 text-[10px]"
+                                />
+                              </span>
+                            ))}
+                            {extra > 0 && (
+                              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-neutral-200 bg-neutral-100 px-1 font-mono text-[10px] font-semibold text-neutral-700 tabular-nums dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
+                                +{extra}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td
                       className="px-6 py-3.5 text-right sm:px-8"

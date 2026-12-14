@@ -154,6 +154,7 @@ class TeamSummary(BaseModel):
     my_permissions: TeamPermissions
     member_count: int
     dataset_count: int
+    episode_auto_lock: bool = False
     created_at: str
     updated_at: str
 
@@ -180,6 +181,15 @@ class DatasetSummary(BaseModel):
     updated_at: str
 
 
+class EpisodeEditorSummary(BaseModel):
+    """Lightweight user summary for episode attribution (Updated by)."""
+
+    user_id: str
+    username: str
+    display_name: str
+    avatar_url: str | None = None
+
+
 class EpisodeSummary(BaseModel):
     """Lightweight curated episode entry displayed in the navigation sidebar."""
 
@@ -200,6 +210,8 @@ class EpisodeSummary(BaseModel):
     is_edited: bool = False
     preview_source_episode_index: int | None = None
     preview_start_frame: int = 0
+    updated_at: str | None = None
+    updated_by_user: EpisodeEditorSummary | None = None
 
 
 class ParquetColumnInfo(BaseModel):
@@ -356,6 +368,8 @@ class CuratedEpisodeDetail(BaseModel):
     parquet_columns: list[ParquetColumnInfo] = Field(default_factory=list)
     preview_rows: list[dict[str, object]] = Field(default_factory=list)
     history: EditHistoryState = Field(default_factory=EditHistoryState)
+    updated_at: str | None = None
+    updated_by_user: EpisodeEditorSummary | None = None
 
 
 EpisodeDetail = CuratedEpisodeDetail
@@ -743,6 +757,12 @@ class UpdateTeamRequest(BaseModel):
         return validate_team_name(value)
 
 
+class UpdateTeamSettingsRequest(BaseModel):
+    """Payload for updating team collaboration settings."""
+
+    episode_auto_lock: StrictBool
+
+
 def _validate_strict_custom_permissions_input(value: object) -> object:
     """Reject non-boolean override values (such as 'false' or 1) before Pydantic coercion."""
     if value is None:
@@ -908,3 +928,68 @@ class ClearPreviewCacheResponse(BaseModel):
     telemetry_deleted_bytes: int = Field(ge=0)
     telemetry_deleted_files: int = Field(ge=0)
     summary: StorageSummaryResponse
+
+
+PresenceMode = Literal["editing", "viewing"]
+
+
+class PresenceParticipant(BaseModel):
+    """Active user/tab session viewing or editing within a dataset."""
+
+    actor_id: str
+    user_id: str
+    username: str
+    display_name: str
+    avatar_url: str | None = None
+    dataset_id: str
+    episode_id: str | None = None
+    episode_index: int | None = None
+    can_edit: bool
+    mode: PresenceMode
+    has_lock: bool
+    acquired_at: str
+    last_heartbeat_at: str
+    expires_at: str
+
+
+class PresenceUpsertRequest(BaseModel):
+    """Heartbeat or episode-switch presence payload."""
+
+    episode_id: str | None = None
+    request_lock: bool = True
+
+
+class DatasetPresenceResponse(BaseModel):
+    """Active presence roster and lock configuration for one dataset."""
+
+    dataset_id: str
+    episode_auto_lock: bool
+    lease_ttl_s: int
+    participants: list[PresenceParticipant] = Field(default_factory=list)
+
+
+class PresenceUpdateResponse(DatasetPresenceResponse):
+    """Response to a presence heartbeat or episode lock request."""
+
+    self_presence: PresenceParticipant | None = None
+    lock_denied_by: PresenceParticipant | None = None
+
+
+class DatasetActiveUsersSummary(BaseModel):
+    """Active participants grouped per dataset for team-level dataset lists."""
+
+    dataset_id: str
+    participants: list[PresenceParticipant] = Field(default_factory=list)
+
+
+class TeamPresenceResponse(BaseModel):
+    """Active presence across all datasets belonging to a team."""
+
+    team_id: str
+    datasets: list[DatasetActiveUsersSummary] = Field(default_factory=list)
+
+
+class SkipHistoryConflictRequest(BaseModel):
+    """Request to discard the top conflicting Undo or Redo operation for the caller."""
+
+    direction: Literal["undo", "redo"]

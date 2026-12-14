@@ -45,6 +45,8 @@ describe("settings", () => {
       frameSkipStep: 30,
       defaultTelemetryExpanded: false,
       themeMode: "dark",
+      showPresenceViewers: DEFAULT_ROVON_SETTINGS.showPresenceViewers,
+      showConflictModal: DEFAULT_ROVON_SETTINGS.showConflictModal,
     });
 
     const withUnsupported = parseStoredSettings(
@@ -70,11 +72,15 @@ describe("settings", () => {
     updateRovonSetting("defaultPlaybackRate", 2);
     updateRovonSetting("frameSkipStep", 15);
     updateRovonSetting("defaultTelemetryExpanded", false);
+    updateRovonSetting("showPresenceViewers", false);
+    updateRovonSetting("showConflictModal", false);
 
     const updated = getClientSettingsSnapshot();
     expect(updated.defaultPlaybackRate).toBe(2);
     expect(updated.frameSkipStep).toBe(15);
     expect(updated.defaultTelemetryExpanded).toBe(false);
+    expect(updated.showPresenceViewers).toBe(false);
+    expect(updated.showConflictModal).toBe(false);
     // Calling getClientSettingsSnapshot again returns the exact cached reference.
     expect(getClientSettingsSnapshot()).toBe(updated);
 
