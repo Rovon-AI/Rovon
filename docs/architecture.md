@@ -45,7 +45,7 @@ Dependencies flow strictly downward: **API Router Boundary → Domain / Use-Case
 
 | Layer | Key Modules | Responsibilities |
 | :--- | :--- | :--- |
-| **Entrypoint & Serving** | `main.py`, `cli.py`, `static_frontend.py` | FastAPI app factory, `lifespan` startup/shutdown, `rovon-server` CLI, static SPA serving |
+| **Entrypoint & Serving** | `main.py`, `cli.py`, `static_frontend.py` | FastAPI app factory, `lifespan` startup/shutdown, `rovon` CLI, static SPA serving |
 | **API Routers** | `routers.py`, `auth_router.py`, `team_router.py`, `presence_router.py`, `storage_router.py` | Request validation, RBAC dependency injection (`authorization.py`), mapping domain errors to HTTP status codes (`401`/`403`/`404`/`409`/`423`) |
 | **Auth, RBAC & Profile** | `auth.py`, `authorization.py`, `profile.py`, `teams.py`, `team_cli.py` | `rovon_session` cookie auth, `scrypt` hashing, CSRF & rate limiting, team RBAC resolution, WebP avatar sanitization |
 | **Domain Services** | `scanner.py`, `importer.py`, `upload_stream.py`, `services.py`, `editor.py`, `order_key.py`, `presence.py`, `realtime.py`, `storage.py` | Dataset scanning, archive/local import, dataset/episode queries, non-destructive edits & O(1) Undo/Redo, presence/locks, SSE hub, storage metrics |

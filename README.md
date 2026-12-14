@@ -160,7 +160,7 @@ This builds the static SPA bundle into `frontend/dist/`.
 
 ```bash
 # Start FastAPI (serves both /api/* and the built frontend UI on port 8000)
-uv run --project backend rovon-server
+uv run --project backend rovon
 
 # Equivalent explicit Uvicorn command:
 uv run --project backend uvicorn rovon_server.main:app --host 0.0.0.0 --port 8000
@@ -197,8 +197,8 @@ npm run dev
 | Variable | Required / Default | Description |
 | :--- | :--- | :--- |
 | `DATABASE_URL` | **Required** | PostgreSQL connection URL (`postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>`) |
-| `ROVON_HOST` | `0.0.0.0` | Bind host used by `rovon-server` CLI |
-| `ROVON_PORT` | `8000` | Bind port used by `rovon-server` CLI |
+| `ROVON_HOST` | `0.0.0.0` | Bind host used by `rovon` CLI |
+| `ROVON_PORT` | `8000` | Bind port used by `rovon` CLI |
 | `ROVON_FRONTEND_DIST_DIR` | `<repo>/frontend/dist` | Built frontend directory served by FastAPI (relative paths resolve from repository root) |
 | `ROVON_ENABLE_DOCS` | `true` | Enable Swagger UI (`/docs`), ReDoc (`/redoc`), and `/openapi.json` (set `false` to disable) |
 | `ROVON_DATASETS_DIR` | `<repo>/data/datasets` | Root directory for datasets (relative paths resolve from repository root) |

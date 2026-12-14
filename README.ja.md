@@ -160,7 +160,7 @@ cd ..
 
 ```bash
 # FastAPI を起動（ポート 8000 で /api/* とビルド済み Frontend UI の両方を配信）
-uv run --project backend rovon-server
+uv run --project backend rovon
 
 # uvicorn を直接指定する場合:
 uv run --project backend uvicorn rovon_server.main:app --host 0.0.0.0 --port 8000
@@ -197,8 +197,8 @@ npm run dev
 | 変数名 | 必須 / デフォルト値 | 説明 |
 | :--- | :--- | :--- |
 | `DATABASE_URL` | **必須** | PostgreSQL 接続 URL（`postgresql+psycopg://<user>:<password>@<host>:<port>/<dbname>`） |
-| `ROVON_HOST` | `0.0.0.0` | `rovon-server` CLI の待ち受けホスト |
-| `ROVON_PORT` | `8000` | `rovon-server` CLI の待ち受けポート |
+| `ROVON_HOST` | `0.0.0.0` | `rovon` CLI の待ち受けホスト |
+| `ROVON_PORT` | `8000` | `rovon` CLI の待ち受けポート |
 | `ROVON_FRONTEND_DIST_DIR` | `<repo>/frontend/dist` | FastAPI が配信するビルド済みフロントエンドディレクトリ（相対パスはリポジトリルート基準） |
 | `ROVON_ENABLE_DOCS` | `true` | Swagger UI（`/docs`）・ReDoc（`/redoc`）・`/openapi.json` を公開するかどうか（`false` で無効化） |
 | `ROVON_DATASETS_DIR` | `<repo>/data/datasets` | データセット格納ディレクトリ（相対パスはリポジトリルート基準） |

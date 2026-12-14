@@ -189,6 +189,26 @@ class StaticFrontendServingTests(unittest.TestCase):
                 self.assertEqual(health_status, 200)
                 self.assertEqual(json.loads(health_body), {"status": "ok"})
 
+    def test_bundled_frontend_dist_and_cwd_fallback_for_installed_package(self) -> None:
+        from rovon_server import database as db
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_cwd = tmp_path / "workspace"
+            fake_cwd.mkdir()
+            bundled = tmp_path / "site_pkg" / "rovon_server" / "_frontend_dist"
+            bundled.mkdir(parents=True)
+            (bundled / "index.html").write_text("<html>bundled</html>", encoding="utf-8")
+
+            with (
+                patch.dict(os.environ, {"ROVON_FRONTEND_DIST_DIR": ""}),
+                patch.object(db, "_is_repo_checkout", return_value=False),
+                patch.object(db, "BUNDLED_FRONTEND_DIST_DIR", bundled),
+                patch.object(Path, "cwd", return_value=fake_cwd),
+            ):
+                self.assertEqual(db.get_project_root(), fake_cwd.resolve())
+                self.assertEqual(db.get_frontend_dist_dir(), bundled.resolve())
+
 
 if __name__ == "__main__":
     unittest.main()
