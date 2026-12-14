@@ -111,6 +111,21 @@ describe("i18n", () => {
     expect(translateAuthApiError("Username 'root' is reserved and cannot be registered.", "en")).toBe(
       "Username 'root' is reserved and cannot be registered.",
     );
+    expect(translateAuthApiError("Username 'root' is reserved and cannot be used.", "ja")).toContain(
+      "root",
+    );
+    expect(translateAuthApiError("Development account username cannot be changed.", "ja")).toBe(
+      getMessages("ja").apiErrors.devAccountUsernameForbidden,
+    );
+    expect(translateAuthApiError("Development account password cannot be changed.", "en")).toBe(
+      getMessages("en").apiErrors.devAccountPasswordForbidden,
+    );
+    expect(
+      translateAuthApiError("New username must be different from your current username.", "ja"),
+    ).toBe(getMessages("ja").apiErrors.usernameUnchanged);
+    expect(translateAuthApiError("New password must be different from current password.", "ja")).toBe(
+      getMessages("ja").apiErrors.passwordSameAsCurrent,
+    );
     expect(translateAuthApiError("Too many authentication attempts. Please try again in 30 seconds.", "ja")).toContain(
       "30",
     );

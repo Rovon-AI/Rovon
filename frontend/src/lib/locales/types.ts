@@ -117,6 +117,10 @@ export interface AppMessages {
     displayNameControlChars: string;
     currentPasswordIncorrect: string;
     devAccountDeleteForbidden: string;
+    devAccountUsernameForbidden: string;
+    devAccountPasswordForbidden: string;
+    usernameUnchanged: string;
+    passwordSameAsCurrent: string;
     ownedSharedTeamsBlocking: string;
   };
   team: {
@@ -373,17 +377,29 @@ export interface AppMessages {
     account: {
       changeUsernameTitle: string;
       changeUsernameDesc: string;
+      devUsernameDisabled: string;
       usernameLabel: string;
       changeUsernameButton: string;
-      usernameNotice: string;
+      usernameUnchangedError: string;
+      usernameChangedSuccess: string;
+      genericUsernameError: string;
       changePasswordTitle: string;
       changePasswordDesc: string;
       devPasswordDisabled: string;
+      passwordRevokeHint: string;
       currentPasswordLabel: string;
       newPasswordLabel: string;
       confirmPasswordLabel: string;
+      showPasswordAria: string;
+      hidePasswordAria: string;
       updatePasswordButton: string;
-      passwordNotice: string;
+      updatingPasswordButton: string;
+      passwordCurrentRequiredError: string;
+      passwordSameAsCurrentError: string;
+      passwordMismatchError: string;
+      passwordChangedSuccess: string;
+      passwordChangedWithRevokeSuccess: string;
+      genericPasswordError: string;
       dangerZoneTitle: string;
       deleteAccountTitle: string;
       deleteAccountDesc: string;
@@ -392,6 +408,22 @@ export interface AppMessages {
       transferRequiredDesc: string;
       openTeamSettings: string;
       deleteAccountButton: string;
+    };
+    changeUsernameDialog: {
+      title: string;
+      description: string;
+      fromToLabel: string;
+      noteSignInAndTeams: string;
+      noteKeepDisplayNameAndSessions: string;
+      currentPasswordLabel: string;
+      currentPasswordPlaceholder: string;
+      showPasswordAria: string;
+      hidePasswordAria: string;
+      cancelButton: string;
+      confirmButton: string;
+      submittingButton: string;
+      timeoutError: string;
+      genericError: string;
     };
     deleteAccountDialog: {
       step1Title: string;
