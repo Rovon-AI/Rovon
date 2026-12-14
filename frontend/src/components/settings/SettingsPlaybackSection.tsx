@@ -16,6 +16,8 @@ export function SettingsPlaybackSection() {
     setFrameSkipStep,
     setShowDeleted,
     setConfirmBeforeDelete,
+    setShowPresenceViewers,
+    setShowConflictModal,
   } = useRovonSettings();
 
   const shortcuts: ReadonlyArray<{ keys: string; action: string }> = [
@@ -152,6 +154,36 @@ export function SettingsPlaybackSection() {
             <Switch
               checked={settings.confirmBeforeDelete}
               onCheckedChange={setConfirmBeforeDelete}
+            />
+          </label>
+
+          <label className="flex cursor-pointer items-center justify-between gap-4 px-5 py-4 hover:bg-neutral-50 dark:hover:bg-neutral-800/60">
+            <div>
+              <div className="text-sm font-semibold text-neutral-950 dark:text-neutral-100">
+                {p.showPresenceViewersTitle}
+              </div>
+              <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+                {p.showPresenceViewersDesc}
+              </p>
+            </div>
+            <Switch
+              checked={settings.showPresenceViewers}
+              onCheckedChange={setShowPresenceViewers}
+            />
+          </label>
+
+          <label className="flex cursor-pointer items-center justify-between gap-4 px-5 py-4 hover:bg-neutral-50 dark:hover:bg-neutral-800/60">
+            <div>
+              <div className="text-sm font-semibold text-neutral-950 dark:text-neutral-100">
+                {p.showConflictModalTitle}
+              </div>
+              <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+                {p.showConflictModalDesc}
+              </p>
+            </div>
+            <Switch
+              checked={settings.showConflictModal}
+              onCheckedChange={setShowConflictModal}
             />
           </label>
         </div>

@@ -12,13 +12,16 @@ import type {
   EditHistoryState,
   EditMutationResult,
   EpisodeDetail,
+  EpisodeEditorSummary,
   EpisodeSummary,
   OverridablePermissionKey,
   PaginatedDatasetEpisodesResponse,
+  PresenceParticipant,
   StorageSummaryResponse,
   TeamDetailResponse,
   TeamMemberSummary,
   TeamPermissions,
+  TeamPresenceResponse,
   TeamRole,
   TeamStorageBreakdown,
   TeamSummary,
@@ -148,6 +151,7 @@ interface TeamRecord {
   name: string;
   is_personal: boolean;
   is_default: boolean;
+  episode_auto_lock: boolean;
   created_at: string;
   updated_at: string;
   members: TeamMemberSummary[];
@@ -166,6 +170,13 @@ const cloneEpisodes = (episodes: EpisodeDetail[]): EpisodeDetail[] =>
 
 export interface MockApiOptions {
   initialUser?: "alice01" | "bob01" | null;
+  initialAutoLockTeamIds?: string[];
+  initialPresence?: PresenceParticipant[];
+  simulateTaskConflictOnFirstSave?: {
+    episodeId: string;
+    serverTask: string;
+    updatedByUser: EpisodeEditorSummary;
+  };
 }
 
 /**
@@ -233,6 +244,7 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
       name: "Alice Personal",
       is_personal: true,
       is_default: false,
+      episode_auto_lock: false,
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-12-09T00:00:00Z",
       members: [makeMember(MOCK_USERS.alice01, "owner")],
@@ -243,6 +255,7 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
       name: "Robotics Lab",
       is_personal: false,
       is_default: false,
+      episode_auto_lock: options.initialAutoLockTeamIds?.includes("team-shared-lab") ?? false,
       created_at: "2026-02-01T00:00:00Z",
       updated_at: "2026-12-09T00:00:00Z",
       members: [makeMember(MOCK_USERS.alice01, "owner")],
@@ -253,11 +266,15 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
       name: "Bob Personal",
       is_personal: true,
       is_default: false,
+      episode_auto_lock: false,
       created_at: "2026-01-02T00:00:00Z",
       updated_at: "2026-12-09T00:00:00Z",
       members: [makeMember(MOCK_USERS.bob01, "owner")],
     },
   ];
+
+  let presenceRoster: PresenceParticipant[] = [...(options.initialPresence ?? [])];
+  let simulatedConflictPending = options.simulateTaskConflictOnFirstSave ?? null;
 
   const datasets: DatasetSummary[] = [
     {
@@ -582,7 +599,16 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
     [
       "ds-shared",
       {
-        episodes: [makeEpisodeDetail(datasets[2], "Evaluate shared grasping policy")],
+        episodes: [
+          makeEpisodeDetail(datasets[2], "Evaluate shared grasping policy"),
+          {
+            ...makeEpisodeDetail(datasets[2], "Evaluate shared placing policy"),
+            id: "ds-shared-ep-1",
+            sort_key: "000002",
+            display_order: 1,
+            episode_index: 1,
+          },
+        ],
         undoStack: [],
       },
     ],
@@ -618,6 +644,7 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
       my_permissions: membership.effective_permissions,
       member_count: team.members.length,
       dataset_count: datasets.filter((d) => d.team_id === team.id).length,
+      episode_auto_lock: Boolean(team.episode_auto_lock && !team.is_personal),
       created_at: team.created_at,
       updated_at: team.updated_at,
     };
@@ -757,6 +784,7 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
         name: `${newUser.display_name} Personal`,
         is_personal: true,
         is_default: false,
+        episode_auto_lock: false,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
         members: [makeMember(newUser, "owner")],
@@ -994,6 +1022,64 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
       return fulfillJson(route, list);
     }
 
+    // Team settings (episode_auto_lock)
+    const teamSettingsMatch = /^\/api\/teams\/([^/]+)\/settings$/.exec(pathname);
+    if (teamSettingsMatch && method === "PATCH") {
+      const teamId = decodeURIComponent(teamSettingsMatch[1]);
+      const record = teams.find((t) => t.id === teamId);
+      const summary = record ? toTeamSummary(record, user.id) : null;
+      if (!record || !summary) {
+        return fulfillJson(route, { detail: "Team not found." }, 404);
+      }
+      if (!summary.my_permissions.can_manage_members) {
+        return fulfillJson(route, { detail: "Insufficient permissions." }, 403);
+      }
+      if (record.is_personal) {
+        return fulfillJson(
+          route,
+          { detail: "Auto episode lock is not available for Personal teams." },
+          400,
+        );
+      }
+      const body = request.postDataJSON() as { episode_auto_lock: boolean };
+      record.episode_auto_lock = Boolean(body.episode_auto_lock);
+      if (!record.episode_auto_lock) {
+        const teamDsIds = new Set(datasets.filter((d) => d.team_id === teamId).map((d) => d.id));
+        presenceRoster = presenceRoster.map((p) =>
+          teamDsIds.has(p.dataset_id)
+            ? { ...p, has_lock: false, mode: p.can_edit && p.episode_id ? "editing" : "viewing" }
+            : p,
+        );
+      }
+      return fulfillJson(route, toTeamSummary(record, user.id));
+    }
+
+    // Team presence roster
+    const teamPresenceMatch = /^\/api\/teams\/([^/]+)\/presence$/.exec(pathname);
+    if (teamPresenceMatch && method === "GET") {
+      const teamId = decodeURIComponent(teamPresenceMatch[1]);
+      const record = teams.find((t) => t.id === teamId);
+      if (!record) {
+        return fulfillJson(route, { detail: "Team not found." }, 404);
+      }
+      const teamDsIds = new Set(datasets.filter((d) => d.team_id === teamId).map((d) => d.id));
+      const byDs = new Map<string, PresenceParticipant[]>();
+      for (const p of presenceRoster) {
+        if (!teamDsIds.has(p.dataset_id)) continue;
+        const arr = byDs.get(p.dataset_id);
+        if (arr) arr.push(p);
+        else byDs.set(p.dataset_id, [p]);
+      }
+      const payload: TeamPresenceResponse = {
+        team_id: teamId,
+        datasets: Array.from(byDs.entries()).map(([dataset_id, participants]) => ({
+          dataset_id,
+          participants,
+        })),
+      };
+      return fulfillJson(route, payload);
+    }
+
     // Team detail & deletion
     const teamDetailMatch = /^\/api\/teams\/([^/]+)$/.exec(pathname);
     if (teamDetailMatch && method === "GET") {
@@ -1130,7 +1216,49 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
       if (!loc) {
         return fulfillJson(route, { detail: "Episode not found." }, 404);
       }
-      const body = request.postDataJSON() as { task_text: string };
+      const dsObj = datasets.find((d) => d.id === loc.datasetId);
+      const teamRec = dsObj ? teams.find((t) => t.id === dsObj.team_id) : undefined;
+      const body = request.postDataJSON() as { task_text: string; expected_version?: number };
+      const rawActor = request.headers()["x-rovon-actor-id"] || "default";
+      const scopedActor = `${user.id}:${rawActor}`;
+      if (teamRec?.episode_auto_lock && !teamRec.is_personal) {
+        const lockHolder = presenceRoster.find(
+          (p) => p.episode_id === epId && p.has_lock && p.actor_id !== scopedActor,
+        );
+        if (lockHolder) {
+          return fulfillJson(
+            route,
+            {
+              detail: {
+                code: "episode_locked",
+                message: `Episode is currently locked by ${lockHolder.display_name}`,
+                episode_id: epId,
+                locked_by: lockHolder,
+              },
+            },
+            423,
+          );
+        }
+      }
+      if (simulatedConflictPending && simulatedConflictPending.episodeId === epId) {
+        const conflictCfg = simulatedConflictPending;
+        simulatedConflictPending = null;
+        loc.state.episodes[loc.index] = {
+          ...loc.episode,
+          version: (loc.episode.version ?? 1) + 1,
+          tasks: [conflictCfg.serverTask],
+          task_summary: conflictCfg.serverTask,
+          updated_at: new Date().toISOString(),
+          updated_by_user: conflictCfg.updatedByUser,
+        };
+        return fulfillJson(route, { detail: "Episode was modified by another editor." }, 409);
+      }
+      if (
+        body.expected_version !== undefined &&
+        (loc.episode.version ?? 1) !== body.expected_version
+      ) {
+        return fulfillJson(route, { detail: "Episode was modified by another editor." }, 409);
+      }
       const nextTask = body.task_text.trim();
       loc.state.undoStack.push({
         episodes: cloneEpisodes(loc.state.episodes),
@@ -1141,6 +1269,13 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
         version: (loc.episode.version ?? 1) + 1,
         tasks: [nextTask],
         task_summary: nextTask,
+        updated_at: new Date().toISOString(),
+        updated_by_user: {
+          user_id: user.id,
+          username: user.username,
+          display_name: user.display_name,
+          avatar_url: user.avatar_url,
+        },
       };
       const history = buildHistory(loc.state);
       const detail = { ...loc.state.episodes[loc.index], history };
@@ -1532,6 +1667,156 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
         summary: buildStorageSummary(activeUser),
       };
       return fulfillJson(route, resp);
+    }
+
+    // Dataset presence & episode lock endpoints
+    const datasetPresenceMatch = /^\/api\/datasets\/([^/]+)\/presence$/.exec(pathname);
+    if (datasetPresenceMatch) {
+      const datasetId = decodeURIComponent(datasetPresenceMatch[1]);
+      const dsObj = datasets.find((d) => d.id === datasetId);
+      const teamRec = dsObj ? teams.find((t) => t.id === dsObj.team_id) : undefined;
+      if (!dsObj || !teamRec) {
+        return fulfillJson(route, { detail: "Dataset not found." }, 404);
+      }
+      const autoLock = Boolean(teamRec.episode_auto_lock && !teamRec.is_personal);
+      const member = teamRec.members.find((m) => m.user_id === user.id);
+      const canEditDs = Boolean(member?.effective_permissions.can_edit);
+      const rawActor = request.headers()["x-rovon-actor-id"] || "default";
+      const scopedActor = `${user.id}:${rawActor}`;
+
+      if (method === "GET") {
+        const list = presenceRoster.filter((p) => p.dataset_id === datasetId);
+        return fulfillJson(route, {
+          dataset_id: datasetId,
+          episode_auto_lock: autoLock,
+          lease_ttl_s: 45,
+          participants: list,
+        });
+      }
+      if (method === "PUT") {
+        const body = (request.postDataJSON() ?? {}) as {
+          episode_id?: string | null;
+          request_lock?: boolean;
+        };
+        const epId = body.episode_id ?? null;
+        const reqLock = body.request_lock ?? true;
+        const epState = episodeStateByDataset.get(datasetId);
+        const epIdx = epId
+          ? (epState?.episodes.find((ep) => ep.id === epId)?.episode_index ?? null)
+          : null;
+
+        let hasLock = false;
+        let mode: "editing" | "viewing" = "viewing";
+        let lockDeniedBy: PresenceParticipant | null = null;
+        if (autoLock) {
+          if (canEditDs && epId && reqLock) {
+            const holder = presenceRoster.find(
+              (p) => p.dataset_id === datasetId && p.episode_id === epId && p.has_lock,
+            );
+            if (!holder || holder.actor_id === scopedActor) {
+              hasLock = true;
+              mode = "editing";
+            } else if (holder.user_id === user.id) {
+              presenceRoster = presenceRoster.map((p) =>
+                p.actor_id === holder.actor_id ? { ...p, has_lock: false, mode: "viewing" } : p,
+              );
+              hasLock = true;
+              mode = "editing";
+            } else {
+              lockDeniedBy = holder;
+            }
+          }
+        } else {
+          mode = canEditDs && epId ? "editing" : "viewing";
+        }
+
+        const nowIso = new Date().toISOString();
+        const selfEntry: PresenceParticipant = {
+          actor_id: scopedActor,
+          user_id: user.id,
+          username: user.username,
+          display_name: user.display_name,
+          avatar_url: user.avatar_url,
+          dataset_id: datasetId,
+          episode_id: epId,
+          episode_index: epIdx,
+          can_edit: canEditDs,
+          mode,
+          has_lock: hasLock,
+          acquired_at: nowIso,
+          last_heartbeat_at: nowIso,
+          expires_at: new Date(Date.now() + 45_000).toISOString(),
+        };
+        presenceRoster = [
+          ...presenceRoster.filter(
+            (p) => !(p.dataset_id === datasetId && p.actor_id === scopedActor),
+          ),
+          selfEntry,
+        ];
+        return fulfillJson(route, {
+          dataset_id: datasetId,
+          episode_auto_lock: autoLock,
+          lease_ttl_s: 45,
+          participants: presenceRoster.filter((p) => p.dataset_id === datasetId),
+          self_presence: selfEntry,
+          lock_denied_by: lockDeniedBy,
+        });
+      }
+      if (method === "DELETE") {
+        const beforeLen = presenceRoster.length;
+        presenceRoster = presenceRoster.filter(
+          (p) => !(p.dataset_id === datasetId && p.actor_id === scopedActor),
+        );
+        return fulfillJson(route, { ok: true, removed: presenceRoster.length < beforeLen });
+      }
+    }
+
+    const leavePresenceMatch = /^\/api\/datasets\/([^/]+)\/presence\/leave$/.exec(pathname);
+    if (leavePresenceMatch && method === "POST") {
+      const datasetId = decodeURIComponent(leavePresenceMatch[1]);
+      const rawActor =
+        url.searchParams.get("actor_id") || request.headers()["x-rovon-actor-id"] || "default";
+      const scopedActor = `${user.id}:${rawActor}`;
+      const beforeLen = presenceRoster.length;
+      presenceRoster = presenceRoster.filter(
+        (p) => !(p.dataset_id === datasetId && p.actor_id === scopedActor),
+      );
+      return fulfillJson(route, { ok: true, removed: presenceRoster.length < beforeLen });
+    }
+
+    const forceReleaseMatch =
+      /^\/api\/datasets\/([^/]+)\/episodes\/([^/]+)\/lock\/force-release$/.exec(pathname);
+    if (forceReleaseMatch && method === "POST") {
+      const datasetId = decodeURIComponent(forceReleaseMatch[1]);
+      const epId = decodeURIComponent(forceReleaseMatch[2]);
+      const dsObj = datasets.find((d) => d.id === datasetId);
+      const teamRec = dsObj ? teams.find((t) => t.id === dsObj.team_id) : undefined;
+      const member = teamRec?.members.find((m) => m.user_id === user.id);
+      if (!dsObj || !teamRec || !member?.effective_permissions.can_manage_members) {
+        return fulfillJson(route, { detail: "Forbidden" }, 403);
+      }
+      presenceRoster = presenceRoster.map((p) =>
+        p.dataset_id === datasetId && p.episode_id === epId && p.has_lock
+          ? { ...p, has_lock: false, mode: "viewing" }
+          : p,
+      );
+      return fulfillJson(route, {
+        dataset_id: datasetId,
+        episode_auto_lock: Boolean(teamRec.episode_auto_lock && !teamRec.is_personal),
+        lease_ttl_s: 45,
+        participants: presenceRoster.filter((p) => p.dataset_id === datasetId),
+      });
+    }
+
+    const skipHistoryMatch = /^\/api\/datasets\/([^/]+)\/history\/skip$/.exec(pathname);
+    if (skipHistoryMatch && method === "POST") {
+      const datasetId = decodeURIComponent(skipHistoryMatch[1]);
+      const state = episodeStateByDataset.get(datasetId);
+      if (!state) {
+        return fulfillJson(route, { detail: "Dataset not found." }, 404);
+      }
+      state.undoStack.pop();
+      return fulfillJson(route, buildHistory(state));
     }
 
     // SSE event stream (return clean empty SSE payload to avoid noisy reconnect errors)

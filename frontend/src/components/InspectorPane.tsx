@@ -3,14 +3,18 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  Clock,
   Loader2,
+  Lock,
   RotateCcw,
   Scissors,
   Trash2,
   Unlink,
+  Users,
   X,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { UserAvatar } from "@/components/UserAvatar";
 import {
   Accordion,
   AccordionContent,
@@ -34,6 +38,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchEpisodePreview, isAbortError } from "@/lib/api";
 import { clampNumber, getClipsSignature } from "@/lib/clipPlayback";
+import { formatMessage, useLocale } from "@/lib/i18n";
 import { LruCache } from "@/lib/lruCache";
 import type { PlaybackStore } from "@/lib/playbackStore";
 import type {
@@ -42,6 +47,7 @@ import type {
   EpisodeSummary,
   ParquetCellValue,
   ParquetPreviewResponse,
+  PresenceParticipant,
 } from "@/types/rovon";
 
 type InspectorTab = "overview" | "data" | "edit";
@@ -58,7 +64,21 @@ interface InspectorPaneProps {
   isLoading: boolean;
   isMutating: boolean;
   canEdit?: boolean;
+  hasBaseEditPermission?: boolean;
   confirmBeforeDelete: boolean;
+  lockedByOther?: PresenceParticipant | null;
+  otherEditorsOnEpisode?: PresenceParticipant[];
+  isIdleReleased?: boolean;
+  idleWarningSecondsLeft?: number | null;
+  takenOverByOwnOtherTab?: boolean;
+  canForceRelease?: boolean;
+  episodeAutoLock?: boolean;
+  remoteUpdatedNotice?: boolean;
+  draftSyncRevision?: number;
+  onContinueEditing?: () => void;
+  onResumeEditing?: () => void;
+  onForceReleaseLock?: (episodeId: string) => void;
+  onApplyRemoteUpdate?: () => void;
   onDeleteEpisode: (episodeId: string) => void;
   onRestoreEpisode: (episodeId: string) => void;
   onTrimEpisode: (episodeId: string, startFrame: number, endFrame: number) => void;
@@ -233,6 +253,21 @@ function EpisodeLifecycleSection({
   );
 }
 
+function formatShortUpdatedAt(iso: string | null | undefined): string {
+  if (!iso) {
+    return "";
+  }
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${m}/${d} ${hh}:${mm}`;
+}
+
 function OverviewTab({
   episode,
   selectedSummary,
@@ -250,6 +285,8 @@ function OverviewTab({
   onDeleteEpisode: (episodeId: string) => void;
   onRestoreEpisode: (episodeId: string) => void;
 }) {
+  const { messages } = useLocale();
+  const c = messages.studio.collaboration;
   const [openState, setOpenState] = useState<boolean>(false);
   const [openAction, setOpenAction] = useState<boolean>(false);
 
@@ -259,6 +296,8 @@ function OverviewTab({
   const liveTaskSummary = selectedSummary?.task_summary ?? episode.task_summary;
   const liveLength = selectedSummary?.length ?? episode.length;
   const liveDurationS = selectedSummary?.duration_s ?? episode.duration_s;
+  const updatedByUser = selectedSummary?.updated_by_user ?? episode.updated_by_user ?? null;
+  const updatedAtLabel = formatShortUpdatedAt(selectedSummary?.updated_at ?? episode.updated_at);
 
   return (
     <div className="flex-1 space-y-5 overflow-y-auto p-4">
@@ -309,6 +348,37 @@ function OverviewTab({
             <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-neutral-100">
               {liveDurationS.toFixed(2)}s
             </div>
+          </div>
+          <div className="col-span-2 border-t border-slate-100 pt-2.5 dark:border-neutral-800">
+            <div className="text-xs text-slate-500 dark:text-neutral-400">{c.updatedByLabel}</div>
+            {updatedByUser ? (
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <UserAvatar
+                    displayName={updatedByUser.display_name}
+                    username={updatedByUser.username}
+                    avatarUrl={updatedByUser.avatar_url}
+                    size="xs"
+                    className="h-4 w-4 text-[9px]"
+                  />
+                  <span className="truncate text-xs font-medium text-slate-900 dark:text-neutral-100">
+                    {updatedByUser.display_name}
+                  </span>
+                  <span className="truncate font-mono text-[11px] text-slate-500 dark:text-neutral-400">
+                    @{updatedByUser.username}
+                  </span>
+                </div>
+                {updatedAtLabel && (
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400 dark:text-neutral-500">
+                    {updatedAtLabel}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="mt-0.5 font-mono text-xs text-slate-500 dark:text-neutral-400">
+                {c.updatedByNone}
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -509,6 +579,9 @@ function EditTab({
   playbackStore,
   isMutating,
   canEdit,
+  remoteUpdatedNotice = false,
+  draftSyncRevision = 0,
+  onApplyRemoteUpdate,
   onTrimEpisode,
   onResetTrim,
   onUpdateTask,
@@ -521,6 +594,9 @@ function EditTab({
   playbackStore: PlaybackStore;
   isMutating: boolean;
   canEdit: boolean;
+  remoteUpdatedNotice?: boolean;
+  draftSyncRevision?: number;
+  onApplyRemoteUpdate?: () => void;
   onTrimEpisode: (episodeId: string, startFrame: number, endFrame: number) => void;
   onResetTrim: (episodeId: string) => void;
   onUpdateTask: (episodeId: string, taskText: string) => void;
@@ -528,6 +604,8 @@ function EditTab({
   onReorderClips: (episodeId: string, clipIndices: number[]) => void;
   onUnmergeClip: (episodeId: string, clipIndex: number) => void;
 }) {
+  const { messages } = useLocale();
+  const c = messages.studio.collaboration;
   const isScrubbingPending = Boolean(selectedSummary && selectedSummary.id !== episode.id);
   const editDisabled = isMutating || isScrubbingPending || !canEdit;
   const activeSummaryId = selectedSummary?.id ?? episode.id;
@@ -539,9 +617,33 @@ function EditTab({
   const [inFrame, setInFrame] = useState<number>(0);
   const [outFrame, setOutFrame] = useState<number>(maxFrame);
   const [taskDraft, setTaskDraft] = useState<string>(activeSummaryTask);
+  const [pendingRemoteDraftSync, setPendingRemoteDraftSync] = useState<boolean>(false);
   const [openSections, setOpenSections] = useState<string[]>(() =>
     episode.clips.length >= 2 ? ["trim", "task", "clips"] : ["trim", "task"],
   );
+
+  const syncedEpisodeIdRef = useRef<string>(activeSummaryId);
+  const syncedRevisionRef = useRef<number>(draftSyncRevision);
+  const syncedBaseTaskRef = useRef<string>(activeSummaryTask);
+  const syncedBaseMaxFrameRef = useRef<number>(maxFrame);
+  const taskDraftRef = useRef<string>(activeSummaryTask);
+  const inFrameRef = useRef<number>(0);
+  const outFrameRef = useRef<number>(maxFrame);
+
+  const updateInFrame = useCallback((nextValue: number) => {
+    inFrameRef.current = nextValue;
+    setInFrame(nextValue);
+  }, []);
+
+  const updateOutFrame = useCallback((nextValue: number) => {
+    outFrameRef.current = nextValue;
+    setOutFrame(nextValue);
+  }, []);
+
+  const updateTaskDraft = useCallback((nextValue: string) => {
+    taskDraftRef.current = nextValue;
+    setTaskDraft(nextValue);
+  }, []);
 
   const setInLabelRef = useRef<HTMLSpanElement | null>(null);
   const setOutLabelRef = useRef<HTMLSpanElement | null>(null);
@@ -551,16 +653,78 @@ function EditTab({
   const splitBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    setInFrame(0);
-    setOutFrame(Math.max(0, activeSummaryLength - 1));
-    setTaskDraft(activeSummaryTask);
+    const nextMaxFrame = Math.max(0, activeSummaryLength - 1);
+    if (
+      syncedEpisodeIdRef.current !== activeSummaryId ||
+      syncedRevisionRef.current !== draftSyncRevision
+    ) {
+      syncedEpisodeIdRef.current = activeSummaryId;
+      syncedRevisionRef.current = draftSyncRevision;
+      syncedBaseTaskRef.current = activeSummaryTask;
+      syncedBaseMaxFrameRef.current = nextMaxFrame;
+      inFrameRef.current = 0;
+      outFrameRef.current = nextMaxFrame;
+      taskDraftRef.current = activeSummaryTask;
+      setInFrame(0);
+      setOutFrame(nextMaxFrame);
+      setTaskDraft(activeSummaryTask);
+      setPendingRemoteDraftSync(false);
+    } else {
+      const taskChanged = activeSummaryTask !== syncedBaseTaskRef.current;
+      const lengthChanged = nextMaxFrame !== syncedBaseMaxFrameRef.current;
+      if (taskChanged) {
+        if (!remoteUpdatedNotice || taskDraftRef.current === syncedBaseTaskRef.current) {
+          taskDraftRef.current = activeSummaryTask;
+          setTaskDraft(activeSummaryTask);
+        } else {
+          setPendingRemoteDraftSync(true);
+        }
+        syncedBaseTaskRef.current = activeSummaryTask;
+      }
+      if (lengthChanged) {
+        if (
+          !remoteUpdatedNotice ||
+          (inFrameRef.current === 0 && outFrameRef.current === syncedBaseMaxFrameRef.current)
+        ) {
+          inFrameRef.current = 0;
+          outFrameRef.current = nextMaxFrame;
+          setInFrame(0);
+          setOutFrame(nextMaxFrame);
+        } else {
+          setPendingRemoteDraftSync(true);
+        }
+        syncedBaseMaxFrameRef.current = nextMaxFrame;
+      }
+    }
+
     setOpenSections((prev) => {
       if (episode.clips.length >= 2 && !prev.includes("clips")) {
         return [...prev, "clips"];
       }
       return prev;
     });
-  }, [activeSummaryId, activeSummaryLength, activeSummaryTask, episode.clips.length]);
+  }, [
+    activeSummaryId,
+    activeSummaryLength,
+    activeSummaryTask,
+    draftSyncRevision,
+    episode.clips.length,
+    remoteUpdatedNotice,
+  ]);
+
+  const handleApplyRemoteDrafts = () => {
+    const nextMaxFrame = Math.max(0, activeSummaryLength - 1);
+    syncedBaseTaskRef.current = activeSummaryTask;
+    syncedBaseMaxFrameRef.current = nextMaxFrame;
+    inFrameRef.current = 0;
+    outFrameRef.current = nextMaxFrame;
+    taskDraftRef.current = activeSummaryTask;
+    setInFrame(0);
+    setOutFrame(nextMaxFrame);
+    setTaskDraft(activeSummaryTask);
+    setPendingRemoteDraftSync(false);
+    onApplyRemoteUpdate?.();
+  };
 
   const syncFrameLabels = useCallback(
     (frameIndex: number) => {
@@ -615,6 +779,20 @@ function EditTab({
 
   return (
     <div className="flex-1 overflow-y-auto px-4 py-2">
+      {(pendingRemoteDraftSync || remoteUpdatedNotice) && (
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-2 text-[11px] text-blue-800 dark:border-blue-800/80 dark:bg-blue-950/50 dark:text-blue-200">
+          <span className="min-w-0 flex-1">{c.remoteUpdatedNotice}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={handleApplyRemoteDrafts}
+            className="h-6 shrink-0 rounded border-blue-300 bg-white px-2 text-[11px] font-medium text-blue-700 hover:bg-blue-100 dark:border-blue-700 dark:bg-neutral-900 dark:text-blue-300 dark:hover:bg-blue-950"
+          >
+            {c.applyLatestButton}
+          </Button>
+        </div>
+      )}
       {!canEdit && (
         <div className="mb-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-200">
           Read-only permission: curation edits are disabled for your role.
@@ -649,7 +827,7 @@ function EditTab({
                   max={maxFrame}
                   value={inFrame}
                   disabled={editDisabled}
-                  onChange={(e) => setInFrame(Number(e.target.value))}
+                  onChange={(e) => updateInFrame(Number(e.target.value))}
                   className="h-8 border-slate-200 bg-slate-50 font-mono text-xs tabular-nums dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
                 />
                 <Button
@@ -657,7 +835,7 @@ function EditTab({
                   variant="outline"
                   size="xs"
                   disabled={editDisabled}
-                  onClick={() => setInFrame(playbackStore.getLiveFrame())}
+                  onClick={() => updateInFrame(playbackStore.getLiveFrame())}
                   className="w-full border-slate-200 bg-white text-[11px] text-slate-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
                 >
                   <span ref={setInLabelRef}>Set In (#0)</span>
@@ -672,7 +850,7 @@ function EditTab({
                   max={maxFrame}
                   value={outFrame}
                   disabled={editDisabled}
-                  onChange={(e) => setOutFrame(Number(e.target.value))}
+                  onChange={(e) => updateOutFrame(Number(e.target.value))}
                   className="h-8 border-slate-200 bg-slate-50 font-mono text-xs tabular-nums dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
                 />
                 <Button
@@ -680,7 +858,7 @@ function EditTab({
                   variant="outline"
                   size="xs"
                   disabled={editDisabled}
-                  onClick={() => setOutFrame(playbackStore.getLiveFrame())}
+                  onClick={() => updateOutFrame(playbackStore.getLiveFrame())}
                   className="w-full border-slate-200 bg-white text-[11px] text-slate-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
                 >
                   <span ref={setOutLabelRef}>Set Out (#{maxFrame})</span>
@@ -721,7 +899,7 @@ function EditTab({
               type="text"
               value={taskDraft}
               disabled={editDisabled}
-              onChange={(e) => setTaskDraft(e.target.value)}
+              onChange={(e) => updateTaskDraft(e.target.value)}
               placeholder="Enter task instruction..."
               className="h-8 border-slate-200 bg-slate-50 text-xs text-slate-900 focus-visible:bg-white dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:focus-visible:bg-neutral-950"
             />
@@ -847,7 +1025,21 @@ function InspectorPaneInner({
   isLoading,
   isMutating,
   canEdit = true,
+  hasBaseEditPermission = true,
   confirmBeforeDelete,
+  lockedByOther = null,
+  otherEditorsOnEpisode = [],
+  isIdleReleased = false,
+  idleWarningSecondsLeft = null,
+  takenOverByOwnOtherTab = false,
+  canForceRelease = false,
+  episodeAutoLock = false,
+  remoteUpdatedNotice = false,
+  draftSyncRevision = 0,
+  onContinueEditing,
+  onResumeEditing,
+  onForceReleaseLock,
+  onApplyRemoteUpdate,
   onDeleteEpisode,
   onRestoreEpisode,
   onTrimEpisode,
@@ -859,8 +1051,11 @@ function InspectorPaneInner({
   onClose,
   className = "",
 }: InspectorPaneProps) {
+  const { messages } = useLocale();
+  const c = messages.studio.collaboration;
   const [activeTab, setActiveTab] = useState<InspectorTab>("overview");
   const clipsSignature = episode ? getClipsSignature(episode.clips) : "";
+  const liveEpisodeIndex = selectedSummary?.episode_index ?? episode?.episode_index ?? 0;
 
   return (
     <aside
@@ -902,6 +1097,134 @@ function InspectorPaneInner({
           </div>
         ) : (
           <>
+            {lockedByOther && (
+              <div className="border-b border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-900/80 dark:bg-amber-950/40 dark:text-amber-200">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-start gap-2">
+                    <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" strokeWidth={1.75} />
+                    <div className="min-w-0">
+                      <div className="font-semibold">
+                        {formatMessage(c.lockedByBannerTitle, {
+                          name: lockedByOther.display_name,
+                          username: lockedByOther.username,
+                        })}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-amber-800/90 dark:text-amber-300/90">
+                        {c.lockedByBannerDesc}
+                      </p>
+                    </div>
+                  </div>
+                  {canForceRelease && onForceReleaseLock && (
+                    <AlertDialog>
+                      <AlertDialogTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            className="h-6 shrink-0 rounded border-amber-300 bg-white px-2 text-[11px] font-medium text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-neutral-900 dark:text-amber-200 dark:hover:bg-amber-950"
+                          />
+                        }
+                      >
+                        {c.forceUnlockButton}
+                      </AlertDialogTrigger>
+                      <AlertDialogContent className="border border-slate-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+                        <AlertDialogHeader>
+                          <AlertDialogTitle className="text-sm font-semibold">
+                            {c.forceUnlockConfirmTitle}
+                          </AlertDialogTitle>
+                          <AlertDialogDescription className="text-xs leading-relaxed text-slate-600 dark:text-neutral-400">
+                            {formatMessage(c.forceUnlockConfirmBody, {
+                              name: lockedByOther.display_name,
+                              username: lockedByOther.username,
+                              episode: liveEpisodeIndex,
+                            })}
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel className="text-xs">
+                            {messages.common.cancel}
+                          </AlertDialogCancel>
+                          <AlertDialogAction
+                            onClick={() => onForceReleaseLock(episode.id)}
+                            className="bg-amber-600 text-xs text-white hover:bg-amber-700"
+                          >
+                            {c.forceUnlockButton}
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {!lockedByOther && (isIdleReleased || takenOverByOwnOtherTab) && (
+              <div className="border-b border-zinc-200 bg-zinc-50 px-3 py-2.5 text-xs text-zinc-800 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-200">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold">
+                      {takenOverByOwnOtherTab ? c.takenOverTitle : c.idleReleasedTitle}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-zinc-600 dark:text-neutral-400">
+                      {takenOverByOwnOtherTab ? c.takenOverDesc : c.idleReleasedDesc}
+                    </p>
+                  </div>
+                  {hasBaseEditPermission && onResumeEditing && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      onClick={onResumeEditing}
+                      className="h-6 shrink-0 rounded bg-[#0a4c95] px-2 text-[11px] font-medium text-white hover:bg-[#083c78] dark:bg-blue-600 dark:hover:bg-blue-500"
+                    >
+                      {c.resumeEditingButton}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {!lockedByOther &&
+              !isIdleReleased &&
+              !takenOverByOwnOtherTab &&
+              idleWarningSecondsLeft !== null && (
+                <div className="border-b border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-900/80 dark:bg-amber-950/40 dark:text-amber-200">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-start gap-2">
+                      <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" strokeWidth={1.75} />
+                      <div className="min-w-0">
+                        <div className="font-semibold">{c.idleWarningTitle}</div>
+                        <p className="mt-0.5 font-mono text-[11px] tabular-nums text-amber-800 dark:text-amber-300">
+                          {formatMessage(c.idleWarningDesc, { seconds: idleWarningSecondsLeft })}
+                        </p>
+                      </div>
+                    </div>
+                    {onContinueEditing && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={onContinueEditing}
+                        className="h-6 shrink-0 rounded border-amber-300 bg-white px-2 text-[11px] font-medium text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-neutral-900 dark:text-amber-200 dark:hover:bg-amber-950"
+                      >
+                        {c.continueEditingButton}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+            {!episodeAutoLock && otherEditorsOnEpisode.length > 0 && (
+              <div className="flex items-center gap-2 border-b border-blue-200 bg-blue-50/70 px-3 py-2 text-[11px] text-blue-900 dark:border-blue-900/80 dark:bg-blue-950/40 dark:text-blue-200">
+                <Users className="h-3.5 w-3.5 shrink-0 text-blue-700 dark:text-blue-400" strokeWidth={1.75} />
+                <span className="truncate">
+                  {formatMessage(c.softConcurrentBanner, {
+                    names: otherEditorsOnEpisode.map((p) => `@${p.username}`).join(", "),
+                  })}
+                </span>
+              </div>
+            )}
+
             <TabsContent value="overview">
               <OverviewTab
                 episode={episode}
@@ -929,6 +1252,9 @@ function InspectorPaneInner({
                 playbackStore={playbackStore}
                 isMutating={isMutating}
                 canEdit={canEdit}
+                remoteUpdatedNotice={remoteUpdatedNotice}
+                draftSyncRevision={draftSyncRevision}
+                onApplyRemoteUpdate={onApplyRemoteUpdate}
                 onTrimEpisode={onTrimEpisode}
                 onResetTrim={onResetTrim}
                 onUpdateTask={onUpdateTask}

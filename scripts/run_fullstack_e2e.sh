@@ -57,12 +57,12 @@ echo "[fullstack-e2e] Starting single-process FastAPI server (API + static SPA) 
     ROVON_COOKIE_SECURE="false" \
     ROVON_ALLOW_REGISTRATION="true" \
     ROVON_DEFAULT_TEAM_AUTO_JOIN="false" \
-    uv run uvicorn rovon_server.main:app --host 127.0.0.1 --port "${SERVER_PORT}"
+    uv run python -m uvicorn rovon_server.main:app --host 127.0.0.1 --port "${SERVER_PORT}"
 ) >"${TMP_DIR}/server.log" 2>&1 &
 SERVER_PID=$!
 
 for _ in $(seq 1 60); do
-  if curl -fsS "${SERVER_URL}/health" >/dev/null 2>&1 && curl -fsS "${SERVER_URL}/login" >/dev/null 2>&1; then
+  if curl -fsS --connect-timeout 1 --max-time 3 "${SERVER_URL}/health" >/dev/null 2>&1 && curl -fsS --connect-timeout 1 --max-time 3 "${SERVER_URL}/login" >/dev/null 2>&1; then
     break
   fi
   if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
@@ -73,7 +73,7 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 
-if ! curl -fsS "${SERVER_URL}/health" >/dev/null 2>&1 || ! curl -fsS "${SERVER_URL}/login" >/dev/null 2>&1; then
+if ! curl -fsS --connect-timeout 1 --max-time 3 "${SERVER_URL}/health" >/dev/null 2>&1 || ! curl -fsS --connect-timeout 1 --max-time 3 "${SERVER_URL}/login" >/dev/null 2>&1; then
   cat "${TMP_DIR}/server.log" >&2 || true
   echo "ERROR: Server failed to serve /health and /login within 30s." >&2
   exit 1

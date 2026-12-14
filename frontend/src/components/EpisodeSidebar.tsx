@@ -1,11 +1,13 @@
 import { Download, GitMerge, Loader2, Search, Upload, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { UserAvatar } from "@/components/UserAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { formatMessage, useLocale } from "@/lib/i18n";
 import { computePinnedTopScrollOffset, computeVirtualWindow } from "@/lib/virtualList";
-import type { EpisodeSummary } from "@/types/rovon";
+import type { EpisodeSummary, PresenceParticipant } from "@/types/rovon";
 
 const EPISODE_ROW_HEIGHT_PX = 50;
 const VIRTUAL_OVERSCAN_ROWS = 8;
@@ -33,6 +35,8 @@ interface EpisodeSidebarProps {
   canEdit?: boolean;
   canImport?: boolean;
   canExport?: boolean;
+  presenceByEpisode?: Map<string, PresenceParticipant[]>;
+  episodeAutoLock?: boolean;
   onSearchChange: (query: string) => void;
   onSelectEpisode: (episodeId: string) => void;
   onToggleMergeId: (episodeId: string) => void;
@@ -51,6 +55,8 @@ interface EpisodeRowProps {
   isCheckedForMerge: boolean;
   isMutating: boolean;
   canEdit: boolean;
+  collaborators?: PresenceParticipant[];
+  episodeAutoLock: boolean;
   onSelectEpisode: (episodeId: string) => void;
   onToggleMergeId: (episodeId: string) => void;
 }
@@ -72,9 +78,32 @@ function EpisodeRowInner({
   isCheckedForMerge,
   isMutating,
   canEdit,
+  collaborators,
+  episodeAutoLock,
   onSelectEpisode,
   onToggleMergeId,
 }: EpisodeRowProps) {
+  const { messages } = useLocale();
+  const c = messages.studio.collaboration;
+  const lockHolder = episodeAutoLock
+    ? collaborators?.find((participant) => participant.has_lock) ?? null
+    : null;
+  const mergeDisabled = isMutating || lockHolder !== null;
+  const visibleCollabs = collaborators ? collaborators.slice(0, 2) : [];
+  const extraCollabs = collaborators ? Math.max(0, collaborators.length - visibleCollabs.length) : 0;
+  const collabTooltip = collaborators
+    ? collaborators
+        .map((p) => {
+          const stateText = p.has_lock
+            ? c.statusLocked
+            : p.mode === "editing"
+              ? c.statusEditing
+              : c.statusViewing;
+          return `${p.display_name} (@${p.username}) - ${stateText}`;
+        })
+        .join("\n")
+    : undefined;
+
   const rowStyle = isSelected
     ? "border-l-blue-600 bg-blue-50/70 text-zinc-900 dark:border-l-blue-500 dark:bg-blue-950/50 dark:text-neutral-50"
     : episode.is_deleted
@@ -92,12 +121,19 @@ function EpisodeRowInner({
           className="flex shrink-0 items-center pl-1.5"
         >
           <label
-            title="Select for merge"
+            title={
+              lockHolder
+                ? formatMessage(c.mergeLockedTooltip, {
+                    name: lockHolder.display_name,
+                    username: lockHolder.username,
+                  })
+                : "Select for merge"
+            }
             className="flex cursor-pointer select-none items-center justify-center rounded p-1.5 hover:bg-zinc-200/50 dark:hover:bg-neutral-700/50"
           >
             <Checkbox
               checked={isCheckedForMerge}
-              disabled={isMutating}
+              disabled={mergeDisabled}
               aria-label={`Select episode ${episode.episode_index} for merge`}
               onCheckedChange={() => onToggleMergeId(episode.id)}
             />
@@ -149,14 +185,48 @@ function EpisodeRowInner({
               </Badge>
             )}
           </span>
-          <span
-            className={`shrink-0 font-mono text-xs tabular-nums ${
-              isSelected
-                ? "text-blue-700 dark:text-blue-300"
-                : "text-slate-400 dark:text-neutral-500"
-            }`}
-          >
-            {episode.duration_s.toFixed(1)}s
+          <span className="flex shrink-0 items-center gap-1.5">
+            {visibleCollabs.length > 0 && (
+              <span
+                title={collabTooltip}
+                className="flex shrink-0 items-center -space-x-1"
+              >
+                {visibleCollabs.map((participant) => (
+                  <span
+                    key={participant.actor_id}
+                    className={`inline-flex rounded-full ring-1 ${
+                      participant.has_lock
+                        ? "ring-amber-500 dark:ring-amber-400"
+                        : participant.mode === "editing"
+                          ? "ring-blue-600 dark:ring-blue-400"
+                          : "ring-zinc-300 dark:ring-neutral-600"
+                    }`}
+                  >
+                    <UserAvatar
+                      displayName={participant.display_name}
+                      username={participant.username}
+                      avatarUrl={participant.avatar_url}
+                      size="xs"
+                      className="h-4 w-4 text-[9px]"
+                    />
+                  </span>
+                ))}
+                {extraCollabs > 0 && (
+                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-zinc-200 bg-zinc-100 px-0.5 font-mono text-[9px] font-semibold text-zinc-700 tabular-nums dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
+                    +{extraCollabs}
+                  </span>
+                )}
+              </span>
+            )}
+            <span
+              className={`shrink-0 font-mono text-xs tabular-nums ${
+                isSelected
+                  ? "text-blue-700 dark:text-blue-300"
+                  : "text-slate-400 dark:text-neutral-500"
+              }`}
+            >
+              {episode.duration_s.toFixed(1)}s
+            </span>
           </span>
         </span>
         <span
@@ -197,6 +267,8 @@ function EpisodeSidebarInner({
   canEdit = true,
   canImport = true,
   canExport = true,
+  presenceByEpisode,
+  episodeAutoLock = false,
   onSearchChange,
   onSelectEpisode,
   onToggleMergeId,
@@ -452,6 +524,8 @@ function EpisodeSidebarInner({
                       isCheckedForMerge={selectedMergeSet.has(selectedEpisode.id)}
                       isMutating={isMutating}
                       canEdit={canEdit}
+                      collaborators={presenceByEpisode?.get(selectedEpisode.id)}
+                      episodeAutoLock={episodeAutoLock}
                       onSelectEpisode={handlePinnedRowClick}
                       onToggleMergeId={onToggleMergeId}
                     />
@@ -472,6 +546,8 @@ function EpisodeSidebarInner({
                       isCheckedForMerge={selectedMergeSet.has(ep.id)}
                       isMutating={isMutating}
                       canEdit={canEdit}
+                      collaborators={presenceByEpisode?.get(ep.id)}
+                      episodeAutoLock={episodeAutoLock}
                       onSelectEpisode={onSelectEpisode}
                       onToggleMergeId={onToggleMergeId}
                     />

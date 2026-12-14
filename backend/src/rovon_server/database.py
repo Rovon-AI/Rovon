@@ -305,6 +305,11 @@ class CuratedEpisode(Base):
         default=False,
         server_default=false(),
     )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -471,6 +476,12 @@ class Team(Base):
         default=False,
         server_default=false(),
     )
+    episode_auto_lock: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
@@ -569,6 +580,72 @@ class UserSession(Base):
     user: Mapped[User] = relationship("User", back_populates="sessions")
 
 
+class EpisodePresence(Base):
+    """Per-tab active presence and optional lease-based exclusive lock on curated episodes."""
+
+    __tablename__ = "episode_presence"
+    __table_args__ = (
+        Index("idx_episode_presence_dataset_expires", "dataset_id", "expires_at"),
+        Index("idx_episode_presence_episode_lock", "episode_id", "has_lock", "expires_at"),
+        Index("idx_episode_presence_user_id", "user_id"),
+        Index(
+            "uq_episode_presence_active_lock",
+            "episode_id",
+            unique=True,
+            postgresql_where=text("has_lock IS TRUE AND episode_id IS NOT NULL"),
+        ),
+    )
+
+    dataset_id: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey("datasets.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    actor_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    episode_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("curated_episodes.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    can_edit: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    mode: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="viewing",
+        server_default="viewing",
+    )
+    has_lock: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    acquired_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    last_heartbeat_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
+
+
 def get_engine(database_url: str | None = None) -> Engine:
     """Return a lazily initialized SQLAlchemy Engine for PostgreSQL."""
     global _engine, _engine_url, _session_factory
@@ -654,6 +731,12 @@ def _ensure_team_schema_migrations(conn: Any, inspector: Any) -> None:
         if "is_default" not in team_columns:
             conn.execute(
                 text("ALTER TABLE teams ADD COLUMN is_default BOOLEAN NOT NULL DEFAULT FALSE")
+            )
+        if "episode_auto_lock" not in team_columns:
+            conn.execute(
+                text(
+                    "ALTER TABLE teams ADD COLUMN episode_auto_lock BOOLEAN NOT NULL DEFAULT FALSE"
+                )
             )
     if inspector.has_table("team_members"):
         tm_columns = {col["name"] for col in inspector.get_columns("team_members")}
@@ -882,6 +965,13 @@ def _ensure_schema_migrations(engine: Engine) -> None:
                 conn.execute(
                     text("ALTER TABLE curated_episodes ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
                 )
+            if "updated_by" not in columns:
+                conn.execute(
+                    text(
+                        "ALTER TABLE curated_episodes ADD COLUMN updated_by UUID "
+                        "REFERENCES users(id) ON DELETE SET NULL"
+                    )
+                )
             if "frame_count" not in columns:
                 conn.execute(
                     text(
@@ -939,6 +1029,19 @@ def _ensure_schema_migrations(engine: Engine) -> None:
                 )
             if "avatar_version" not in user_columns:
                 conn.execute(text("ALTER TABLE users ADD COLUMN avatar_version TEXT"))
+
+        if inspector.has_table("episode_presence"):
+            ep_presence_indexes = {
+                idx["name"] for idx in inspector.get_indexes("episode_presence")
+            }
+            if "uq_episode_presence_active_lock" not in ep_presence_indexes:
+                conn.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS uq_episode_presence_active_lock "
+                        "ON episode_presence (episode_id) "
+                        "WHERE has_lock IS TRUE AND episode_id IS NOT NULL"
+                    )
+                )
 
 
 def init_db(database_url: str | None = None) -> None:
