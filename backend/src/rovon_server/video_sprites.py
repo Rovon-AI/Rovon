@@ -283,6 +283,11 @@ def _write_sprite_atomically(
                 stale.unlink()
 
 
+def get_sprite_cache_namespace(dataset_id: str, camera_key: str) -> str:
+    """Return the deterministic disk cache namespace directory name for a camera's sprites."""
+    return hashlib.sha256(f"{dataset_id}\0{camera_key}".encode()).hexdigest()[:24]
+
+
 def get_or_build_sprite_sheet(
     dataset_id: str,
     camera_key: str,
@@ -304,7 +309,7 @@ def get_or_build_sprite_sheet(
     ext = "webp" if use_webp else "jpg"
     media_type = "image/webp" if use_webp else "image/jpeg"
 
-    namespace = hashlib.sha256(f"{dataset_id}\0{camera_key}".encode()).hexdigest()[:24]
+    namespace = get_sprite_cache_namespace(dataset_id, camera_key)
     root_cache_dir = cache_dir if cache_dir is not None else get_cache_dir()
     block_dir = root_cache_dir / "sprites" / namespace
     target_path = block_dir / f"block_{block_index:05d}_{fingerprint}.{ext}"

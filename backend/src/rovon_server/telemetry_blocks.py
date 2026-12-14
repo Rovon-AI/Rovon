@@ -405,6 +405,11 @@ def _write_block_atomically(
                 stale.unlink()
 
 
+def get_telemetry_cache_namespace(dataset_id: str) -> str:
+    """Return the deterministic disk cache namespace directory name for a dataset's TLB1 blocks."""
+    return hashlib.sha256(dataset_id.encode("utf-8")).hexdigest()[:24]
+
+
 def get_or_build_telemetry_block(
     dataset_id: str,
     block_index: int,
@@ -421,7 +426,7 @@ def get_or_build_telemetry_block(
             f"No episodes found for telemetry block {block_index} of '{dataset_id}'."
         )
 
-    namespace = hashlib.sha256(dataset_id.encode("utf-8")).hexdigest()[:24]
+    namespace = get_telemetry_cache_namespace(dataset_id)
     root_cache_dir = cache_dir if cache_dir is not None else get_cache_dir()
     block_dir = root_cache_dir / "telemetry" / namespace
     target_path = block_dir / f"block_{block_index:05d}_{fingerprint}.tlb"
