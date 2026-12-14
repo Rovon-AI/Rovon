@@ -669,6 +669,37 @@ class DeleteAccountResponse(BaseModel):
     deleted_personal_datasets: int = 0
 
 
+class ChangeUsernameRequest(BaseModel):
+    """Payload for changing the authenticated user's login username with password confirmation."""
+
+    username: str
+    current_password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("username")
+    @classmethod
+    def _validate_username(cls, value: str) -> str:
+        return validate_username_format(value)
+
+
+class ChangePasswordRequest(BaseModel):
+    """Payload for changing the authenticated user's password."""
+
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str
+
+    @field_validator("new_password")
+    @classmethod
+    def _validate_new_password(cls, value: str) -> str:
+        return validate_password_format(value)
+
+
+class ChangePasswordResponse(BaseModel):
+    """Updated rotated session and revoked sibling session count after password change."""
+
+    session: AuthSessionResponse
+    revoked_other_sessions: int = Field(ge=0)
+
+
 class TeamMemberSummary(BaseModel):
     """Team member record with explicit overrides and resolved effective permissions."""
 

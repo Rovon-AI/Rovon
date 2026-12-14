@@ -182,6 +182,18 @@ export function translateAuthApiError(rawMessage: string, locale: Locale): strin
   if (trimmed === "Development account cannot be deleted.") {
     return m.devAccountDeleteForbidden;
   }
+  if (trimmed === "Development account username cannot be changed.") {
+    return m.devAccountUsernameForbidden;
+  }
+  if (trimmed === "Development account password cannot be changed.") {
+    return m.devAccountPasswordForbidden;
+  }
+  if (trimmed === "New username must be different from your current username.") {
+    return m.usernameUnchanged;
+  }
+  if (trimmed === "New password must be different from current password.") {
+    return m.passwordSameAsCurrent;
+  }
   if (
     trimmed ===
     "Transfer ownership of or delete shared teams you own before deleting your account."
@@ -189,7 +201,9 @@ export function translateAuthApiError(rawMessage: string, locale: Locale): strin
     return m.ownedSharedTeamsBlocking;
   }
 
-  const reservedMatch = /^Username '(.+?)' is reserved and cannot be registered\.$/.exec(trimmed);
+  const reservedMatch = /^Username '(.+?)' is reserved and cannot be (?:registered|used)\.$/.exec(
+    trimmed,
+  );
   if (reservedMatch) {
     return formatMessage(m.reservedUsername, { username: reservedMatch[1] });
   }

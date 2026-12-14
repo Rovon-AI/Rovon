@@ -112,6 +112,10 @@ export const EN_MESSAGES: AppMessages = {
     displayNameControlChars: "Display name contains invalid control characters.",
     currentPasswordIncorrect: "Current password is incorrect.",
     devAccountDeleteForbidden: "The development account cannot be deleted.",
+    devAccountUsernameForbidden: "The development account username cannot be changed.",
+    devAccountPasswordForbidden: "The development account password cannot be changed.",
+    usernameUnchanged: "New username must be different from your current username.",
+    passwordSameAsCurrent: "New password must be different from your current password.",
     ownedSharedTeamsBlocking:
       "Transfer ownership of or delete shared teams you own before deleting your account.",
   },
@@ -388,18 +392,33 @@ export const EN_MESSAGES: AppMessages = {
       changeUsernameTitle: "Change username",
       changeUsernameDesc:
         "Used for signing in and adding you to teams (3–32 ASCII alphanumeric characters).",
+      devUsernameDisabled:
+        "Username change is disabled for the local development account (dev).",
       usernameLabel: "Username",
       changeUsernameButton: "Change username",
-      usernameNotice: "Username change API will be implemented in the next phase.",
+      usernameUnchangedError: "Enter a username different from your current username.",
+      usernameChangedSuccess: "Username updated to @{username}.",
+      genericUsernameError: "Failed to change username. Please verify your input and try again.",
       changePasswordTitle: "Change password",
       changePasswordDesc: "Passwords must be 5–20 ASCII alphanumeric characters (no symbols).",
       devPasswordDisabled:
         "Password change is disabled for the local development account (dev).",
+      passwordRevokeHint:
+        "Updating your password keeps this browser signed in and revokes all active sessions on other devices.",
       currentPasswordLabel: "Current password",
       newPasswordLabel: "New password",
       confirmPasswordLabel: "Confirm new password",
+      showPasswordAria: "Show password",
+      hidePasswordAria: "Hide password",
       updatePasswordButton: "Update password",
-      passwordNotice: "Password update API will be implemented in the next phase.",
+      updatingPasswordButton: "Updating...",
+      passwordCurrentRequiredError: "Please enter your current password.",
+      passwordSameAsCurrentError: "New password must be different from your current password.",
+      passwordMismatchError: "Confirmation password does not match.",
+      passwordChangedSuccess: "Password updated.",
+      passwordChangedWithRevokeSuccess:
+        "Password updated and {count} other active session(s) signed out.",
+      genericPasswordError: "Failed to update password. Please check your connection and try again.",
       dangerZoneTitle: "Danger Zone",
       deleteAccountTitle: "Delete account",
       deleteAccountDesc:
@@ -410,6 +429,25 @@ export const EN_MESSAGES: AppMessages = {
         "Open each team's General tab to transfer ownership to another member or delete the team if empty.",
       openTeamSettings: "Open team settings",
       deleteAccountButton: "Delete your account",
+    },
+    changeUsernameDialog: {
+      title: "Change your username?",
+      description:
+        "Enter your current password to confirm updating your login username.",
+      fromToLabel: "Username change",
+      noteSignInAndTeams:
+        "Your sign-in identifier and team member handle will switch to the new username.",
+      noteKeepDisplayNameAndSessions:
+        "Your display name and active login sessions remain intact.",
+      currentPasswordLabel: "Current password",
+      currentPasswordPlaceholder: "Enter current password",
+      showPasswordAria: "Show password",
+      hidePasswordAria: "Hide password",
+      cancelButton: "Cancel",
+      confirmButton: "Confirm username change",
+      submittingButton: "Updating...",
+      timeoutError: "Request timed out. Please try again.",
+      genericError: "Failed to change username. Please check your connection and try again.",
     },
     deleteAccountDialog: {
       step1Title: "Delete your account? (Step 1 of 2)",
