@@ -1,0 +1,232 @@
+"""Shared constants, exceptions, clip utilities, and row-locking helpers for curation."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .database import CuratedEpisode
+from .order_key import key_between
+
+MAX_HISTORY_GENERATIONS = 30
+MIN_CLIP_FRAMES = 1
+DEFAULT_ACTOR_ID = "default"
+MAX_ACTOR_ID_LENGTH = 128
+MAX_SORT_KEY_INSERT_RETRIES = 5
+OP_STATUS_APPLIED = "applied"
+OP_STATUS_UNDONE = "undone"
+
+
+class EditNotFoundError(LookupError):
+    """Raised when the target dataset or curated episode does not exist."""
+
+
+class EditValidationError(ValueError):
+    """Raised when a curation operation violates frame bounds or clip invariants."""
+
+
+class EditConflictError(RuntimeError):
+    """Raised when an operation or Undo/Redo conflicts with another edit."""
+
+
+def normalize_actor_id(actor_id: str | None) -> str:
+    """Normalize an optional client actor identifier into a bounded non-empty string."""
+    if actor_id is None:
+        return DEFAULT_ACTOR_ID
+    cleaned = actor_id.strip()
+    if not cleaned:
+        return DEFAULT_ACTOR_ID
+    return cleaned[:MAX_ACTOR_ID_LENGTH]
+
+
+def _resolve_editor_user_id(
+    actor_id: str,
+    explicit_user_id: uuid.UUID | None,
+) -> uuid.UUID | None:
+    if explicit_user_id is not None:
+        return explicit_user_id
+    prefix = actor_id.split(":", 1)[0].strip()
+    if not prefix:
+        return None
+    try:
+        return uuid.UUID(prefix)
+    except ValueError:
+        return None
+
+
+def compute_total_frames(clips: Sequence[dict[str, Any]]) -> int:
+    """Return total logical frames across inclusive closed-interval ``[start_frame, end_frame]`` clips."""
+    return sum(int(clip["end_frame"]) - int(clip["start_frame"]) + 1 for clip in clips)
+
+
+def slice_clips(
+    clips: Sequence[dict[str, Any]],
+    range_start: int,
+    range_end: int,
+) -> list[dict[str, Any]]:
+    """Slice an ordered clip array to the inclusive logical frame range ``[range_start, range_end]``.
+
+    Why closed intervals: storing inclusive ``[start_frame, end_frame]`` avoids off-by-one drift
+    between Trim UI bounds, Split boundaries, Parquet row slicing, and PyAV frame extraction.
+    """
+    total_frames = compute_total_frames(clips)
+    if total_frames < MIN_CLIP_FRAMES:
+        raise EditValidationError("Episode contains zero frames.")
+    if range_start < 0 or range_end < range_start or range_end >= total_frames:
+        raise EditValidationError(
+            f"Requested frame range [{range_start}, {range_end}] is outside [0, {total_frames - 1}]."
+        )
+
+    sliced: list[dict[str, Any]] = []
+    global_cursor = 0
+    for clip in clips:
+        src_start = int(clip["start_frame"])
+        src_end = int(clip["end_frame"])
+        clip_len = src_end - src_start + 1
+        clip_global_start = global_cursor
+        clip_global_end = global_cursor + clip_len - 1
+        global_cursor += clip_len
+
+        overlap_start = max(clip_global_start, range_start)
+        overlap_end = min(clip_global_end, range_end)
+        if overlap_start <= overlap_end:
+            local_start = src_start + (overlap_start - clip_global_start)
+            local_end = src_start + (overlap_end - clip_global_start)
+            sliced.append(
+                {
+                    "source_episode_id": str(clip["source_episode_id"]),
+                    "start_frame": local_start,
+                    "end_frame": local_end,
+                }
+            )
+
+    if not sliced:
+        raise EditValidationError("Trimmed or split result must keep at least 1 frame.")
+    return sliced
+
+
+def parse_curated_id(raw_id: str) -> uuid.UUID:
+    """Parse a curated episode UUID string, raising ``EditNotFoundError`` when malformed."""
+    try:
+        return uuid.UUID(raw_id)
+    except (ValueError, AttributeError) as exc:
+        raise EditNotFoundError(f"Episode '{raw_id}' not found") from exc
+
+
+def _normalize_clips(clips: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return canonical clip dictionaries for deterministic equality checks and JSONB diffs."""
+    return [
+        {
+            "source_episode_id": str(clip["source_episode_id"]),
+            "start_frame": int(clip["start_frame"]),
+            "end_frame": int(clip["end_frame"]),
+        }
+        for clip in clips
+    ]
+
+
+def _serialize_curated_row(row: CuratedEpisode) -> dict[str, Any]:
+    """Serialize one curated episode row into a canonical JSONB-safe diff payload."""
+    return {
+        "id": str(row.id),
+        "sort_key": str(row.sort_key),
+        "task_text": str(row.task_text),
+        "clips": _normalize_clips(row.clips),
+        "is_deleted": bool(row.is_deleted),
+    }
+
+
+def _normalize_serialized_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a serialized diff row dict before exact conflict comparison."""
+    return {
+        "id": str(row["id"]),
+        "sort_key": str(row["sort_key"]),
+        "task_text": str(row["task_text"]),
+        "clips": _normalize_clips(row["clips"]),
+        "is_deleted": bool(row["is_deleted"]),
+    }
+
+
+def compute_episode_ordinal_index(db: Session, dataset_id: str, sort_key: str) -> int:
+    """Return the 0-based ordinal position of ``sort_key`` within ``dataset_id`` via index count."""
+    count = db.scalar(
+        select(func.count())
+        .select_from(CuratedEpisode)
+        .where(CuratedEpisode.dataset_id == dataset_id, CuratedEpisode.sort_key < sort_key)
+    )
+    return int(count or 0)
+
+
+def _get_curated_episode_for_update(db: Session, episode_id: str) -> CuratedEpisode:
+    """Fetch and row-lock a ``CuratedEpisode`` by UUID string or raise ``EditNotFoundError``."""
+    parsed_id = parse_curated_id(episode_id)
+    row = db.scalar(
+        select(CuratedEpisode).where(CuratedEpisode.id == parsed_id).with_for_update()
+    )
+    if row is None:
+        raise EditNotFoundError(f"Episode '{episode_id}' not found")
+    return row
+
+
+def _assert_expected_version(ce: CuratedEpisode, expected_version: int | None) -> None:
+    """Verify optimistic locking version matches when provided by the caller."""
+    if expected_version is not None and int(ce.version) != int(expected_version):
+        raise EditConflictError(
+            f"Episode '{ce.id}' was modified by another editor "
+            f"(expected version {expected_version}, current version {ce.version})."
+        )
+
+
+def _insert_episode_after(
+    db: Session,
+    *,
+    dataset_id: str,
+    anchor_sort_key: str,
+    task_text: str,
+    clips: list[dict[str, Any]],
+    is_deleted: bool,
+    updated_at: datetime,
+    updated_by: uuid.UUID | None = None,
+) -> CuratedEpisode:
+    """Insert a new curated episode right after ``anchor_sort_key`` with O(1) retry on collision."""
+    frame_count = compute_total_frames(clips)
+    for _ in range(MAX_SORT_KEY_INSERT_RETRIES):
+        next_sort_key = db.scalar(
+            select(CuratedEpisode.sort_key)
+            .where(
+                CuratedEpisode.dataset_id == dataset_id,
+                CuratedEpisode.sort_key > anchor_sort_key,
+            )
+            .order_by(CuratedEpisode.sort_key.asc())
+            .limit(1)
+        )
+        new_sort_key = key_between(anchor_sort_key, next_sort_key)
+        new_ep = CuratedEpisode(
+            id=uuid.uuid4(),
+            dataset_id=dataset_id,
+            sort_key=new_sort_key,
+            version=1,
+            frame_count=frame_count,
+            task_text=task_text,
+            clips=clips,
+            is_deleted=is_deleted,
+            updated_by=updated_by,
+            updated_at=updated_at,
+        )
+        try:
+            with db.begin_nested():
+                db.add(new_ep)
+                db.flush()
+            return new_ep
+        except IntegrityError:
+            db.expunge(new_ep)
+
+    raise EditConflictError(
+        "Failed to allocate a unique episode order key due to concurrent splits; please retry."
+    )
