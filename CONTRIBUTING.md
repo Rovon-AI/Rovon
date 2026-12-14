@@ -4,65 +4,55 @@ Thank you for your interest in contributing to **Rovon**! Issues and Pull Reques
 
 ---
 
-## Development Workflow
+## Development Setup & Workflow
 
 1. Create a feature or fix branch from `main` (e.g., `feat/my-feature` or `fix/issue-description`).
-2. Follow the setup instructions in [README.md](./README.md) (or [README.ja.md](./README.ja.md)) to configure PostgreSQL, Backend (`uv`), and Frontend (`npm`).
-3. Implement your changes following the architectural principles below.
-4. Run all backend tests and frontend checks before opening a Pull Request.
+2. Follow [README.md](./README.md) (or [README.ja.md](./README.ja.md)) and [docs/setup-and-env.md](./docs/setup-and-env.md) to configure PostgreSQL (`DATABASE_URL`), Backend (`uv`), and Frontend (`npm`).
+3. Implement your changes in accordance with the core engineering rules below and the detailed specifications in [`docs/`](./docs/README.md).
+4. Run all Backend and Frontend checks before opening a Pull Request.
 
 ---
 
-## Architectural Principles
+## Core Engineering Rules
 
-1. **Reference-Separated LeRobot v3.0+ Loader**:
-   - Do not add `lerobot` or `torch` as runtime dependencies. Read and write datasets directly via standard Parquet (`pyarrow` / `pandas`), MP4 (`av`), and JSON specifications.
-2. **Two-Layer Non-Destructive Curation on PostgreSQL**:
-   - Keep immutable source episode metadata (`episodes`) separate from user curation states (`curated_episodes` and `edit_operations`). Re-scanning datasets must never overwrite existing curation edits.
-   - Because multiple developers share this codebase, if you modify existing database columns or constraints, ensure backward compatibility or document migration steps clearly (`init_db()` runs idempotent migrations for `curated_episodes.sort_key`, `curated_episodes.version`, `curated_episodes.frame_count`, and `edit_operations`; `create_all()` alone only creates missing tables).
-3. **Unidirectional Layer Dependencies**:
-   - **Backend (`backend/src/rovon_server/`)**: API router boundary → domain/use-case modules → persistence/schema models. Keep routers thin and avoid holding DB sessions during heavy file or media I/O.
-   - **Frontend (`frontend/src/`)**: UI components → state/sync stores/API clients → type definitions. Keep high-frequency playback synchronization decoupled from React component state to avoid full-tree re-renders.
-4. **UI Consistency & Safe Browser Storage Access**:
-   - Use `@base-ui/react`-based `shadcn/ui` components and `lucide-react`. If you add a new component under `frontend/src/components/ui/`, list it in the Third-Party Components section of both `README.md` and `README.ja.md`.
-   - Guard `window` and `localStorage` accesses so pure-logic tests running in Node (`vitest`) and restricted browser storage contexts remain safe.
-5. **Original Implementation & License Hygiene**:
-   - All application logic and UI must be original implementations. Never copy, adapt, or port source code, UI layouts, CSS, configurations, or logic from similar external dataset viewer or annotation tools.
-   - Only use standard open-source packages managed via `backend/pyproject.toml` and `frontend/package.json` or properly attributed UI primitives.
-6. **Input Validation & Resource Hygiene**:
-   - Validate all external inputs, archive entries, and user-supplied paths at the boundary (blocking path traversal / Zip Slip and unsafe symlinks).
-   - Always release temporary files, staging directories, streams, and database sessions in `try ... finally` blocks, even on exceptions or cancelled requests.
+1. **Reference-Separated LeRobot v3.0+ Design**: Do not add `lerobot` or `torch` dependencies. Read and write datasets directly via Parquet (`pyarrow` / `pandas`), MP4 (`av`), and JSON.
+2. **PostgreSQL & Non-Destructive Two-Layer Curation**: Keep immutable source metadata (`episodes`) separate from user edits (`curated_episodes`, `edit_operations`). When adding columns or constraints to existing tables, always add idempotent migrations in `init_db()` (`database.py`) because `create_all()` only creates missing tables.
+3. **Unidirectional Layer Dependencies**: Keep Backend routers thin (no heavy I/O inside DB sessions) and decouple Frontend high-frequency playback loops from React component state.
+4. **UI Consistency & Storage Safety**: Use `@base-ui/react`-based `shadcn` components and `lucide-react`. List any new primitives added under `frontend/src/components/ui/` in both `README.md` and `README.ja.md`, and guard `window` / `localStorage` accesses for Vitest.
+5. **Clean-Room Original Implementation**: Never copy, adapt, or port source code, UI layouts, CSS, or logic from similar external dataset viewer or annotation tools. Only use standard OSS dependencies (`backend/pyproject.toml`, `frontend/package.json`) or properly attributed UI primitives.
+6. **Input Validation & Resource Hygiene**: Validate all external inputs, archive entries, and paths at the boundary (blocking Zip Slip / path traversal and unsafe symlinks), and always release temporary files, streams, and DB sessions in `try ... finally` blocks.
+
+---
+
+## Documentation Index (`docs/` & `docs/ja/`)
+
+Keep both English (`docs/`) and Japanese (`docs/ja/`) documentation synchronized on every relevant change.
+
+- [docs/README.md](./docs/README.md) ([日本語](./docs/ja/README.md)) — Documentation index & implementation status
+- [docs/architecture.md](./docs/architecture.md) ([日本語](./docs/ja/architecture.md)) — System architecture, single-origin serving, layer structure, and CI
+- [docs/setup-and-env.md](./docs/setup-and-env.md) ([日本語](./docs/ja/setup-and-env.md)) — Setup, run modes, CLI, and environment variable reference
+- [docs/database-schema.md](./docs/database-schema.md) ([日本語](./docs/ja/database-schema.md)) — PostgreSQL tables, indexes, and idempotent migration rules
+- [docs/api-and-rbac.md](./docs/api-and-rbac.md) ([日本語](./docs/ja/api-and-rbac.md)) — Authentication, team RBAC, and REST API endpoints
+- [docs/design/dataset-ingestion-and-storage.md](./docs/design/dataset-ingestion-and-storage.md) ([日本語](./docs/ja/design/dataset-ingestion-and-storage.md)) — Dataset scanning, import, cache (`sprites` / `TLB1`), and ZIP export
+- [docs/design/studio-editor.md](./docs/design/studio-editor.md) ([日本語](./docs/ja/design/studio-editor.md)) — 3-pane Curation Studio UI, 60fps playback, and actor-scoped O(1) Undo/Redo
+- [docs/design/multi-user-collaboration.md](./docs/design/multi-user-collaboration.md) ([日本語](./docs/ja/design/multi-user-collaboration.md)) — Real-time presence, optional auto-lock, SSE, and 409 conflict resolution
 
 ---
 
 ## Running Tests & Checks
 
-### Backend Lint & Integration Tests (Live PostgreSQL)
-
-Ensure `DATABASE_URL` is configured in `.env` or your shell environment:
-
 ```bash
+# Backend Lint & Live PostgreSQL SAVEPOINT Integration Tests
 cd backend && uv run ruff check src tests
 cd backend && uv run python -m unittest discover -s tests
-```
 
-Tests run against PostgreSQL and isolate each test case inside a rolled-back outer transaction (`SAVEPOINT` per HTTP request).
-
-### Frontend Lint, Type Check, Unit Tests, E2E & Production Build
-
-```bash
+# Frontend Lint, Type Check, Vitest Unit Tests & Production Build
 cd frontend && npm run lint && npx tsc --noEmit && npm run test && npm run build
-```
 
-To run the Playwright smoke E2E suite (install Chromium once via `npx playwright install chromium`):
-
-```bash
+# Frontend Playwright Mock E2E (install Chromium once via `npx playwright install chromium`)
 cd frontend && npm run test:e2e
-```
 
-To run the full-stack integration E2E suite against live PostgreSQL + single-process FastAPI serving the built Vite SPA (from the repository root):
-
-```bash
+# Full-Stack Integration E2E (Live PostgreSQL + single-process FastAPI)
 bash scripts/run_fullstack_e2e.sh
 ```
 
@@ -76,7 +66,7 @@ By submitting a Pull Request or Contribution to **Rovon**, you agree that your c
 
 ## Pull Request Checklist
 
-- [ ] Backend passes `uv run ruff check src tests` and unit/integration tests pass without leaving test artifacts behind.
-- [ ] Frontend passes `npm run lint`, `npx tsc --noEmit`, `npm run test`, `npm run build`, and `npm run test:e2e` with zero errors (plus `bash scripts/run_fullstack_e2e.sh` for end-to-end changes).
-- [ ] Any user-facing changes (setup, environment variables, shortcuts, or UI primitives) are updated in both `README.md` and `README.ja.md`.
+- [ ] Backend passes `uv run ruff check src tests` and `uv run python -m unittest discover -s tests`.
+- [ ] Frontend passes `npm run lint`, `npx tsc --noEmit`, `npm run test`, `npm run build`, and `npm run test:e2e` (plus `bash scripts/run_fullstack_e2e.sh` for end-to-end changes).
+- [ ] Relevant documentation in both `docs/` (EN) and `docs/ja/` (JA), as well as `README.md` / `README.ja.md`, is updated in sync when behavior, environment variables, or UI primitives change.
 - [ ] Temporary files, local datasets (`data/datasets/`), and `.env` are not committed.
