@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import unittest
 import uuid
 from collections.abc import Iterator
@@ -112,12 +113,34 @@ class PostgreSQLTransactionTestCase(unittest.TestCase):
             join_transaction_mode="create_savepoint",
         )
 
+        self._db_lock = threading.Lock()
+
         def _override_get_db() -> Iterator[Session]:
             # Isolate each HTTP request inside a nested SAVEPOINT so 4xx HTTPExceptions
             # roll back only that request without discarding setUp() or earlier requests.
-            with self.db.begin_nested():
+            # Why lock enter/exit only (not across yield): FastAPI keeps yield dependencies
+            # open across StreamingResponse lifetimes, so holding a lock across yield deadlocks
+            # SSE tests; locking begin_nested/commit/rollback still prevents after_commit
+            # callbacks from waking an SSE coroutine mid-commit on the shared test Session.
+            with self._db_lock:
+                nested = self.db.begin_nested()
+            try:
                 yield self.db
-                self.db.flush()
+            except BaseException:
+                with self._db_lock:
+                    if nested.is_active:
+                        nested.rollback()
+                raise
+            else:
+                with self._db_lock:
+                    try:
+                        self.db.flush()
+                        if nested.is_active:
+                            nested.commit()
+                    except BaseException:
+                        if nested.is_active:
+                            nested.rollback()
+                        raise
 
         app.dependency_overrides[get_db] = _override_get_db
 
