@@ -6,10 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { formatMessage, useLocale } from "@/lib/i18n";
-import { computePinnedTopScrollOffset, computeVirtualWindow } from "@/lib/virtualList";
+import { computeScrollTargetForIndex, computeVirtualWindow } from "@/lib/virtualList";
 import type { EpisodeSummary, PresenceParticipant } from "@/types/rovon";
 
-const EPISODE_ROW_HEIGHT_PX = 50;
+const EPISODE_ROW_HEIGHT_PX = 56;
 const VIRTUAL_OVERSCAN_ROWS = 8;
 const LOAD_MORE_THRESHOLD_ROWS = 40;
 // Why fixed SSR fallback: ensures deterministic initial render before post-mount ResizeObserver runs.
@@ -113,7 +113,7 @@ function EpisodeRowInner({
   return (
     <div
       onClick={() => onSelectEpisode(episode.id)}
-      className={`flex h-[50px] cursor-pointer select-none items-stretch border-b border-l-2 border-b-zinc-100 transition-colors duration-100 dark:border-b-neutral-800/80 ${rowStyle}`}
+      className={`flex h-[56px] cursor-pointer select-none items-stretch border-b border-l-2 border-b-zinc-100 transition-colors duration-100 dark:border-b-neutral-800/80 ${rowStyle}`}
     >
       {canEdit && (
         <div
@@ -147,7 +147,7 @@ function EpisodeRowInner({
           event.stopPropagation();
           onSelectEpisode(episode.id);
         }}
-        className={`flex h-full min-w-0 flex-1 cursor-pointer select-none flex-col justify-center py-1.5 pr-3 ${
+        className={`flex h-full min-w-0 flex-1 cursor-pointer select-none flex-col justify-center py-2 pr-3 ${
           canEdit ? "pl-1" : "pl-3"
         } text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500`}
       >
@@ -358,13 +358,7 @@ function EpisodeSidebarInner({
     () => (selectedEpisodeId ? visibleEpisodes.findIndex((ep) => ep.id === selectedEpisodeId) : -1),
     [visibleEpisodes, selectedEpisodeId],
   );
-  const selectedEpisode = selectedIndex >= 0 ? visibleEpisodes[selectedIndex] : null;
-  const bottomSlackPx =
-    visibleEpisodes.length > 0 ? Math.max(0, viewportHeight - EPISODE_ROW_HEIGHT_PX) : 0;
-  const isSelectedScrolledOut =
-    selectedIndex >= 0 &&
-    (selectedIndex * EPISODE_ROW_HEIGHT_PX < scrollTop - 2 ||
-      (selectedIndex + 1) * EPISODE_ROW_HEIGHT_PX > scrollTop + viewportHeight + 2);
+  const lastScrolledEpisodeIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (
@@ -386,37 +380,37 @@ function EpisodeSidebarInner({
   ]);
 
   useIsomorphicLayoutEffect(() => {
+    if (!selectedEpisodeId) {
+      lastScrolledEpisodeIdRef.current = null;
+      return;
+    }
     const container = scrollContainerRef.current;
     if (!container || selectedIndex < 0 || isLoadingEpisodes) {
+      return;
+    }
+    if (lastScrolledEpisodeIdRef.current === selectedEpisodeId) {
+      return;
+    }
+    lastScrolledEpisodeIdRef.current = selectedEpisodeId;
+
+    const targetTop = computeScrollTargetForIndex(
+      selectedIndex,
+      container.scrollTop,
+      viewportHeight,
+      EPISODE_ROW_HEIGHT_PX,
+    );
+    if (targetTop === null) {
       return;
     }
     if (scrollRafRef.current !== null && typeof window !== "undefined") {
       window.cancelAnimationFrame(scrollRafRef.current);
       scrollRafRef.current = null;
     }
-    const targetTop = computePinnedTopScrollOffset(selectedIndex, EPISODE_ROW_HEIGHT_PX);
     if (Math.abs(container.scrollTop - targetTop) > 1) {
       container.scrollTop = targetTop;
     }
     setScrollTop((prev) => (prev === targetTop ? prev : targetTop));
-  }, [selectedIndex, viewportHeight, isLoadingEpisodes]);
-
-  const handlePinnedRowClick = useCallback(
-    (episodeId: string) => {
-      const container = scrollContainerRef.current;
-      if (container && selectedIndex >= 0) {
-        if (scrollRafRef.current !== null && typeof window !== "undefined") {
-          window.cancelAnimationFrame(scrollRafRef.current);
-          scrollRafRef.current = null;
-        }
-        const targetTop = computePinnedTopScrollOffset(selectedIndex, EPISODE_ROW_HEIGHT_PX);
-        container.scrollTop = targetTop;
-        setScrollTop(targetTop);
-      }
-      onSelectEpisode(episodeId);
-    },
-    [onSelectEpisode, selectedIndex],
-  );
+  }, [selectedEpisodeId, selectedIndex, viewportHeight, isLoadingEpisodes]);
 
   return (
     <aside
@@ -495,7 +489,7 @@ function EpisodeSidebarInner({
         </div>
       </div>
 
-      {/* Virtualized episode list with selected row pinned to the top */}
+      {/* Virtualized episode list */}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={scrollContainerRef}
@@ -513,25 +507,8 @@ function EpisodeSidebarInner({
           ) : (
             <div
               className="relative w-full"
-              style={{ height: `${virtualWindow.totalHeight + bottomSlackPx}px` }}
+              style={{ height: `${virtualWindow.totalHeight}px` }}
             >
-              {selectedEpisode && isSelectedScrolledOut && (
-                <div className="sticky top-0 z-20 h-0 overflow-visible">
-                  <div className="shadow-xs">
-                    <EpisodeRow
-                      episode={selectedEpisode}
-                      isSelected
-                      isCheckedForMerge={selectedMergeSet.has(selectedEpisode.id)}
-                      isMutating={isMutating}
-                      canEdit={canEdit}
-                      collaborators={presenceByEpisode?.get(selectedEpisode.id)}
-                      episodeAutoLock={episodeAutoLock}
-                      onSelectEpisode={handlePinnedRowClick}
-                      onToggleMergeId={onToggleMergeId}
-                    />
-                  </div>
-                </div>
-              )}
               {visibleRows.map((ep, offsetIdx) => {
                 const rowIdx = virtualWindow.startIndex + offsetIdx;
                 return (

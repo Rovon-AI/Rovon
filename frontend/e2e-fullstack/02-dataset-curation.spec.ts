@@ -48,6 +48,7 @@ test("imports a real LeRobot v3.0 dataset, persists task edits across reload in 
     await expect(page).toHaveURL(new RegExp(`/datasets/${datasetId}$`));
 
     // 4) Edit episode 0 task in Studio Inspector Edit tab and confirm PostgreSQL persistence across reload
+    await page.getByRole("button", { name: "Toggle right panel" }).click();
     await page.getByRole("tab", { name: "Edit" }).click();
     const taskInput = page.getByPlaceholder("Enter task instruction...");
     await expect(taskInput).not.toHaveValue("");
@@ -63,6 +64,7 @@ test("imports a real LeRobot v3.0 dataset, persists task edits across reload in 
 
     // 5) Undo edit and confirm rollback to original task in PostgreSQL
     await page.getByRole("button", { name: "Undo edit" }).click();
+    await page.getByRole("button", { name: "Toggle right panel" }).click();
     await page.getByRole("tab", { name: "Edit" }).click();
     await expect(page.getByPlaceholder("Enter task instruction...")).toHaveValue(originalTask);
   } finally {
