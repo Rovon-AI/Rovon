@@ -48,3 +48,29 @@ test("performs soft delete/restore, trim, split, merge, and undo inside Curation
   await undoBtn.click();
   await expect(page.getByText("Merged ×2")).toHaveCount(0);
 });
+
+test("clicking a visible episode keeps the sidebar scroll position instead of pinning it to top", async ({
+  page,
+}) => {
+  await installMockRovonApi(page, { initialUser: "alice01" });
+
+  await page.goto("/datasets/ds-so101");
+  await expect(page.getByText("Pick up the red cube").first()).toBeVisible();
+
+  // Split once so we have 2 visible episodes (#0 and #1).
+  await page.getByRole("tab", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Split", exact: true }).click();
+  await page.getByRole("button", { name: "Next frame" }).click();
+  await page.getByRole("button", { name: /Split at Frame #1 \(S\)/ }).click();
+
+  const ep1Button = page.locator("aside button").filter({ hasText: "#01" }).first();
+  await expect(ep1Button).toBeVisible();
+  const initialBox = await ep1Button.boundingBox();
+  expect(initialBox).not.toBeNull();
+
+  // Clicking #1 while it is already visible should not scroll #1 to the top of the list.
+  await ep1Button.click();
+  const afterBox = await ep1Button.boundingBox();
+  expect(afterBox).not.toBeNull();
+  expect(Math.abs((afterBox?.y ?? 0) - (initialBox?.y ?? 0))).toBeLessThan(2);
+});
