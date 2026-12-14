@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import NoReturn
+
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
@@ -17,6 +19,10 @@ from .auth import (
     AuthValidationError,
     authenticate_user,
     build_auth_session_response,
+    change_password,
+    change_username,
+    check_change_password_rate_limit,
+    check_change_username_rate_limit,
     check_delete_account_rate_limit,
     check_login_rate_limit,
     check_register_rate_limit,
@@ -37,6 +43,9 @@ from .database import get_db
 from .models import (
     AuthConfigResponse,
     AuthSessionResponse,
+    ChangePasswordRequest,
+    ChangePasswordResponse,
+    ChangeUsernameRequest,
     DeleteAccountRequest,
     DeleteAccountResponse,
     LoginRequest,
@@ -65,6 +74,29 @@ user_router = APIRouter(prefix="/api/users", tags=["users"])
 def _apply_no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
+
+
+def _raise_credential_http_error(exc: Exception) -> NoReturn:
+    if isinstance(exc, AuthRateLimitError):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
+    if isinstance(exc, AuthForbiddenError):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    if isinstance(exc, AuthCredentialsError):
+        status_code = (
+            status.HTTP_401_UNAUTHORIZED
+            if str(exc) == "Authentication required."
+            else status.HTTP_403_FORBIDDEN
+        )
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    if isinstance(exc, AuthValidationError):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if isinstance(exc, AuthConflictError):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    raise exc
 
 
 @auth_router.get("/config", response_model=AuthConfigResponse)
@@ -219,25 +251,72 @@ def post_delete_account(
     try:
         check_delete_account_rate_limit(client_ip, str(ctx.user.id))
         result = delete_user_account(db, ctx, payload.password)
-    except AuthRateLimitError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=str(exc),
-            headers={"Retry-After": str(exc.retry_after_seconds)},
-        ) from exc
-    except AuthForbiddenError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
-    except AuthCredentialsError as exc:
-        status_code = (
-            status.HTTP_401_UNAUTHORIZED
-            if str(exc) == "Authentication required."
-            else status.HTTP_403_FORBIDDEN
-        )
-        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
-    except AuthConflictError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except (
+        AuthRateLimitError,
+        AuthForbiddenError,
+        AuthCredentialsError,
+        AuthConflictError,
+    ) as exc:
+        _raise_credential_http_error(exc)
 
     clear_session_cookie(response, request)
+    return result
+
+
+@auth_router.patch("/username", response_model=AuthSessionResponse)
+def patch_username(
+    payload: ChangeUsernameRequest,
+    request: Request,
+    response: Response,
+    ctx: AuthenticatedContext = Depends(require_authenticated_context),
+    db: Session = Depends(get_db),
+) -> AuthSessionResponse:
+    """Verify current password and update the authenticated user's login username."""
+    _apply_no_store(response)
+    client_ip = get_client_ip(request)
+    try:
+        check_change_username_rate_limit(client_ip, str(ctx.user.id))
+        return change_username(db, ctx, payload.username, payload.current_password)
+    except (
+        AuthRateLimitError,
+        AuthForbiddenError,
+        AuthCredentialsError,
+        AuthValidationError,
+        AuthConflictError,
+    ) as exc:
+        _raise_credential_http_error(exc)
+
+
+@auth_router.put("/password", response_model=ChangePasswordResponse)
+def put_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+    ctx: AuthenticatedContext = Depends(require_authenticated_context),
+    db: Session = Depends(get_db),
+) -> ChangePasswordResponse:
+    """Verify current password, rotate the active session cookie, and revoke sibling sessions."""
+    _apply_no_store(response)
+    client_ip = get_client_ip(request)
+    try:
+        check_change_password_rate_limit(client_ip, str(ctx.user.id))
+        result, raw_token, max_age = change_password(
+            db,
+            ctx,
+            payload.current_password,
+            payload.new_password,
+            ip_address=client_ip,
+            user_agent=get_user_agent(request),
+        )
+    except (
+        AuthRateLimitError,
+        AuthForbiddenError,
+        AuthCredentialsError,
+        AuthValidationError,
+    ) as exc:
+        _raise_credential_http_error(exc)
+
+    set_session_cookie(response, request, raw_token, max_age)
     return result
 
 

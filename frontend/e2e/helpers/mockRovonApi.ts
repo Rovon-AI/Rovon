@@ -6,6 +6,7 @@ import type {
   AuthUser,
   CacheClearTarget,
   CameraInfo,
+  ChangePasswordResponse,
   ClearPreviewCacheResponse,
   DatasetSummary,
   EditHistoryState,
@@ -766,10 +767,11 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
 
     if (pathname === "/api/auth/login" && method === "POST") {
       const body = request.postDataJSON() as { username?: string; password?: string };
-      const key = (body.username ?? "").trim();
-      const expectedPw = passwords.get(key);
-      if (expectedPw && body.password === expectedPw) {
-        activeUsername = key;
+      const rawKey = (body.username ?? "").trim();
+      const matchedUser = users.find((u) => u.username.toLowerCase() === rawKey.toLowerCase());
+      const expectedPw = matchedUser ? passwords.get(matchedUser.username) : undefined;
+      if (matchedUser && expectedPw && body.password === expectedPw) {
+        activeUsername = matchedUser.username;
         return fulfillJson(route, currentSession());
       }
       return fulfillJson(route, { detail: "Invalid username or password." }, 401);
@@ -778,6 +780,99 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
     if (pathname === "/api/auth/logout" && method === "POST") {
       activeUsername = null;
       return fulfillJson(route, { ok: true });
+    }
+
+    if (pathname === "/api/auth/username" && method === "PATCH") {
+      const session = currentSession();
+      if (!session) {
+        return fulfillJson(route, { detail: "Authentication required." }, 401);
+      }
+      if (session.user.is_dev_account) {
+        return fulfillJson(
+          route,
+          { detail: "Development account username cannot be changed." },
+          403,
+        );
+      }
+      const body = (request.postDataJSON() ?? {}) as {
+        username?: string;
+        current_password?: string;
+      };
+      const nextUsername = (body.username ?? "").trim();
+      const currentPw = body.current_password ?? "";
+      const expectedPw = passwords.get(session.user.username);
+      if (!expectedPw || currentPw !== expectedPw) {
+        return fulfillJson(route, { detail: "Current password is incorrect." }, 403);
+      }
+      if (nextUsername === session.user.username) {
+        return fulfillJson(
+          route,
+          { detail: "New username must be different from your current username." },
+          400,
+        );
+      }
+      const normalized = nextUsername.toLowerCase();
+      if (["dev", "guest", "system", "root", "admin", "anonymous"].includes(normalized)) {
+        return fulfillJson(
+          route,
+          { detail: `Username '${nextUsername}' is reserved and cannot be used.` },
+          400,
+        );
+      }
+      if (users.some((u) => u.id !== session.user.id && u.username.toLowerCase() === normalized)) {
+        return fulfillJson(route, { detail: "This username is already taken." }, 409);
+      }
+
+      const oldUsername = session.user.username;
+      session.user.username = nextUsername;
+      passwords.delete(oldUsername);
+      passwords.set(nextUsername, expectedPw);
+      activeUsername = nextUsername;
+      for (const team of teams) {
+        for (const member of team.members) {
+          if (member.user_id === session.user.id) {
+            member.username = nextUsername;
+          }
+        }
+      }
+      return fulfillJson(route, currentSession());
+    }
+
+    if (pathname === "/api/auth/password" && method === "PUT") {
+      const session = currentSession();
+      if (!session) {
+        return fulfillJson(route, { detail: "Authentication required." }, 401);
+      }
+      if (session.user.is_dev_account) {
+        return fulfillJson(
+          route,
+          { detail: "Development account password cannot be changed." },
+          403,
+        );
+      }
+      const body = (request.postDataJSON() ?? {}) as {
+        current_password?: string;
+        new_password?: string;
+      };
+      const currentPw = body.current_password ?? "";
+      const newPw = body.new_password ?? "";
+      const expectedPw = passwords.get(session.user.username);
+      if (!expectedPw || currentPw !== expectedPw) {
+        return fulfillJson(route, { detail: "Current password is incorrect." }, 403);
+      }
+      if (newPw === currentPw) {
+        return fulfillJson(
+          route,
+          { detail: "New password must be different from current password." },
+          400,
+        );
+      }
+      passwords.set(session.user.username, newPw);
+      const resp: ChangePasswordResponse = {
+        session: currentSession()!,
+        revoked_other_sessions: 1,
+      };
+      return fulfillJson(route, resp);
     }
 
     if (pathname === "/api/auth/delete-account" && method === "POST") {
