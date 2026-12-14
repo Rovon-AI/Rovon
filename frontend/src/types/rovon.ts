@@ -458,3 +458,69 @@ export interface DeleteTeamResponse {
   ok: boolean;
   deleted_team_id: string;
 }
+
+export type CacheClearTarget = "all" | "sprites" | "telemetry";
+
+export interface StorageVolumeUsage {
+  total_bytes: number;
+  used_bytes: number;
+  free_bytes: number;
+}
+
+export interface TeamStorageBreakdown {
+  team_id: string;
+  team_name: string;
+  is_personal: boolean;
+  my_role: TeamRole | string;
+  can_clear_cache: boolean;
+  dataset_count: number;
+  managed_dataset_count: number;
+  linked_dataset_count: number;
+  managed_dataset_bytes: number;
+  sprite_cache_bytes: number;
+  sprite_cache_files: number;
+  telemetry_cache_bytes: number;
+  telemetry_cache_files: number;
+  total_cache_bytes: number;
+}
+
+export interface StorageSummaryResponse {
+  datasets_volume: StorageVolumeUsage;
+  cache_volume: StorageVolumeUsage;
+  cache_on_same_volume: boolean;
+  total_dataset_count: number;
+  managed_dataset_count: number;
+  linked_dataset_count: number;
+  managed_dataset_bytes: number;
+  sprite_cache_bytes: number;
+  sprite_cache_files: number;
+  telemetry_cache_bytes: number;
+  telemetry_cache_files: number;
+  total_cache_bytes: number;
+  clearable_sprite_cache_bytes: number;
+  clearable_sprite_cache_files: number;
+  clearable_telemetry_cache_bytes: number;
+  clearable_telemetry_cache_files: number;
+  clearable_total_cache_bytes: number;
+  clearable_team_count: number;
+  teams: TeamStorageBreakdown[];
+  computed_at: string;
+}
+
+export interface ClearPreviewCacheRequest {
+  target: CacheClearTarget;
+  team_id?: string | null;
+}
+
+export interface ClearPreviewCacheResponse {
+  target: CacheClearTarget;
+  team_id: string | null;
+  cleared_team_count: number;
+  deleted_bytes: number;
+  deleted_files: number;
+  sprite_deleted_bytes: number;
+  sprite_deleted_files: number;
+  telemetry_deleted_bytes: number;
+  telemetry_deleted_files: number;
+  summary: StorageSummaryResponse;
+}
