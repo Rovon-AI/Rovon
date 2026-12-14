@@ -13,15 +13,13 @@ import {
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
-import {
-  SettingsSessionsSection,
-  SettingsStorageSection,
-} from "@/components/settings/SettingsAccessSections";
+import { SettingsSessionsSection } from "@/components/settings/SettingsAccessSections";
 import { SettingsAccountSection } from "@/components/settings/SettingsAccountSection";
 import { SettingsAppearanceSection } from "@/components/settings/SettingsAppearanceSection";
 import { SettingsLanguageSection } from "@/components/settings/SettingsLanguageSection";
 import { SettingsPlaybackSection } from "@/components/settings/SettingsPlaybackSection";
 import { SettingsProfileSection } from "@/components/settings/SettingsProfileSection";
+import { SettingsStorageSection } from "@/components/settings/SettingsStorageSection";
 import { SettingsTokensSection } from "@/components/settings/SettingsTokensSection";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { UserAvatar } from "@/components/UserAvatar";
@@ -116,7 +114,7 @@ export default function SettingsPage() {
     unimplemented?: boolean;
   }> = [
     { id: "sessions", label: s.nav.sessions, icon: MonitorSmartphone },
-    { id: "storage", label: s.nav.storage, icon: HardDrive, unimplemented: true },
+    { id: "storage", label: s.nav.storage, icon: HardDrive },
   ];
 
   const developerItems: ReadonlyArray<{

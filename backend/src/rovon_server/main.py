@@ -17,6 +17,7 @@ from .realtime import dataset_event_hub
 from .routers import router
 from .scanner import scan_datasets
 from .static_frontend import register_frontend_routes
+from .storage_router import storage_router
 from .team_router import team_router
 
 load_env()
@@ -105,6 +106,7 @@ def create_app() -> FastAPI:
     application.include_router(auth_router)
     application.include_router(user_router)
     application.include_router(team_router)
+    application.include_router(storage_router)
     application.include_router(router)
 
     @application.middleware("http")

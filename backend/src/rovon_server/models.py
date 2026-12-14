@@ -792,3 +792,88 @@ class DeleteDatasetResponse(BaseModel):
     ok: bool = True
     dataset_id: str
     deleted_files: bool
+
+
+CacheClearTarget = Literal["all", "sprites", "telemetry"]
+
+
+class StorageVolumeUsage(BaseModel):
+    """Disk space usage summary for a storage volume."""
+
+    total_bytes: int = Field(ge=0)
+    used_bytes: int = Field(ge=0)
+    free_bytes: int = Field(ge=0)
+
+
+class TeamStorageBreakdown(BaseModel):
+    """Per-team dataset storage and preview cache usage summary."""
+
+    team_id: str
+    team_name: str
+    is_personal: bool
+    my_role: str
+    can_clear_cache: bool
+    dataset_count: int = Field(ge=0)
+    managed_dataset_count: int = Field(ge=0)
+    linked_dataset_count: int = Field(ge=0)
+    managed_dataset_bytes: int = Field(ge=0)
+    sprite_cache_bytes: int = Field(ge=0)
+    sprite_cache_files: int = Field(ge=0)
+    telemetry_cache_bytes: int = Field(ge=0)
+    telemetry_cache_files: int = Field(ge=0)
+    total_cache_bytes: int = Field(ge=0)
+
+
+class StorageSummaryResponse(BaseModel):
+    """User-scoped dataset volume capacity and preview cache breakdown."""
+
+    datasets_volume: StorageVolumeUsage
+    cache_volume: StorageVolumeUsage
+    cache_on_same_volume: bool
+    total_dataset_count: int = Field(ge=0)
+    managed_dataset_count: int = Field(ge=0)
+    linked_dataset_count: int = Field(ge=0)
+    managed_dataset_bytes: int = Field(ge=0)
+    sprite_cache_bytes: int = Field(ge=0)
+    sprite_cache_files: int = Field(ge=0)
+    telemetry_cache_bytes: int = Field(ge=0)
+    telemetry_cache_files: int = Field(ge=0)
+    total_cache_bytes: int = Field(ge=0)
+    clearable_sprite_cache_bytes: int = Field(ge=0)
+    clearable_sprite_cache_files: int = Field(ge=0)
+    clearable_telemetry_cache_bytes: int = Field(ge=0)
+    clearable_telemetry_cache_files: int = Field(ge=0)
+    clearable_total_cache_bytes: int = Field(ge=0)
+    clearable_team_count: int = Field(ge=0)
+    teams: list[TeamStorageBreakdown]
+    computed_at: str
+
+
+class ClearPreviewCacheRequest(BaseModel):
+    """Payload for clearing generated preview caches for authorized teams."""
+
+    target: CacheClearTarget = "all"
+    team_id: str | None = None
+
+    @field_validator("team_id")
+    @classmethod
+    def _normalize_team_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class ClearPreviewCacheResponse(BaseModel):
+    """Result of clearing preview caches along with updated storage summary."""
+
+    target: CacheClearTarget
+    team_id: str | None = None
+    cleared_team_count: int = Field(ge=0)
+    deleted_bytes: int = Field(ge=0)
+    deleted_files: int = Field(ge=0)
+    sprite_deleted_bytes: int = Field(ge=0)
+    sprite_deleted_files: int = Field(ge=0)
+    telemetry_deleted_bytes: int = Field(ge=0)
+    telemetry_deleted_files: int = Field(ge=0)
+    summary: StorageSummaryResponse

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -37,6 +36,8 @@ from .models import (
 )
 from .profile import build_avatar_url
 from .realtime import emit_access_change_in_tx
+from .telemetry_blocks import get_telemetry_cache_namespace
+from .video_sprites import get_sprite_cache_namespace
 
 DEFAULT_TEAM_SLUG = "default"
 DEFAULT_TEAM_NAME = "Default"
@@ -842,7 +843,7 @@ def move_dataset_to_team(
 def _cleanup_dataset_caches(dataset_id: str, cameras_json: str) -> None:
     """Best-effort cleanup of sprite and telemetry block disk caches for ``dataset_id``."""
     cache_root = get_cache_dir()
-    telemetry_ns = hashlib.sha256(dataset_id.encode("utf-8")).hexdigest()[:24]
+    telemetry_ns = get_telemetry_cache_namespace(dataset_id)
     shutil.rmtree(cache_root / "telemetry" / telemetry_ns, ignore_errors=True)
 
     try:
@@ -853,7 +854,7 @@ def _cleanup_dataset_caches(dataset_id: str, cameras_json: str) -> None:
         cam_key = cam.get("key") if isinstance(cam, dict) else None
         if not cam_key:
             continue
-        sprite_ns = hashlib.sha256(f"{dataset_id}\0{cam_key}".encode()).hexdigest()[:24]
+        sprite_ns = get_sprite_cache_namespace(dataset_id, cam_key)
         shutil.rmtree(cache_root / "sprites" / sprite_ns, ignore_errors=True)
 
 
