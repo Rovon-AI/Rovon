@@ -45,7 +45,7 @@ FastAPI (`backend/src/rovon_server/main.py`)
 
 | レイヤー | 主なモジュール | 責務 |
 | :--- | :--- | :--- |
-| **エントリ・配信** | `main.py`, `cli.py`, `static_frontend.py` | FastAPI アプリ生成・`lifespan` 初期化・CLI (`rovon-server`)・静的 SPA 配信 |
+| **エントリ・配信** | `main.py`, `cli.py`, `static_frontend.py` | FastAPI アプリ生成・`lifespan` 初期化・CLI (`rovon`)・静的 SPA 配信 |
 | **API 境界層（ルータ）** | `routers.py`, `auth_router.py`, `team_router.py`, `presence_router.py`, `storage_router.py` | リクエスト検証、認可依存注入（`authorization.py`）、ドメイン例外→HTTP ステータス変換（`401`/`403`/`404`/`409`/`423` 等） |
 | **認可・認証・チーム** | `auth.py`, `authorization.py`, `profile.py`, `teams.py`, `team_cli.py` | `rovon_session` Cookie 認証、`scrypt`、CSRF・レートリミット、RBAC 解決、アバター WebP サニタイズ |
 | **ドメイン・ユースケース層** | `scanner.py`, `importer.py`, `upload_stream.py`, `services.py`, `editor.py`, `order_key.py`, `presence.py`, `realtime.py`, `storage.py` | スキャン、アーカイブ/ローカル取込、データセット/エピソード参照、非破壊編集・O(1) Undo/Redo、プレゼンス/ロック、SSE ハブ、ストレージ集計 |

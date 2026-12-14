@@ -43,7 +43,7 @@ cd ..
 FastAPI serves both `/api/*` and the built `frontend/dist/` bundle on a single port (default `0.0.0.0:8000`):
 
 ```bash
-uv run --project backend rovon-server
+uv run --project backend rovon
 # Equivalent explicit Uvicorn invocation:
 uv run --project backend uvicorn rovon_server.main:app --host 0.0.0.0 --port 8000
 ```
@@ -79,8 +79,8 @@ All environment variables referenced in `.env.example`, Backend, and Frontend:
 | Variable | Required / Default | Referenced In | Description |
 | :--- | :--- | :--- | :--- |
 | `DATABASE_URL` | **Required** | `database.py` | PostgreSQL connection URL (`postgresql+psycopg://...`) |
-| `ROVON_HOST` | `0.0.0.0` | `cli.py` | Bind host for `rovon-server` CLI |
-| `ROVON_PORT` | `8000` | `cli.py` | Bind port for `rovon-server` CLI |
+| `ROVON_HOST` | `0.0.0.0` | `cli.py` | Bind host for `rovon` CLI |
+| `ROVON_PORT` | `8000` | `cli.py` | Bind port for `rovon` CLI |
 | `ROVON_FRONTEND_DIST_DIR` | `frontend/dist` | `database.py` | Built frontend directory served by FastAPI (relative paths resolve from repo root) |
 | `ROVON_ENABLE_DOCS` | `true` | `main.py` | Enable `/docs`, `/redoc`, and `/openapi.json` (`false`/`0`/`no`/`off` disables) |
 | `ROVON_DATASETS_DIR` | `data/datasets` | `database.py` | Root directory for datasets (relative paths resolve from repo root) |

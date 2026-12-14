@@ -43,7 +43,7 @@ cd ..
 FastAPI が `/api/*` とビルド済み `frontend/dist/` の両方を単一ポート（既定 `0.0.0.0:8000`）で配信します。
 
 ```bash
-uv run --project backend rovon-server
+uv run --project backend rovon
 # または:
 uv run --project backend uvicorn rovon_server.main:app --host 0.0.0.0 --port 8000
 ```
@@ -79,8 +79,8 @@ uv run --project backend python -m rovon_server.team_cli set-default-owner <user
 | 変数名 | 必須 / 既定値 | 参照元 | 説明 |
 | :--- | :--- | :--- | :--- |
 | `DATABASE_URL` | **必須** | `database.py` | PostgreSQL 接続 URL（`postgresql+psycopg://...`） |
-| `ROVON_HOST` | `0.0.0.0` | `cli.py` | `rovon-server` CLI のバインドホスト |
-| `ROVON_PORT` | `8000` | `cli.py` | `rovon-server` CLI のバインドポート |
+| `ROVON_HOST` | `0.0.0.0` | `cli.py` | `rovon` CLI のバインドホスト |
+| `ROVON_PORT` | `8000` | `cli.py` | `rovon` CLI のバインドポート |
 | `ROVON_FRONTEND_DIST_DIR` | `frontend/dist` | `database.py` | FastAPI が配信するビルド済み Frontend ディレクトリ（相対パスはリポジトリルート基準） |
 | `ROVON_ENABLE_DOCS` | `true` | `main.py` | `/docs`, `/redoc`, `/openapi.json` の公開有無（`false`/`0`/`no`/`off` で無効化） |
 | `ROVON_DATASETS_DIR` | `data/datasets` | `database.py` | データセット格納ルート（相対パスはリポジトリルート基準） |

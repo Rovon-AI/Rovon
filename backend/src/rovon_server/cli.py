@@ -28,7 +28,7 @@ def main(argv: list[str] | None = None) -> None:
     """Run the Rovon server using Uvicorn."""
     load_env()
     parser = argparse.ArgumentParser(
-        prog="rovon-server",
+        prog="rovon",
         description="Start the Rovon FastAPI backend and static frontend server.",
     )
     parser.add_argument(

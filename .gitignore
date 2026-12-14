@@ -12,6 +12,8 @@ data/*.db-*
 
 # Python / uv
 backend/.venv/
+backend/dist/
+backend/src/rovon_server/_frontend_dist/
 **/__pycache__/
 *.py[cod]
 *.egg-info/

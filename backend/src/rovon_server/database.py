@@ -45,20 +45,33 @@ from .order_key import generate_initial_keys
 DEFAULT_DATASETS_REL_PATH = Path("data") / "datasets"
 DEFAULT_CACHE_REL_PATH = Path("data") / ".rovon_cache"
 DEFAULT_FRONTEND_DIST_REL_PATH = Path("frontend") / "dist"
+BUNDLED_FRONTEND_DIST_DIR = Path(__file__).resolve().parent / "_frontend_dist"
 
 _engine: Engine | None = None
 _engine_url: str | None = None
 _session_factory: sessionmaker[Session] | None = None
 
 
-def get_project_root() -> Path:
-    """Resolve the repository root dynamically from this module's file location.
+def _is_repo_checkout(candidate: Path) -> bool:
+    """Return True when ``candidate`` looks like a Rovon source repository checkout."""
+    return (
+        (candidate / "backend" / "pyproject.toml").is_file()
+        and (candidate / "frontend" / "package.json").is_file()
+    )
 
-    Anchoring paths to ``Path(__file__)`` rather than the current working directory
-    or hardcoded OS paths ensures Rovon works identically regardless of where
-    the repo is cloned or which directory the process is launched from.
+
+def get_project_root() -> Path:
+    """Resolve the active workspace base directory (repo root in dev, CWD when installed).
+
+    When running from a source checkout, anchoring paths to ``Path(__file__)`` ensures
+    Rovon works regardless of the caller's working directory. When installed via PyPI
+    into ``site-packages``, fall back to ``Path.cwd()`` so ``.env`` and ``data/`` live
+    in the user's working directory instead of ``site-packages``.
     """
-    return Path(__file__).resolve().parents[3]
+    repo_candidate = Path(__file__).resolve().parents[3]
+    if _is_repo_checkout(repo_candidate):
+        return repo_candidate
+    return Path.cwd().resolve()
 
 
 def load_env() -> None:
@@ -93,7 +106,25 @@ def get_cache_dir() -> Path:
 
 
 def get_frontend_dist_dir() -> Path:
-    """Return the built frontend dist directory served by FastAPI."""
+    """Return the built frontend dist directory served by FastAPI.
+
+    Precedence:
+    1. Explicit ``ROVON_FRONTEND_DIST_DIR`` override
+    2. Repo-local ``frontend/dist`` (when running from a source checkout and built)
+    3. Package-bundled ``rovon_server/_frontend_dist`` (for PyPI / wheel installs)
+    4. Default ``<project_root>/frontend/dist`` fallback
+    """
+    env_val = os.getenv("ROVON_FRONTEND_DIST_DIR")
+    if env_val and env_val.strip():
+        return _resolve_configured_path("ROVON_FRONTEND_DIST_DIR", DEFAULT_FRONTEND_DIST_REL_PATH)
+
+    repo_dist = get_project_root() / DEFAULT_FRONTEND_DIST_REL_PATH
+    if (repo_dist / "index.html").is_file():
+        return repo_dist.resolve()
+
+    if (BUNDLED_FRONTEND_DIST_DIR / "index.html").is_file():
+        return BUNDLED_FRONTEND_DIST_DIR.resolve()
+
     return _resolve_configured_path("ROVON_FRONTEND_DIST_DIR", DEFAULT_FRONTEND_DIST_REL_PATH)
 
 
