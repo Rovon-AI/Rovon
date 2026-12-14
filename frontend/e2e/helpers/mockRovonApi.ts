@@ -4,7 +4,9 @@ import type {
   AuthConfig,
   AuthSession,
   AuthUser,
+  CacheClearTarget,
   CameraInfo,
+  ClearPreviewCacheResponse,
   DatasetSummary,
   EditHistoryState,
   EditMutationResult,
@@ -12,10 +14,12 @@ import type {
   EpisodeSummary,
   OverridablePermissionKey,
   PaginatedDatasetEpisodesResponse,
+  StorageSummaryResponse,
   TeamDetailResponse,
   TeamMemberSummary,
   TeamPermissions,
   TeamRole,
+  TeamStorageBreakdown,
   TeamSummary,
   WorkspaceBootstrapResponse,
 } from "@/types/rovon";
@@ -343,6 +347,137 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
       updated_at: "2026-12-08T08:00:00Z",
     },
   ];
+
+  const teamStorageCounters = new Map<
+    string,
+    {
+      managedCount: number;
+      linkedCount: number;
+      managedBytes: number;
+      spriteBytes: number;
+      spriteFiles: number;
+      telemetryBytes: number;
+      telemetryFiles: number;
+    }
+  >([
+    [
+      "team-personal-alice",
+      {
+        managedCount: 2,
+        linkedCount: 0,
+        managedBytes: 120 * 1024 * 1024,
+        spriteBytes: 4 * 1024 * 1024,
+        spriteFiles: 8,
+        telemetryBytes: 2 * 1024 * 1024,
+        telemetryFiles: 4,
+      },
+    ],
+    [
+      "team-shared-lab",
+      {
+        managedCount: 1,
+        linkedCount: 1,
+        managedBytes: 64 * 1024 * 1024,
+        spriteBytes: 3 * 1024 * 1024,
+        spriteFiles: 5,
+        telemetryBytes: 1 * 1024 * 1024,
+        telemetryFiles: 2,
+      },
+    ],
+    [
+      "team-personal-bob",
+      {
+        managedCount: 0,
+        linkedCount: 0,
+        managedBytes: 0,
+        spriteBytes: 512 * 1024,
+        spriteFiles: 2,
+        telemetryBytes: 256 * 1024,
+        telemetryFiles: 1,
+      },
+    ],
+  ]);
+
+  const buildStorageSummary = (user: AuthUser): StorageSummaryResponse => {
+    const userTeams = teams.filter((t) => t.members.some((m) => m.user_id === user.id));
+    const breakdowns: TeamStorageBreakdown[] = userTeams.map((t) => {
+      const member = t.members.find((m) => m.user_id === user.id)!;
+      const stats = teamStorageCounters.get(t.id) ?? {
+        managedCount: 0,
+        linkedCount: 0,
+        managedBytes: 0,
+        spriteBytes: 0,
+        spriteFiles: 0,
+        telemetryBytes: 0,
+        telemetryFiles: 0,
+      };
+      return {
+        team_id: t.id,
+        team_name: t.name,
+        is_personal: t.is_personal,
+        my_role: member.role,
+        can_clear_cache: member.effective_permissions.can_edit,
+        dataset_count: stats.managedCount + stats.linkedCount,
+        managed_dataset_count: stats.managedCount,
+        linked_dataset_count: stats.linkedCount,
+        managed_dataset_bytes: stats.managedBytes,
+        sprite_cache_bytes: stats.spriteBytes,
+        sprite_cache_files: stats.spriteFiles,
+        telemetry_cache_bytes: stats.telemetryBytes,
+        telemetry_cache_files: stats.telemetryFiles,
+        total_cache_bytes: stats.spriteBytes + stats.telemetryBytes,
+      };
+    });
+
+    const totalManagedCount = breakdowns.reduce((acc, item) => acc + item.managed_dataset_count, 0);
+    const totalLinkedCount = breakdowns.reduce((acc, item) => acc + item.linked_dataset_count, 0);
+    const totalManagedBytes = breakdowns.reduce((acc, item) => acc + item.managed_dataset_bytes, 0);
+    const totalSpriteBytes = breakdowns.reduce((acc, item) => acc + item.sprite_cache_bytes, 0);
+    const totalSpriteFiles = breakdowns.reduce((acc, item) => acc + item.sprite_cache_files, 0);
+    const totalTelemetryBytes = breakdowns.reduce((acc, item) => acc + item.telemetry_cache_bytes, 0);
+    const totalTelemetryFiles = breakdowns.reduce((acc, item) => acc + item.telemetry_cache_files, 0);
+
+    const editable = breakdowns.filter((item) => item.can_clear_cache);
+    const clearableSpriteBytes = editable.reduce((acc, item) => acc + item.sprite_cache_bytes, 0);
+    const clearableSpriteFiles = editable.reduce((acc, item) => acc + item.sprite_cache_files, 0);
+    const clearableTelemetryBytes = editable.reduce(
+      (acc, item) => acc + item.telemetry_cache_bytes,
+      0,
+    );
+    const clearableTelemetryFiles = editable.reduce(
+      (acc, item) => acc + item.telemetry_cache_files,
+      0,
+    );
+
+    const volume = {
+      total_bytes: 500 * 1024 * 1024 * 1024,
+      used_bytes: 150 * 1024 * 1024 * 1024,
+      free_bytes: 350 * 1024 * 1024 * 1024,
+    };
+
+    return {
+      datasets_volume: volume,
+      cache_volume: volume,
+      cache_on_same_volume: true,
+      total_dataset_count: totalManagedCount + totalLinkedCount,
+      managed_dataset_count: totalManagedCount,
+      linked_dataset_count: totalLinkedCount,
+      managed_dataset_bytes: totalManagedBytes,
+      sprite_cache_bytes: totalSpriteBytes,
+      sprite_cache_files: totalSpriteFiles,
+      telemetry_cache_bytes: totalTelemetryBytes,
+      telemetry_cache_files: totalTelemetryFiles,
+      total_cache_bytes: totalSpriteBytes + totalTelemetryBytes,
+      clearable_sprite_cache_bytes: clearableSpriteBytes,
+      clearable_sprite_cache_files: clearableSpriteFiles,
+      clearable_telemetry_cache_bytes: clearableTelemetryBytes,
+      clearable_telemetry_cache_files: clearableTelemetryFiles,
+      clearable_total_cache_bytes: clearableSpriteBytes + clearableTelemetryBytes,
+      clearable_team_count: editable.length,
+      teams: breakdowns,
+      computed_at: "2026-12-14T12:00:00Z",
+    };
+  };
 
   const makeEpisodeDetail = (dataset: DatasetSummary, initialTask: string): EpisodeDetail => ({
     id: `${dataset.id}-ep-0`,
@@ -1212,6 +1347,96 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
           Array.from({ length: 90 }, (_, i) => Math.cos((i + 1) / 10)),
         ],
       });
+    }
+
+    // Storage & Cache summary / clear
+    if (pathname === "/api/storage/summary" && method === "GET") {
+      const activeUser = currentUser();
+      if (!activeUser) {
+        return fulfillJson(route, { detail: "Authentication required." }, 401);
+      }
+      return fulfillJson(route, buildStorageSummary(activeUser));
+    }
+    if (pathname === "/api/storage/cache/clear" && method === "POST") {
+      const activeUser = currentUser();
+      if (!activeUser) {
+        return fulfillJson(route, { detail: "Authentication required." }, 401);
+      }
+      const body = (request.postDataJSON() ?? {}) as {
+        target?: CacheClearTarget;
+        team_id?: string | null;
+      };
+      const target: CacheClearTarget = body.target ?? "all";
+      const requestedTeamId = body.team_id?.trim() || null;
+
+      const userTeams = teams.filter((t) =>
+        t.members.some((m) => m.user_id === activeUser.id),
+      );
+      let targetTeams: TeamRecord[];
+      if (requestedTeamId) {
+        const found = userTeams.find((t) => t.id === requestedTeamId);
+        if (!found) {
+          return fulfillJson(route, { detail: `Team '${requestedTeamId}' not found` }, 404);
+        }
+        const member = found.members.find((m) => m.user_id === activeUser.id)!;
+        if (!member.effective_permissions.can_edit) {
+          return fulfillJson(
+            route,
+            { detail: "Edit permission is required to clear preview cache for this team." },
+            403,
+          );
+        }
+        targetTeams = [found];
+      } else {
+        targetTeams = userTeams.filter(
+          (t) => t.members.find((m) => m.user_id === activeUser.id)!.effective_permissions.can_edit,
+        );
+        if (targetTeams.length === 0) {
+          return fulfillJson(
+            route,
+            { detail: "Edit permission on at least one team is required to clear preview cache." },
+            403,
+          );
+        }
+      }
+
+      let spriteDeletedBytes = 0;
+      let spriteDeletedFiles = 0;
+      let telemetryDeletedBytes = 0;
+      let telemetryDeletedFiles = 0;
+
+      for (const t of targetTeams) {
+        const stats = teamStorageCounters.get(t.id);
+        if (!stats) {
+          continue;
+        }
+        if (target === "all" || target === "sprites") {
+          spriteDeletedBytes += stats.spriteBytes;
+          spriteDeletedFiles += stats.spriteFiles;
+          stats.spriteBytes = 0;
+          stats.spriteFiles = 0;
+        }
+        if (target === "all" || target === "telemetry") {
+          telemetryDeletedBytes += stats.telemetryBytes;
+          telemetryDeletedFiles += stats.telemetryFiles;
+          stats.telemetryBytes = 0;
+          stats.telemetryFiles = 0;
+        }
+      }
+
+      const resp: ClearPreviewCacheResponse = {
+        target,
+        team_id: requestedTeamId,
+        cleared_team_count: targetTeams.length,
+        deleted_bytes: spriteDeletedBytes + telemetryDeletedBytes,
+        deleted_files: spriteDeletedFiles + telemetryDeletedFiles,
+        sprite_deleted_bytes: spriteDeletedBytes,
+        sprite_deleted_files: spriteDeletedFiles,
+        telemetry_deleted_bytes: telemetryDeletedBytes,
+        telemetry_deleted_files: telemetryDeletedFiles,
+        summary: buildStorageSummary(activeUser),
+      };
+      return fulfillJson(route, resp);
     }
 
     // SSE event stream (return clean empty SSE payload to avoid noisy reconnect errors)
