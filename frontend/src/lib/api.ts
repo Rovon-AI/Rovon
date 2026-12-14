@@ -2,6 +2,9 @@ import type {
   AssignableTeamRole,
   AuthConfig,
   AuthSession,
+  ChangePasswordRequest,
+  ChangePasswordResponse,
+  ChangeUsernameRequest,
   ClearPreviewCacheRequest,
   ClearPreviewCacheResponse,
   DatasetSummary,
@@ -299,6 +302,24 @@ export async function deleteAccount(password: string): Promise<DeleteAccountResp
   return requestJson<DeleteAccountResponse>(
     "/api/auth/delete-account",
     jsonRequestInit("POST", { password }),
+    AUTH_MUTATION_TIMEOUT_MS,
+  );
+}
+
+export async function changeUsername(payload: ChangeUsernameRequest): Promise<AuthSession> {
+  return requestJson<AuthSession>(
+    "/api/auth/username",
+    jsonRequestInit("PATCH", payload),
+    AUTH_MUTATION_TIMEOUT_MS,
+  );
+}
+
+export async function changePassword(
+  payload: ChangePasswordRequest,
+): Promise<ChangePasswordResponse> {
+  return requestJson<ChangePasswordResponse>(
+    "/api/auth/password",
+    jsonRequestInit("PUT", payload),
     AUTH_MUTATION_TIMEOUT_MS,
   );
 }

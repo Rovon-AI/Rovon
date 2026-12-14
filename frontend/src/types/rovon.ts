@@ -395,6 +395,21 @@ export interface DeleteAccountResponse {
   deleted_personal_datasets: number;
 }
 
+export interface ChangeUsernameRequest {
+  username: string;
+  current_password: string;
+}
+
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
+}
+
+export interface ChangePasswordResponse {
+  session: AuthSession;
+  revoked_other_sessions: number;
+}
+
 export type TeamRole = "owner" | "admin" | "editor" | "viewer" | "custom";
 export type AssignableTeamRole = "admin" | "editor" | "viewer" | "custom";
 

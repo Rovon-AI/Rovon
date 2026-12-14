@@ -115,6 +115,10 @@ export const JA_MESSAGES: AppMessages = {
     displayNameControlChars: "表示名に使用できない制御文字が含まれています。",
     currentPasswordIncorrect: "現在のパスワードが正しくありません。",
     devAccountDeleteForbidden: "開発モードアカウント（dev）は削除できません。",
+    devAccountUsernameForbidden: "開発モードアカウント（dev）のユーザー名は変更できません。",
+    devAccountPasswordForbidden: "開発モードアカウント（dev）のパスワードは変更できません。",
+    usernameUnchanged: "新しいユーザー名は現在のユーザー名と異なる値を指定してください。",
+    passwordSameAsCurrent: "新しいパスワードは現在のパスワードと異なるものを指定してください。",
     ownedSharedTeamsBlocking:
       "アカウントを削除する前に、オーナーを務めている共有チームの権限を移譲するか、空チームを削除してください。",
   },
@@ -396,18 +400,33 @@ export const JA_MESSAGES: AppMessages = {
       changeUsernameTitle: "ユーザー名の変更",
       changeUsernameDesc:
         "サインインおよびチームへのメンバー追加時に使われる識別子です（半角英数字 3〜32 文字）。",
+      devUsernameDisabled:
+        "開発モードアカウント（dev）のユーザー名はシステム固定のため変更できません。",
       usernameLabel: "ユーザー名",
       changeUsernameButton: "ユーザー名を変更",
-      usernameNotice: "ユーザー名変更のバックエンド API は次期フェーズで実装予定です。",
+      usernameUnchangedError: "現在のユーザー名と同じ値は指定できません。",
+      usernameChangedSuccess: "ユーザー名を @{username} に変更しました。",
+      genericUsernameError: "ユーザー名の変更に失敗しました。入力内容を確認して再度お試しください。",
       changePasswordTitle: "パスワード変更",
       changePasswordDesc: "パスワードは半角英数字のみ 5〜20 文字（記号不可）で設定します。",
       devPasswordDisabled:
         "開発モードアカウント（dev）ではパスワード認証を使用しないため、パスワード変更は無効です。",
+      passwordRevokeHint:
+        "パスワードを変更すると、現在のブラウザのログインは維持されたまま、他端末・他ブラウザのアクティブセッションはすべてログアウトされます。",
       currentPasswordLabel: "現在のパスワード",
       newPasswordLabel: "新しいパスワード",
       confirmPasswordLabel: "新しいパスワード（確認）",
+      showPasswordAria: "パスワードを表示",
+      hidePasswordAria: "パスワードを隠す",
       updatePasswordButton: "パスワードを更新",
-      passwordNotice: "パスワード変更のバックエンド API は次期フェーズで実装予定です。",
+      updatingPasswordButton: "更新中...",
+      passwordCurrentRequiredError: "現在のパスワードを入力してください。",
+      passwordSameAsCurrentError: "新しいパスワードは現在のパスワードと異なるものを入力してください。",
+      passwordMismatchError: "新しいパスワード（確認）が一致していません。",
+      passwordChangedSuccess: "パスワードを更新しました。",
+      passwordChangedWithRevokeSuccess:
+        "パスワードを更新し、他の端末・ブラウザのセッション（{count} 件）を無効化しました。",
+      genericPasswordError: "パスワードの更新に失敗しました。通信状況を確認して再度お試しください。",
       dangerZoneTitle: "Danger Zone",
       deleteAccountTitle: "アカウントの削除",
       deleteAccountDesc:
@@ -418,6 +437,25 @@ export const JA_MESSAGES: AppMessages = {
         "以下のチームの General タブ（Danger Zone）からオーナー権限を別メンバーへ移譲するか、空チームを削除してください。",
       openTeamSettings: "チーム設定を開く",
       deleteAccountButton: "アカウントを削除",
+    },
+    changeUsernameDialog: {
+      title: "ユーザー名を変更しますか？",
+      description:
+        "本人確認のため、現在のパスワードを入力してユーザー名の変更を確定してください。",
+      fromToLabel: "変更内容",
+      noteSignInAndTeams:
+        "次回からのサインインおよびチームメンバー追加時の識別子が新しいユーザー名に切り替わります。",
+      noteKeepDisplayNameAndSessions:
+        "表示名（Display Name）および現在のログインセッションはそのまま維持されます。",
+      currentPasswordLabel: "現在のパスワード",
+      currentPasswordPlaceholder: "現在のパスワードを入力",
+      showPasswordAria: "パスワードを表示",
+      hidePasswordAria: "パスワードを隠す",
+      cancelButton: "キャンセル",
+      confirmButton: "ユーザー名を変更する",
+      submittingButton: "変更中...",
+      timeoutError: "リクエストがタイムアウトしました。時間をおいて再度お試しください。",
+      genericError: "ユーザー名の変更に失敗しました。通信状況を確認して再度お試しください。",
     },
     deleteAccountDialog: {
       step1Title: "アカウントを削除しますか？（ステップ 1 / 2）",
