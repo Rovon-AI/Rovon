@@ -1,7 +1,12 @@
 # Rovon Documentation
 
+English | [日本語](./ja/README.md)
+
 This directory contains the architecture, setup, database schema, API / RBAC, and feature design documentation for **Rovon**.  
 For contribution workflow, core engineering rules, and PR checklists, see [CONTRIBUTING.md](../CONTRIBUTING.md). For user-facing quick-start guides, see [README.md](../README.md) ([日本語](../README.ja.md)).
+
+> [!NOTE]
+> Keep both English (`docs/`) and Japanese (`docs/ja/`) documentation synchronized whenever specifications change.
 
 ---
 

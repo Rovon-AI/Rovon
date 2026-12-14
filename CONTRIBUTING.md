@@ -24,16 +24,18 @@ Thank you for your interest in contributing to **Rovon**! Issues and Pull Reques
 
 ---
 
-## Documentation Index (`docs/`)
+## Documentation Index (`docs/` & `docs/ja/`)
 
-- [docs/README.md](./docs/README.md) — Documentation index & implementation status
-- [docs/architecture.md](./docs/architecture.md) — System architecture, single-origin serving, layer structure, and CI
-- [docs/setup-and-env.md](./docs/setup-and-env.md) — Setup, run modes, CLI, and environment variable reference
-- [docs/database-schema.md](./docs/database-schema.md) — PostgreSQL tables, indexes, and idempotent migration rules
-- [docs/api-and-rbac.md](./docs/api-and-rbac.md) — Authentication, team RBAC, and REST API endpoints
-- [docs/design/dataset-ingestion-and-storage.md](./docs/design/dataset-ingestion-and-storage.md) — Dataset scanning, import, cache (`sprites` / `TLB1`), and ZIP export
-- [docs/design/studio-editor.md](./docs/design/studio-editor.md) — 3-pane Curation Studio UI, 60fps playback, and actor-scoped O(1) Undo/Redo
-- [docs/design/multi-user-collaboration.md](./docs/design/multi-user-collaboration.md) — Real-time presence, optional auto-lock, SSE, and 409 conflict resolution
+Keep both English (`docs/`) and Japanese (`docs/ja/`) documentation synchronized on every relevant change.
+
+- [docs/README.md](./docs/README.md) ([日本語](./docs/ja/README.md)) — Documentation index & implementation status
+- [docs/architecture.md](./docs/architecture.md) ([日本語](./docs/ja/architecture.md)) — System architecture, single-origin serving, layer structure, and CI
+- [docs/setup-and-env.md](./docs/setup-and-env.md) ([日本語](./docs/ja/setup-and-env.md)) — Setup, run modes, CLI, and environment variable reference
+- [docs/database-schema.md](./docs/database-schema.md) ([日本語](./docs/ja/database-schema.md)) — PostgreSQL tables, indexes, and idempotent migration rules
+- [docs/api-and-rbac.md](./docs/api-and-rbac.md) ([日本語](./docs/ja/api-and-rbac.md)) — Authentication, team RBAC, and REST API endpoints
+- [docs/design/dataset-ingestion-and-storage.md](./docs/design/dataset-ingestion-and-storage.md) ([日本語](./docs/ja/design/dataset-ingestion-and-storage.md)) — Dataset scanning, import, cache (`sprites` / `TLB1`), and ZIP export
+- [docs/design/studio-editor.md](./docs/design/studio-editor.md) ([日本語](./docs/ja/design/studio-editor.md)) — 3-pane Curation Studio UI, 60fps playback, and actor-scoped O(1) Undo/Redo
+- [docs/design/multi-user-collaboration.md](./docs/design/multi-user-collaboration.md) ([日本語](./docs/ja/design/multi-user-collaboration.md)) — Real-time presence, optional auto-lock, SSE, and 409 conflict resolution
 
 ---
 
@@ -66,5 +68,5 @@ By submitting a Pull Request or Contribution to **Rovon**, you agree that your c
 
 - [ ] Backend passes `uv run ruff check src tests` and `uv run python -m unittest discover -s tests`.
 - [ ] Frontend passes `npm run lint`, `npx tsc --noEmit`, `npm run test`, `npm run build`, and `npm run test:e2e` (plus `bash scripts/run_fullstack_e2e.sh` for end-to-end changes).
-- [ ] Relevant documentation in `docs/`, `README.md`, and `README.ja.md` is updated when behavior, environment variables, or UI primitives change.
+- [ ] Relevant documentation in both `docs/` (EN) and `docs/ja/` (JA), as well as `README.md` / `README.ja.md`, is updated in sync when behavior, environment variables, or UI primitives change.
 - [ ] Temporary files, local datasets (`data/datasets/`), and `.env` are not committed.
