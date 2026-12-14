@@ -30,6 +30,7 @@ from .models import (
     AuthConfigResponse,
     AuthSessionResponse,
     AuthUserResponse,
+    ChangePasswordResponse,
     DeleteAccountResponse,
 )
 
@@ -62,6 +63,9 @@ REGISTER_MAX_ATTEMPTS_PER_IP = 10
 DELETE_ACCOUNT_WINDOW_SECONDS = 300
 DELETE_ACCOUNT_MAX_ATTEMPTS_PER_USER = 5
 DELETE_ACCOUNT_MAX_ATTEMPTS_PER_IP = 20
+ACCOUNT_CREDENTIAL_WINDOW_SECONDS = 300
+ACCOUNT_CREDENTIAL_MAX_ATTEMPTS_PER_USER = 5
+ACCOUNT_CREDENTIAL_MAX_ATTEMPTS_PER_IP = 20
 
 
 class AuthConflictError(ValueError):
@@ -340,6 +344,8 @@ class SlidingWindowRateLimiter:
 _login_limiter = SlidingWindowRateLimiter()
 _register_limiter = SlidingWindowRateLimiter()
 _delete_account_limiter = SlidingWindowRateLimiter()
+_change_username_limiter = SlidingWindowRateLimiter()
+_change_password_limiter = SlidingWindowRateLimiter()
 
 
 def reset_rate_limiters() -> None:
@@ -349,6 +355,8 @@ def reset_rate_limiters() -> None:
     _login_limiter.clear()
     _register_limiter.clear()
     _delete_account_limiter.clear()
+    _change_username_limiter.clear()
+    _change_password_limiter.clear()
     reset_profile_rate_limiters()
 
 
@@ -417,6 +425,40 @@ def check_delete_account_rate_limit(client_ip: str, user_id: str) -> None:
     )
     if not allowed_user:
         raise AuthRateLimitError(retry_user)
+
+
+def _check_credential_change_rate_limit(
+    limiter: SlidingWindowRateLimiter,
+    prefix: str,
+    client_ip: str,
+    user_id: str,
+) -> None:
+    """Enforce per-IP and per-user rate limits on credential mutations."""
+    allowed_ip, retry_ip = limiter.check_and_record(
+        f"{prefix}_ip:{client_ip}",
+        limit=ACCOUNT_CREDENTIAL_MAX_ATTEMPTS_PER_IP,
+        window_seconds=ACCOUNT_CREDENTIAL_WINDOW_SECONDS,
+    )
+    if not allowed_ip:
+        raise AuthRateLimitError(retry_ip)
+
+    allowed_user, retry_user = limiter.check_and_record(
+        f"{prefix}_user:{user_id}",
+        limit=ACCOUNT_CREDENTIAL_MAX_ATTEMPTS_PER_USER,
+        window_seconds=ACCOUNT_CREDENTIAL_WINDOW_SECONDS,
+    )
+    if not allowed_user:
+        raise AuthRateLimitError(retry_user)
+
+
+def check_change_username_rate_limit(client_ip: str, user_id: str) -> None:
+    """Enforce per-IP and per-user rate limits on username changes."""
+    _check_credential_change_rate_limit(_change_username_limiter, "chuser", client_ip, user_id)
+
+
+def check_change_password_rate_limit(client_ip: str, user_id: str) -> None:
+    """Enforce per-IP and per-user rate limits on password changes."""
+    _check_credential_change_rate_limit(_change_password_limiter, "chpw", client_ip, user_id)
 
 
 def verify_same_origin_request(request: Request) -> None:
@@ -701,6 +743,119 @@ def revoke_session_by_token(db: Session, raw_token: str | None) -> None:
             reason="session_revoked",
         )
         db.flush()
+
+
+def change_username(
+    db: Session,
+    ctx: AuthenticatedContext,
+    new_username: str,
+    current_password: str,
+) -> AuthSessionResponse:
+    """Change the authenticated user's login username after verifying current password."""
+    if ctx.user.is_dev_account or ctx.session.auth_mode == "dev":
+        raise AuthForbiddenError("Development account username cannot be changed.")
+
+    if not verify_password(current_password, ctx.user.password_hash):
+        raise AuthCredentialsError("Current password is incorrect.")
+
+    user = db.scalar(select(User).where(User.id == ctx.user.id).with_for_update())
+    if user is None:
+        raise AuthCredentialsError("Authentication required.")
+
+    if new_username == user.username:
+        raise AuthValidationError("New username must be different from your current username.")
+
+    normalized = new_username.lower()
+    if normalized in RESERVED_USERNAMES:
+        raise AuthValidationError(f"Username '{new_username}' is reserved and cannot be used.")
+
+    existing = db.scalar(
+        select(User.id).where(
+            User.username_normalized == normalized,
+            User.id != user.id,
+        )
+    )
+    if existing is not None:
+        raise AuthConflictError("This username is already taken.")
+
+    user.username = new_username
+    user.username_normalized = normalized
+    user.updated_at = datetime.now(UTC)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        raise AuthConflictError("This username is already taken.") from exc
+
+    return build_auth_session_response(user, ctx.session)
+
+
+def change_password(
+    db: Session,
+    ctx: AuthenticatedContext,
+    current_password: str,
+    new_password: str,
+    *,
+    ip_address: str | None,
+    user_agent: str | None,
+) -> tuple[ChangePasswordResponse, str, int]:
+    """Update password, revoke all existing sessions, and issue a rotated session for current browser."""
+    if ctx.user.is_dev_account or ctx.session.auth_mode == "dev":
+        raise AuthForbiddenError("Development account password cannot be changed.")
+
+    if not verify_password(current_password, ctx.user.password_hash):
+        raise AuthCredentialsError("Current password is incorrect.")
+
+    if new_password == current_password:
+        raise AuthValidationError("New password must be different from current password.")
+
+    user = db.scalar(select(User).where(User.id == ctx.user.id).with_for_update())
+    if user is None:
+        raise AuthCredentialsError("Authentication required.")
+
+    now = datetime.now(UTC)
+    user.password_hash = hash_password(new_password)
+    user.updated_at = now
+
+    active_sessions = list(
+        db.scalars(
+            select(UserSession).where(
+                UserSession.user_id == user.id,
+                UserSession.revoked_at.is_(None),
+            )
+        ).all()
+    )
+
+    from .realtime import emit_access_change_in_tx
+
+    revoked_other_sessions = 0
+    for active_session in active_sessions:
+        active_session.revoked_at = now
+        if active_session.id != ctx.session.id:
+            revoked_other_sessions += 1
+        emit_access_change_in_tx(
+            db,
+            user_id=user.id,
+            session_id=active_session.id,
+            reason="session_revoked",
+        )
+
+    new_session, raw_token, max_age = _create_user_session(
+        db,
+        user,
+        auth_mode="password",
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
+    db.flush()
+
+    return (
+        ChangePasswordResponse(
+            session=build_auth_session_response(user, new_session),
+            revoked_other_sessions=revoked_other_sessions,
+        ),
+        raw_token,
+        max_age,
+    )
 
 
 def delete_user_account(

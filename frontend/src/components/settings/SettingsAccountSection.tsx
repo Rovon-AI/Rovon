@@ -1,13 +1,79 @@
-import { AlertTriangle, ExternalLink } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { AlertTriangle, ExternalLink, Eye, EyeOff, Loader2 } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
+import { ChangeUsernameDialog } from "@/components/settings/ChangeUsernameDialog";
 import { DeleteAccountDialog } from "@/components/settings/DeleteAccountDialog";
-import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useLocale } from "@/lib/i18n";
+import { ApiError, changePassword, changeUsername, RequestTimeoutError } from "@/lib/api";
+import {
+  getPasswordValidationMessage,
+  getUsernameValidationMessage,
+  validatePassword,
+  validateUsername,
+} from "@/lib/authValidation";
+import { formatMessage, translateAuthApiError, useLocale } from "@/lib/i18n";
 import type { AuthSession, TeamSummary } from "@/types/rovon";
+
+interface PasswordInputRowProps {
+  id: string;
+  label: string;
+  value: string;
+  autoComplete: string;
+  disabled: boolean;
+  showPassword: boolean;
+  showAriaLabel: string;
+  hideAriaLabel: string;
+  onChange: (value: string) => void;
+  onToggleVisibility: () => void;
+}
+
+function PasswordInputRow({
+  id,
+  label,
+  value,
+  autoComplete,
+  disabled,
+  showPassword,
+  showAriaLabel,
+  hideAriaLabel,
+  onChange,
+  onToggleVisibility,
+}: PasswordInputRowProps) {
+  return (
+    <div className="space-y-1.5">
+      <label htmlFor={id} className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+        {label}
+      </label>
+      <div className="relative">
+        <Input
+          id={id}
+          type={showPassword ? "text" : "password"}
+          value={value}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}
+          autoComplete={autoComplete}
+          className="h-10 rounded border-neutral-300 bg-white pr-10 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+        />
+        <button
+          type="button"
+          tabIndex={-1}
+          disabled={disabled}
+          onClick={onToggleVisibility}
+          aria-label={showPassword ? hideAriaLabel : showAriaLabel}
+          className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-neutral-400 hover:text-neutral-700 dark:text-neutral-500 dark:hover:text-neutral-200"
+        >
+          {showPassword ? (
+            <EyeOff className="h-4 w-4" strokeWidth={1.75} />
+          ) : (
+            <Eye className="h-4 w-4" strokeWidth={1.75} />
+          )}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 interface SettingsAccountSectionProps {
   authSession: AuthSession;
@@ -15,17 +81,31 @@ interface SettingsAccountSectionProps {
 }
 
 export function SettingsAccountSection({ authSession, teams }: SettingsAccountSectionProps) {
-  const { messages } = useLocale();
-  const { deleteAccount, isDeletingAccount } = useAppSession();
+  const { locale, messages } = useLocale();
+  const { authConfig, deleteAccount, isDeletingAccount, updateAuthSession } = useAppSession();
   const a = messages.settings.account;
 
   const [newUsername, setNewUsername] = useState(authSession.user.username);
+  const [usernameError, setUsernameError] = useState("");
+  const [usernameSuccess, setUsernameSuccess] = useState("");
+  const [isUsernameDialogOpen, setIsUsernameDialogOpen] = useState(false);
+  const [isChangingUsername, setIsChangingUsername] = useState(false);
+
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [usernameNotice, setUsernameNotice] = useState("");
-  const [passwordNotice, setPasswordNotice] = useState("");
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordSuccess, setPasswordSuccess] = useState("");
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+
+  useEffect(() => {
+    setNewUsername(authSession.user.username);
+  }, [authSession.user.username]);
 
   const ownedSharedTeams = teams.filter((team) => !team.is_personal && team.my_role === "owner");
   const personalTeam = teams.find((team) => team.is_personal);
@@ -33,14 +113,129 @@ export function SettingsAccountSection({ authSession, teams }: SettingsAccountSe
   const joinedSharedTeamCount = teams.filter((team) => !team.is_personal).length;
   const isDevAccount = authSession.user.is_dev_account;
 
+  const trimmedUsername = newUsername.trim();
+
   const handleUsernameSubmit = (event: FormEvent) => {
     event.preventDefault();
-    setUsernameNotice(a.usernameNotice);
+    if (isDevAccount || isChangingUsername) {
+      return;
+    }
+    setUsernameError("");
+    setUsernameSuccess("");
+
+    const validation = validateUsername(
+      trimmedUsername,
+      authConfig.username_min_length,
+      authConfig.username_max_length,
+    );
+    const validationMsg = getUsernameValidationMessage(validation, locale, {
+      min: authConfig.username_min_length,
+      max: authConfig.username_max_length,
+    });
+    if (validationMsg) {
+      setUsernameError(validationMsg);
+      return;
+    }
+
+    if (trimmedUsername === authSession.user.username) {
+      setUsernameError(a.usernameUnchangedError);
+      return;
+    }
+
+    setIsUsernameDialogOpen(true);
   };
 
-  const handlePasswordSubmit = (event: FormEvent) => {
+  const handleConfirmUsernameChange = async (password: string) => {
+    setIsChangingUsername(true);
+    setUsernameError("");
+    setUsernameSuccess("");
+    try {
+      const updated = await changeUsername({
+        username: trimmedUsername,
+        current_password: password,
+      });
+      updateAuthSession(updated);
+      setNewUsername(updated.user.username);
+      setUsernameSuccess(
+        formatMessage(a.usernameChangedSuccess, { username: updated.user.username }),
+      );
+    } finally {
+      setIsChangingUsername(false);
+    }
+  };
+
+  const handlePasswordSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    setPasswordNotice(a.passwordNotice);
+    if (isDevAccount || isUpdatingPassword) {
+      return;
+    }
+    setPasswordError("");
+    setPasswordSuccess("");
+
+    if (!currentPassword) {
+      setPasswordError(a.passwordCurrentRequiredError);
+      return;
+    }
+
+    const pwValidation = validatePassword(
+      newPassword,
+      authConfig.password_min_length,
+      authConfig.password_max_length,
+    );
+    const pwMsg = getPasswordValidationMessage(pwValidation, locale, {
+      min: authConfig.password_min_length,
+      max: authConfig.password_max_length,
+    });
+    if (pwMsg) {
+      setPasswordError(pwMsg);
+      return;
+    }
+
+    if (newPassword === currentPassword) {
+      setPasswordError(a.passwordSameAsCurrentError);
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setPasswordError(a.passwordMismatchError);
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    try {
+      const res = await changePassword({
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      updateAuthSession(res.session);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setShowCurrentPassword(false);
+      setShowNewPassword(false);
+      setShowConfirmPassword(false);
+      setPasswordSuccess(
+        res.revoked_other_sessions > 0
+          ? formatMessage(a.passwordChangedWithRevokeSuccess, {
+              count: res.revoked_other_sessions,
+            })
+          : a.passwordChangedSuccess,
+      );
+    } catch (error) {
+      if (error instanceof RequestTimeoutError) {
+        setPasswordError(messages.status.authCheckTimeout);
+      } else if (error instanceof ApiError || error instanceof Error) {
+        setPasswordError(
+          error.message
+            ? translateAuthApiError(error.message, locale)
+            : a.genericPasswordError,
+        );
+      } else {
+        setPasswordError(a.genericPasswordError);
+      }
+    } finally {
+      setIsUpdatingPassword(false);
+    }
   };
 
   return (
@@ -48,61 +243,81 @@ export function SettingsAccountSection({ authSession, teams }: SettingsAccountSe
       {/* Change username */}
       <section className="space-y-4">
         <div className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-              {a.changeUsernameTitle}
-            </h2>
-            <UnimplementedBadge />
-          </div>
+          <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+            {a.changeUsernameTitle}
+          </h2>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
             {a.changeUsernameDesc}
           </p>
         </div>
 
-        <form onSubmit={handleUsernameSubmit} className="max-w-md space-y-3">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="settings-username"
-              className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100"
-            >
-              {a.usernameLabel}
-            </label>
-            <Input
-              id="settings-username"
-              value={newUsername}
-              disabled={isDevAccount}
-              onChange={(event) => setNewUsername(event.target.value)}
-              className="h-10 rounded border-neutral-300 bg-white font-mono text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-            />
+        {isDevAccount ? (
+          <div className="max-w-md rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-200">
+            {a.devUsernameDisabled}
           </div>
-
-          {usernameNotice && (
-            <div className="rounded border border-neutral-300 bg-neutral-50 px-3.5 py-2.5 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
-              {usernameNotice}
+        ) : (
+          <form onSubmit={handleUsernameSubmit} className="max-w-md space-y-3">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="settings-username"
+                className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100"
+              >
+                {a.usernameLabel}
+              </label>
+              <Input
+                id="settings-username"
+                value={newUsername}
+                disabled={isChangingUsername}
+                onChange={(event) => {
+                  setNewUsername(event.target.value);
+                  if (usernameError) {
+                    setUsernameError("");
+                  }
+                  if (usernameSuccess) {
+                    setUsernameSuccess("");
+                  }
+                }}
+                className="h-10 rounded border-neutral-300 bg-white font-mono text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              />
             </div>
-          )}
 
-          <Button
-            type="submit"
-            variant="outline"
-            size="sm"
-            disabled={isDevAccount || !newUsername.trim()}
-            className="h-9 rounded border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-900 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
-          >
-            {a.changeUsernameButton}
-          </Button>
-        </form>
+            {usernameError && (
+              <div
+                role="alert"
+                className="rounded border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200"
+              >
+                {usernameError}
+              </div>
+            )}
+
+            {usernameSuccess && (
+              <div
+                role="status"
+                className="rounded border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-800/80 dark:bg-emerald-950/40 dark:text-emerald-200"
+              >
+                {usernameSuccess}
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              variant="outline"
+              size="sm"
+              disabled={isChangingUsername || !trimmedUsername}
+              className="h-9 rounded border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-900 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
+            >
+              {a.changeUsernameButton}
+            </Button>
+          </form>
+        )}
       </section>
 
       {/* Change password */}
       <section className="space-y-4">
         <div className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-              {a.changePasswordTitle}
-            </h2>
-            <UnimplementedBadge />
-          </div>
+          <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+            {a.changePasswordTitle}
+          </h2>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
             {a.changePasswordDesc}
           </p>
@@ -113,70 +328,88 @@ export function SettingsAccountSection({ authSession, teams }: SettingsAccountSe
             {a.devPasswordDisabled}
           </div>
         ) : (
-          <form onSubmit={handlePasswordSubmit} className="max-w-md space-y-3.5">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="settings-current-pw"
-                className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100"
-              >
-                {a.currentPasswordLabel}
-              </label>
-              <Input
-                id="settings-current-pw"
-                type="password"
-                value={currentPassword}
-                onChange={(event) => setCurrentPassword(event.target.value)}
-                autoComplete="current-password"
-                className="h-10 rounded border-neutral-300 bg-white text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-              />
-            </div>
+          <form onSubmit={(event) => void handlePasswordSubmit(event)} className="max-w-md space-y-3.5">
+            <PasswordInputRow
+              id="settings-current-pw"
+              label={a.currentPasswordLabel}
+              value={currentPassword}
+              autoComplete="current-password"
+              disabled={isUpdatingPassword}
+              showPassword={showCurrentPassword}
+              showAriaLabel={a.showPasswordAria}
+              hideAriaLabel={a.hidePasswordAria}
+              onChange={(val) => {
+                setCurrentPassword(val);
+                if (passwordError) setPasswordError("");
+                if (passwordSuccess) setPasswordSuccess("");
+              }}
+              onToggleVisibility={() => setShowCurrentPassword((prev) => !prev)}
+            />
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="settings-new-pw"
-                className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100"
-              >
-                {a.newPasswordLabel}
-              </label>
-              <Input
-                id="settings-new-pw"
-                type="password"
-                value={newPassword}
-                onChange={(event) => setNewPassword(event.target.value)}
-                autoComplete="new-password"
-                className="h-10 rounded border-neutral-300 bg-white text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-              />
-            </div>
+            <PasswordInputRow
+              id="settings-new-pw"
+              label={a.newPasswordLabel}
+              value={newPassword}
+              autoComplete="new-password"
+              disabled={isUpdatingPassword}
+              showPassword={showNewPassword}
+              showAriaLabel={a.showPasswordAria}
+              hideAriaLabel={a.hidePasswordAria}
+              onChange={(val) => {
+                setNewPassword(val);
+                if (passwordError) setPasswordError("");
+                if (passwordSuccess) setPasswordSuccess("");
+              }}
+              onToggleVisibility={() => setShowNewPassword((prev) => !prev)}
+            />
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="settings-confirm-pw"
-                className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100"
-              >
-                {a.confirmPasswordLabel}
-              </label>
-              <Input
-                id="settings-confirm-pw"
-                type="password"
-                value={confirmPassword}
-                onChange={(event) => setConfirmPassword(event.target.value)}
-                autoComplete="new-password"
-                className="h-10 rounded border-neutral-300 bg-white text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-              />
-            </div>
+            <PasswordInputRow
+              id="settings-confirm-pw"
+              label={a.confirmPasswordLabel}
+              value={confirmPassword}
+              autoComplete="new-password"
+              disabled={isUpdatingPassword}
+              showPassword={showConfirmPassword}
+              showAriaLabel={a.showPasswordAria}
+              hideAriaLabel={a.hidePasswordAria}
+              onChange={(val) => {
+                setConfirmPassword(val);
+                if (passwordError) setPasswordError("");
+                if (passwordSuccess) setPasswordSuccess("");
+              }}
+              onToggleVisibility={() => setShowConfirmPassword((prev) => !prev)}
+            />
 
-            {passwordNotice && (
-              <div className="rounded border border-neutral-300 bg-neutral-50 px-3.5 py-2.5 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
-                {passwordNotice}
+            <p className="text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">
+              {a.passwordRevokeHint}
+            </p>
+
+            {passwordError && (
+              <div
+                role="alert"
+                className="rounded border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200"
+              >
+                {passwordError}
+              </div>
+            )}
+
+            {passwordSuccess && (
+              <div
+                role="status"
+                className="rounded border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-800/80 dark:bg-emerald-950/40 dark:text-emerald-200"
+              >
+                {passwordSuccess}
               </div>
             )}
 
             <Button
               type="submit"
               size="sm"
-              className="h-9 rounded bg-[#0a4c95] px-4 text-sm font-medium text-white hover:bg-[#083c78] dark:bg-blue-600 dark:hover:bg-blue-500"
+              disabled={isUpdatingPassword}
+              className="h-9 gap-1.5 rounded bg-[#0a4c95] px-4 text-sm font-medium text-white hover:bg-[#083c78] disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
             >
-              {a.updatePasswordButton}
+              {isUpdatingPassword && <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />}
+              <span>{isUpdatingPassword ? a.updatingPasswordButton : a.updatePasswordButton}</span>
             </Button>
           </form>
         )}
@@ -249,6 +482,15 @@ export function SettingsAccountSection({ authSession, teams }: SettingsAccountSe
           </div>
         </div>
       </section>
+
+      <ChangeUsernameDialog
+        open={isUsernameDialogOpen}
+        onOpenChange={setIsUsernameDialogOpen}
+        currentUsername={authSession.user.username}
+        nextUsername={trimmedUsername}
+        isSubmitting={isChangingUsername}
+        onConfirm={handleConfirmUsernameChange}
+      />
 
       <DeleteAccountDialog
         open={isDeleteDialogOpen}
