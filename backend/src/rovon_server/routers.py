@@ -14,7 +14,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
 from pathlib import Path
-from typing import TypeVar
+from typing import NoReturn, TypeVar
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
@@ -48,6 +48,7 @@ from .editor import (
     redo_edit,
     reorder_episode_clips,
     reset_episode_trim,
+    skip_history_conflict,
     split_episode,
     trim_episode,
     undo_edit,
@@ -87,12 +88,14 @@ from .models import (
     ReorderClipsRequest,
     ResolvedDatasetEpisodesResponse,
     ScanResult,
+    SkipHistoryConflictRequest,
     SplitEpisodeRequest,
     TrimEpisodeRequest,
     UnmergeClipRequest,
     UpdateTaskRequest,
     WorkspaceBootstrapResponse,
 )
+from .presence import EpisodeLockedError, leave_dataset_presence
 from .realtime import SSE_HEARTBEAT_INTERVAL_S, dataset_event_hub
 from .scanner import scan_datasets
 from .services import (
@@ -551,11 +554,24 @@ async def download_export_job(
     )
 
 
+def _raise_episode_locked_http_error(exc: EpisodeLockedError) -> NoReturn:
+    raise HTTPException(
+        status_code=423,
+        detail={
+            "code": "episode_locked",
+            "message": exc.message,
+            "episode_id": exc.episode_id,
+            "locked_by": exc.locked_by.model_dump(),
+        },
+    ) from exc
+
+
 @router.get("/datasets/{dataset_id}/events")
 async def stream_dataset_events(
     dataset_id: str,
     request: Request,
     max_events: int | None = Query(default=None, ge=1, le=100),
+    actor_id: str | None = Query(default=None),
     auth_ctx: AuthenticatedContext = Depends(require_authenticated_context),
 ) -> StreamingResponse:
     """Stream real-time dataset mutation notifications over Server-Sent Events (SSE).
@@ -567,6 +583,9 @@ async def stream_dataset_events(
     """
     user_id = auth_ctx.user.id
     session_id = auth_ctx.session.id
+    scoped_actor_id = (
+        build_scoped_actor_id(user_id, actor_id) if actor_id and actor_id.strip() else None
+    )
     team_id, _ = await authorize_dataset_access_with_team_short_lived(
         request.app, auth_ctx.user, dataset_id, "can_view"
     )
@@ -610,7 +629,11 @@ async def stream_dataset_events(
                             f"data: {json.dumps({'type': 'access_revoked', 'dataset_id': dataset_id}, separators=(',', ':'))}\n\n"
                         )
                         break
-                    yield f"event: dataset_mutated\ndata: {json.dumps(event, separators=(',', ':'))}\n\n"
+                    event_type = str(event.get("type") or "dataset_mutated")
+                    if event_type in ("presence_changed", "team_settings_changed"):
+                        yield f"event: {event_type}\ndata: {json.dumps(event, separators=(',', ':'))}\n\n"
+                    else:
+                        yield f"event: dataset_mutated\ndata: {json.dumps(event, separators=(',', ':'))}\n\n"
                     sent_events += 1
                 except TimeoutError:
                     if await request.is_disconnected():
@@ -624,6 +647,14 @@ async def stream_dataset_events(
                     yield ": ping\n\n"
         finally:
             dataset_event_hub.unregister(dataset_id, entry)
+            if scoped_actor_id is not None:
+                with suppress(Exception):
+                    await run_with_short_lived_db(
+                        request.app,
+                        leave_dataset_presence,
+                        dataset_id=dataset_id,
+                        actor_id=scoped_actor_id,
+                    )
 
     return StreamingResponse(
         _event_stream(),
@@ -734,7 +765,7 @@ def _attach_episode_detail(
 def post_merge_episodes(
     dataset_id: str,
     payload: MergeEpisodesRequest,
-    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
+    auth_ctx: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -746,11 +777,14 @@ def post_merge_episodes(
                 payload.episode_ids,
                 expected_versions=payload.expected_versions,
                 actor_id=actor_id,
+                editor_user_id=auth_ctx.user.id,
                 session=db,
             ),
             db,
             actor_id,
         )
+    except EpisodeLockedError as exc:
+        _raise_episode_locked_http_error(exc)
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -763,17 +797,25 @@ def post_merge_episodes(
 def post_undo_edit(
     dataset_id: str,
     episode_id: str | None = Query(default=None),
-    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
+    auth_ctx: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
     """Undo the most recent curation operation for ``(dataset_id, actor_id)``."""
     try:
         return _attach_episode_detail(
-            undo_edit(dataset_id, preferred_episode_id=episode_id, actor_id=actor_id, session=db),
+            undo_edit(
+                dataset_id,
+                preferred_episode_id=episode_id,
+                actor_id=actor_id,
+                editor_user_id=auth_ctx.user.id,
+                session=db,
+            ),
             db,
             actor_id,
         )
+    except EpisodeLockedError as exc:
+        _raise_episode_locked_http_error(exc)
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -786,23 +828,53 @@ def post_undo_edit(
 def post_redo_edit(
     dataset_id: str,
     episode_id: str | None = Query(default=None),
-    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
+    auth_ctx: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
     """Redo the next curation operation for ``(dataset_id, actor_id)``."""
     try:
         return _attach_episode_detail(
-            redo_edit(dataset_id, preferred_episode_id=episode_id, actor_id=actor_id, session=db),
+            redo_edit(
+                dataset_id,
+                preferred_episode_id=episode_id,
+                actor_id=actor_id,
+                editor_user_id=auth_ctx.user.id,
+                session=db,
+            ),
             db,
             actor_id,
         )
+    except EpisodeLockedError as exc:
+        _raise_episode_locked_http_error(exc)
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except EditConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/datasets/{dataset_id}/history/skip", response_model=EditHistoryState)
+def post_skip_history_conflict(
+    dataset_id: str,
+    payload: SkipHistoryConflictRequest,
+    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
+    actor_id: str = Depends(get_actor_id),
+    db: Session = Depends(get_db),
+) -> EditHistoryState:
+    """Discard the top conflicting Undo or Redo entry for ``(dataset_id, actor_id)``."""
+    try:
+        return skip_history_conflict(
+            dataset_id,
+            direction=payload.direction,
+            actor_id=actor_id,
+            session=db,
+        )
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/episodes/{episode_id}", response_model=CuratedEpisodeDetail)
@@ -855,7 +927,7 @@ def get_episode_telemetry_endpoint(
 def patch_trim_episode(
     episode_id: str,
     payload: TrimEpisodeRequest,
-    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
+    auth_ctx: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -868,11 +940,14 @@ def patch_trim_episode(
                 payload.end_frame,
                 expected_version=payload.expected_version,
                 actor_id=actor_id,
+                editor_user_id=auth_ctx.user.id,
                 session=db,
             ),
             db,
             actor_id,
         )
+    except EpisodeLockedError as exc:
+        _raise_episode_locked_http_error(exc)
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -885,7 +960,7 @@ def patch_trim_episode(
 def post_reset_trim_episode(
     episode_id: str,
     expected_version: int | None = Query(default=None, ge=1),
-    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
+    auth_ctx: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -896,11 +971,14 @@ def post_reset_trim_episode(
                 episode_id,
                 expected_version=expected_version,
                 actor_id=actor_id,
+                editor_user_id=auth_ctx.user.id,
                 session=db,
             ),
             db,
             actor_id,
         )
+    except EpisodeLockedError as exc:
+        _raise_episode_locked_http_error(exc)
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -913,7 +991,7 @@ def post_reset_trim_episode(
 def patch_update_episode_task(
     episode_id: str,
     payload: UpdateTaskRequest,
-    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
+    auth_ctx: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -925,11 +1003,14 @@ def patch_update_episode_task(
                 payload.task_text,
                 expected_version=payload.expected_version,
                 actor_id=actor_id,
+                editor_user_id=auth_ctx.user.id,
                 session=db,
             ),
             db,
             actor_id,
         )
+    except EpisodeLockedError as exc:
+        _raise_episode_locked_http_error(exc)
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -942,7 +1023,7 @@ def patch_update_episode_task(
 def post_split_episode(
     episode_id: str,
     payload: SplitEpisodeRequest,
-    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
+    auth_ctx: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -954,11 +1035,14 @@ def post_split_episode(
                 payload.split_at_frame,
                 expected_version=payload.expected_version,
                 actor_id=actor_id,
+                editor_user_id=auth_ctx.user.id,
                 session=db,
             ),
             db,
             actor_id,
         )
+    except EpisodeLockedError as exc:
+        _raise_episode_locked_http_error(exc)
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -971,7 +1055,7 @@ def post_split_episode(
 def patch_reorder_episode_clips(
     episode_id: str,
     payload: ReorderClipsRequest,
-    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
+    auth_ctx: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -983,11 +1067,14 @@ def patch_reorder_episode_clips(
                 payload.clip_indices,
                 expected_version=payload.expected_version,
                 actor_id=actor_id,
+                editor_user_id=auth_ctx.user.id,
                 session=db,
             ),
             db,
             actor_id,
         )
+    except EpisodeLockedError as exc:
+        _raise_episode_locked_http_error(exc)
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -1000,7 +1087,7 @@ def patch_reorder_episode_clips(
 def post_unmerge_clip(
     episode_id: str,
     payload: UnmergeClipRequest,
-    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
+    auth_ctx: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EditMutationResult:
@@ -1012,11 +1099,14 @@ def post_unmerge_clip(
                 payload.clip_index,
                 expected_version=payload.expected_version,
                 actor_id=actor_id,
+                editor_user_id=auth_ctx.user.id,
                 session=db,
             ),
             db,
             actor_id,
         )
+    except EpisodeLockedError as exc:
+        _raise_episode_locked_http_error(exc)
     except EditNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except EditValidationError as exc:
@@ -1029,7 +1119,7 @@ def post_unmerge_clip(
 def delete_episode(
     episode_id: str,
     expected_version: int | None = Query(default=None, ge=1),
-    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
+    auth_ctx: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EpisodeStatusResult:
@@ -1040,8 +1130,11 @@ def delete_episode(
             is_deleted=True,
             expected_version=expected_version,
             actor_id=actor_id,
+            editor_user_id=auth_ctx.user.id,
             session=db,
         )
+    except EpisodeLockedError as exc:
+        _raise_episode_locked_http_error(exc)
     except EditConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if result is None:
@@ -1053,7 +1146,7 @@ def delete_episode(
 def restore_episode(
     episode_id: str,
     expected_version: int | None = Query(default=None, ge=1),
-    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
+    auth_ctx: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
     actor_id: str = Depends(get_actor_id),
     db: Session = Depends(get_db),
 ) -> EpisodeStatusResult:
@@ -1064,8 +1157,11 @@ def restore_episode(
             is_deleted=False,
             expected_version=expected_version,
             actor_id=actor_id,
+            editor_user_id=auth_ctx.user.id,
             session=db,
         )
+    except EpisodeLockedError as exc:
+        _raise_episode_locked_http_error(exc)
     except EditConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if result is None:

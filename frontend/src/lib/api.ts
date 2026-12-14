@@ -7,6 +7,7 @@ import type {
   ChangeUsernameRequest,
   ClearPreviewCacheRequest,
   ClearPreviewCacheResponse,
+  DatasetPresenceResponse,
   DatasetSummary,
   DeleteAccountResponse,
   DeleteDatasetResponse,
@@ -25,11 +26,13 @@ import type {
   OverridablePermissionKey,
   PaginatedDatasetEpisodesResponse,
   ParquetPreviewResponse,
+  PresenceUpdateResponse,
   ResolvedDatasetEpisodesResponse,
   ScanResult,
   StorageSummaryResponse,
   TeamDetailResponse,
   TeamMemberSummary,
+  TeamPresenceResponse,
   TeamSummary,
   UpdateProfileRequest,
   WorkspaceBootstrapResponse,
@@ -60,11 +63,19 @@ const ACTOR_ID_HEADER = "X-Rovon-Actor-Id";
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly code?: string;
+  readonly detailPayload?: Record<string, unknown>;
 
-  constructor(message: string, status: number) {
+  constructor(
+    message: string,
+    status: number,
+    options?: { code?: string; detailPayload?: Record<string, unknown> },
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = options?.code;
+    this.detailPayload = options?.detailPayload;
   }
 }
 
@@ -119,30 +130,53 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
-async function parseErrorMessage(response: Response): Promise<string> {
+interface ParsedApiErrorBody {
+  message: string;
+  code?: string;
+  detailPayload?: Record<string, unknown>;
+}
+
+async function parseErrorResponseBody(response: Response): Promise<ParsedApiErrorBody> {
   const raw = await response.text().catch(() => "");
   if (!raw) {
-    return `API request failed: ${response.status} ${response.statusText}`;
+    return { message: `API request failed: ${response.status} ${response.statusText}` };
   }
   try {
     const parsed = JSON.parse(raw) as {
-      detail?: string | Array<{ msg?: string; loc?: Array<string | number> }>;
+      detail?:
+        | string
+        | Record<string, unknown>
+        | Array<{ msg?: string; loc?: Array<string | number> }>;
     };
     if (typeof parsed.detail === "string" && parsed.detail.length > 0) {
-      return parsed.detail;
+      return { message: parsed.detail };
     }
     if (Array.isArray(parsed.detail) && parsed.detail.length > 0) {
       const messages = parsed.detail
         .map((item) => item?.msg?.replace(/^Value error,\s*/i, "").trim())
         .filter((msg): msg is string => Boolean(msg));
       if (messages.length > 0) {
-        return messages[0];
+        return { message: messages[0] };
       }
+    }
+    if (parsed.detail && typeof parsed.detail === "object" && !Array.isArray(parsed.detail)) {
+      const obj = parsed.detail;
+      const msg =
+        typeof obj.message === "string" && obj.message.length > 0
+          ? obj.message
+          : `API request failed: ${response.status} ${response.statusText}`;
+      const code = typeof obj.code === "string" ? obj.code : undefined;
+      return { message: msg, code, detailPayload: obj };
     }
   } catch {
     // Non-JSON error body; fall back to raw text.
   }
-  return raw;
+  return { message: raw };
+}
+
+async function parseErrorMessage(response: Response): Promise<string> {
+  const parsed = await parseErrorResponseBody(response);
+  return parsed.message;
 }
 
 export function isAbortError(error: unknown): boolean {
@@ -213,7 +247,11 @@ async function requestJson<T>(
     if (response.status === 401 && !path.startsWith("/api/auth/") && unauthorizedHandler) {
       unauthorizedHandler();
     }
-    throw new ApiError(await parseErrorMessage(response), response.status);
+    const parsedError = await parseErrorResponseBody(response);
+    throw new ApiError(parsedError.message, response.status, {
+      code: parsedError.code,
+      detailPayload: parsedError.detailPayload,
+    });
   }
 
   return (await response.json()) as T;
@@ -390,6 +428,16 @@ export async function updateTeam(teamId: string, name: string): Promise<TeamSumm
   return requestJson<TeamSummary>(
     `/api/teams/${encodeURIComponent(teamId)}`,
     jsonRequestInit("PATCH", { name }),
+  );
+}
+
+export async function updateTeamSettings(
+  teamId: string,
+  payload: { episode_auto_lock: boolean },
+): Promise<TeamSummary> {
+  return requestJson<TeamSummary>(
+    `/api/teams/${encodeURIComponent(teamId)}/settings`,
+    jsonRequestInit("PATCH", payload),
   );
 }
 
@@ -871,6 +919,107 @@ export async function redoEdit(
   );
 }
 
+export async function skipHistoryConflict(
+  datasetId: string,
+  direction: "undo" | "redo",
+): Promise<EditHistoryState> {
+  return requestJson<EditHistoryState>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/history/skip`,
+    jsonRequestInit("POST", { direction }),
+  );
+}
+
+export async function fetchDatasetPresence(
+  datasetId: string,
+  signal?: AbortSignal,
+): Promise<DatasetPresenceResponse> {
+  return requestJson<DatasetPresenceResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/presence`,
+    { signal },
+  );
+}
+
+export async function upsertDatasetPresence(
+  datasetId: string,
+  payload: { episode_id: string | null; request_lock?: boolean },
+  signal?: AbortSignal,
+): Promise<PresenceUpdateResponse> {
+  return requestJson<PresenceUpdateResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/presence`,
+    {
+      ...jsonRequestInit("PUT", {
+        episode_id: payload.episode_id,
+        request_lock: payload.request_lock ?? true,
+      }),
+      signal,
+    },
+  );
+}
+
+export async function leaveDatasetPresence(datasetId: string): Promise<{ ok: boolean; removed: boolean }> {
+  return requestJson<{ ok: boolean; removed: boolean }>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/presence`,
+    { method: "DELETE" },
+  );
+}
+
+export function leaveDatasetPresenceBeacon(datasetId: string): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  const actorId = getClientActorId();
+  const query = actorId ? `?actor_id=${encodeURIComponent(actorId)}` : "";
+  const url = `${API_BASE_URL}/api/datasets/${encodeURIComponent(datasetId)}/presence/leave${query}`;
+  const body = JSON.stringify(actorId ? { actor_id: actorId } : {});
+  try {
+    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+      const blob = new Blob([body], { type: "application/json" });
+      if (navigator.sendBeacon(url, blob)) {
+        return;
+      }
+    }
+  } catch {
+    // Fall back to keepalive fetch below.
+  }
+  try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (actorId) {
+      headers[ACTOR_ID_HEADER] = actorId;
+    }
+    void fetch(url, {
+      method: "POST",
+      headers,
+      body,
+      credentials: "include",
+      keepalive: true,
+    });
+  } catch {
+    // Best-effort unload cleanup.
+  }
+}
+
+export async function forceReleaseEpisodeLock(
+  datasetId: string,
+  episodeId: string,
+  options?: { acquire?: boolean },
+): Promise<DatasetPresenceResponse> {
+  const acquire = options?.acquire ? "?acquire=true" : "";
+  return requestJson<DatasetPresenceResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/episodes/${encodeURIComponent(episodeId)}/lock/force-release${acquire}`,
+    { method: "POST" },
+  );
+}
+
+export async function fetchTeamPresence(
+  teamId: string,
+  signal?: AbortSignal,
+): Promise<TeamPresenceResponse> {
+  return requestJson<TeamPresenceResponse>(
+    `/api/teams/${encodeURIComponent(teamId)}/presence`,
+    { signal },
+  );
+}
+
 function parseDownloadFilename(headerValue: string | null, fallback: string): string {
   if (!headerValue) {
     return fallback;
@@ -981,7 +1130,9 @@ export async function exportDatasetZip(
 }
 
 export function getDatasetEventsUrl(datasetId: string): string {
-  return `${API_BASE_URL}/api/datasets/${encodeURIComponent(datasetId)}/events`;
+  const actorId = getClientActorId();
+  const suffix = actorId ? `?actor_id=${encodeURIComponent(actorId)}` : "";
+  return `${API_BASE_URL}/api/datasets/${encodeURIComponent(datasetId)}/events${suffix}`;
 }
 
 export function getVideoStreamUrl(streamPath: string): string {

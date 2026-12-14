@@ -2,6 +2,10 @@ import { ArrowLeft, Database } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { CameraGrid } from "@/components/CameraGrid";
+import {
+  ConflictResolutionDialog,
+  type EditConflictDialogState,
+} from "@/components/ConflictResolutionDialog";
 import { EpisodeSidebar } from "@/components/EpisodeSidebar";
 import { HeaderBar } from "@/components/HeaderBar";
 import { ImportDatasetModal } from "@/components/ImportDatasetModal";
@@ -24,6 +28,7 @@ import {
   reorderEpisodeClips,
   resetEpisodeTrim,
   restoreEpisode,
+  skipHistoryConflict,
   splitEpisode,
   triggerScan,
   trimEpisode,
@@ -37,12 +42,14 @@ import {
   detailToEpisodeSummary,
   getClipsSignature,
 } from "@/lib/clipPlayback";
+import type { PendingConflictAction } from "@/lib/collaboration";
+import { formatMessage, useLocale } from "@/lib/i18n";
 import { LruCache } from "@/lib/lruCache";
-import { useLocale } from "@/lib/i18n";
 import { PlaybackStore } from "@/lib/playbackStore";
 import { SpritePreviewStore } from "@/lib/spritePreviewStore";
 import { TelemetryBlockStore } from "@/lib/telemetryBlockStore";
 import { useRovonSettings } from "@/lib/settings";
+import { useEpisodePresence } from "@/lib/useEpisodePresence";
 import { useIsDesktop } from "@/lib/useViewport";
 import { recordRecentDataset } from "@/lib/workspacePreferences";
 import type {
@@ -56,7 +63,9 @@ import type {
   EpisodeSummary,
   ImportDatasetResult,
   PaginatedDatasetEpisodesResponse,
+  PresenceParticipant,
   TeamPermissions,
+  TeamSettingsChangedEvent,
   TeamSummary,
 } from "@/types/rovon";
 
@@ -219,7 +228,14 @@ export function CurationStudio({
 }: CurationStudioProps) {
   const navigate = useNavigate();
   const { messages } = useLocale();
-  const { settings, setShowDeleted, setConfirmBeforeDelete, setAutoPlay } = useRovonSettings();
+  const {
+    settings,
+    setShowDeleted,
+    setConfirmBeforeDelete,
+    setAutoPlay,
+    setShowPresenceViewers,
+    setShowConflictModal,
+  } = useRovonSettings();
 
   const [teams, setTeams] = useState<TeamSummary[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<string>("");
@@ -262,6 +278,11 @@ export function CurationStudio({
 
   const [activeClipIndex, setActiveClipIndex] = useState<number>(0);
   const [isWaitingForSyncBarrier, setIsWaitingForSyncBarrier] = useState<boolean>(false);
+  const [remoteUpdatedNotice, setRemoteUpdatedNotice] = useState<boolean>(false);
+  const [draftSyncRevision, setDraftSyncRevision] = useState<number>(0);
+  const [conflictDialogState, setConflictDialogState] =
+    useState<EditConflictDialogState | null>(null);
+  const [isResolvingConflict, setIsResolvingConflict] = useState<boolean>(false);
 
   const playbackStore = useMemo(() => new PlaybackStore(), []);
   const playbackStoreRef = useRef<PlaybackStore>(playbackStore);
@@ -451,6 +472,35 @@ export function CurationStudio({
   const canEdit = Boolean(activePermissions?.can_edit);
   const canImport = Boolean(activePermissions?.can_import);
   const canExport = Boolean(activePermissions?.can_export);
+  const canForceRelease = Boolean(activePermissions?.can_manage_members);
+  const initialTeamAutoLock = Boolean(
+    selectedTeamSummary?.episode_auto_lock && !selectedTeamSummary?.is_personal,
+  );
+
+  const presence = useEpisodePresence({
+    datasetId: selectedDatasetId,
+    selectedEpisodeId,
+    currentUserId: authSession.user.id,
+    canEdit,
+    initialEpisodeAutoLock: initialTeamAutoLock,
+    showViewers: settings.showPresenceViewers,
+    playbackStore,
+  });
+
+  const canEditCurrentEpisode =
+    canEdit &&
+    !presence.lockedByOther &&
+    !presence.isIdleReleased &&
+    !presence.takenOverByOwnOtherTab;
+
+  const refreshPresenceRef = useRef(presence.refreshPresence);
+  refreshPresenceRef.current = presence.refreshPresence;
+  const setAutoLockFromServerRef = useRef(presence.setEpisodeAutoLockFromServer);
+  setAutoLockFromServerRef.current = presence.setEpisodeAutoLockFromServer;
+
+  useEffect(() => {
+    setRemoteUpdatedNotice(false);
+  }, [selectedDatasetId, selectedEpisodeId]);
 
   const scheduleNeighborPrefetch = useCallback(
     (centerId: string) => {
@@ -1134,6 +1184,9 @@ export function CurationStudio({
       }
 
       const currentSelectedId = selectedEpisodeIdRef.current;
+      if (currentSelectedId && parsed.affected_episode_ids.includes(currentSelectedId)) {
+        setRemoteUpdatedNotice(true);
+      }
       if (!parsed.requires_window_sync && parsed.affected_episode_ids.length > 0) {
         const loadedSet = new Set(allEpisodesRef.current.map((ep) => ep.id));
         const targetsToFetch = parsed.affected_episode_ids.filter(
@@ -1194,11 +1247,40 @@ export function CurationStudio({
       void loadTeamWorkspace(selectedTeamIdRef.current || undefined);
     };
 
+    const handlePresenceChanged = () => {
+      void refreshPresenceRef.current();
+    };
+
+    const handleTeamSettingsChanged = (rawEvent: MessageEvent<string>) => {
+      let parsed: TeamSettingsChangedEvent;
+      try {
+        parsed = JSON.parse(rawEvent.data) as TeamSettingsChangedEvent;
+      } catch {
+        return;
+      }
+      if (!parsed || parsed.dataset_id !== selectedDatasetId) {
+        return;
+      }
+      setTeams((prev) =>
+        prev.map((team) =>
+          team.id === parsed.team_id
+            ? { ...team, episode_auto_lock: Boolean(parsed.episode_auto_lock) }
+            : team,
+        ),
+      );
+      setAutoLockFromServerRef.current(Boolean(parsed.episode_auto_lock));
+      void refreshPresenceRef.current();
+    };
+
     source.addEventListener("dataset_mutated", handleDatasetMutated as EventListener);
     source.addEventListener("access_revoked", handleAccessRevoked as EventListener);
+    source.addEventListener("presence_changed", handlePresenceChanged as EventListener);
+    source.addEventListener("team_settings_changed", handleTeamSettingsChanged as EventListener);
     return () => {
       source.removeEventListener("dataset_mutated", handleDatasetMutated as EventListener);
       source.removeEventListener("access_revoked", handleAccessRevoked as EventListener);
+      source.removeEventListener("presence_changed", handlePresenceChanged as EventListener);
+      source.removeEventListener("team_settings_changed", handleTeamSettingsChanged as EventListener);
       source.close();
     };
   }, [authSession.user.id, loadTeamWorkspace, selectedDatasetId, silentlySyncDatasetWindow]);
@@ -1246,6 +1328,7 @@ export function CurationStudio({
         prev.map((ep) => (ep.id === detail.id ? detailToEpisodeSummary(detail) : ep)),
       );
       episodeDetailRef.current = detail;
+      setRemoteUpdatedNotice(false);
       setEpisodeDetail(detail);
       setCommittedMediaDetail(detail);
       playbackStore.setEpisode(detail, {
@@ -1273,6 +1356,7 @@ export function CurationStudio({
         episodeDetailCacheRef.current.set(resolvedDetail.id, resolvedDetail);
         selectedEpisodeIdRef.current = resolvedDetail.id;
         episodeDetailRef.current = resolvedDetail;
+        setRemoteUpdatedNotice(false);
         setSelectedEpisodeId(resolvedDetail.id);
         setEpisodeDetail(resolvedDetail);
         setCommittedMediaDetail(resolvedDetail);
@@ -1288,11 +1372,69 @@ export function CurationStudio({
     [clearPendingNavigation, playbackStore, silentlySyncDatasetWindow],
   );
 
+  const formatLockedError = useCallback(
+    (err: ApiError): string => {
+      const lockedBy = err.detailPayload?.locked_by as PresenceParticipant | undefined;
+      if (lockedBy && lockedBy.display_name && lockedBy.username) {
+        return formatMessage(messages.studio.collaboration.lockedApiError, {
+          name: lockedBy.display_name,
+          username: lockedBy.username,
+        });
+      }
+      return err.message;
+    },
+    [messages.studio.collaboration.lockedApiError],
+  );
+
+  const handleEditFailure = useCallback(
+    async (
+      err: unknown,
+      fallbackMessage: string,
+      pendingAction: PendingConflictAction,
+      affectedIds: string[],
+    ) => {
+      if (err instanceof ApiError && err.status === 423) {
+        void presence.refreshPresence();
+        setErrorMessage(formatLockedError(err));
+        return;
+      }
+      if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
+        if (!settings.showConflictModal) {
+          void refreshAfterConflict(selectedDatasetId, affectedIds);
+          setErrorMessage(messages.studio.collaboration.conflictAutoSyncedNotice);
+          return;
+        }
+        let serverEpisode: EpisodeDetail | null = null;
+        if ("episodeId" in pendingAction && pendingAction.episodeId) {
+          try {
+            serverEpisode = await fetchEpisodeDetail(pendingAction.episodeId, undefined, {
+              includePreview: false,
+            });
+          } catch {
+            serverEpisode = null;
+          }
+        }
+        setConflictDialogState({ action: pendingAction, serverEpisode });
+        return;
+      }
+      setErrorMessage(err instanceof Error ? err.message : fallbackMessage);
+    },
+    [
+      formatLockedError,
+      messages.studio.collaboration.conflictAutoSyncedNotice,
+      presence,
+      refreshAfterConflict,
+      selectedDatasetId,
+      settings.showConflictModal,
+    ],
+  );
+
   const handleTrimEpisode = useCallback(
     async (episodeId: string, startFrame: number, endFrame: number) => {
       if (isMutatingEpisode) {
         return;
       }
+      presence.recordActivity();
       const frameBeforeEdit = playbackStore.getLiveFrame();
       setIsMutatingEpisode(true);
       setErrorMessage("");
@@ -1309,10 +1451,19 @@ export function CurationStudio({
           trimStartOffset: startFrame,
         });
       } catch (err) {
-        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
-          void refreshAfterConflict(selectedDatasetId, [episodeId]);
-        }
-        setErrorMessage(err instanceof Error ? err.message : "Failed to trim episode");
+        await handleEditFailure(
+          err,
+          "Failed to trim episode",
+          {
+            kind: "trim",
+            episodeId,
+            episodeIndex:
+              allEpisodesRef.current.find((ep) => ep.id === episodeId)?.episode_index ?? null,
+            startFrame,
+            endFrame,
+          },
+          [episodeId],
+        );
       } finally {
         setIsMutatingEpisode(false);
       }
@@ -1320,10 +1471,10 @@ export function CurationStudio({
     [
       applyInPlaceEditResult,
       getKnownEpisodeVersion,
+      handleEditFailure,
       isMutatingEpisode,
       playbackStore,
-      refreshAfterConflict,
-      selectedDatasetId,
+      presence,
     ],
   );
 
@@ -1356,6 +1507,7 @@ export function CurationStudio({
       if (isMutatingEpisode) {
         return;
       }
+      presence.recordActivity();
       const frameBeforeEdit = playbackStore.getLiveFrame();
       setIsMutatingEpisode(true);
       setErrorMessage("");
@@ -1366,10 +1518,17 @@ export function CurationStudio({
           frameBeforeEdit,
         });
       } catch (err) {
-        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
-          void refreshAfterConflict(selectedDatasetId, [episodeId]);
-        }
-        setErrorMessage(err instanceof Error ? err.message : "Failed to reset trim");
+        await handleEditFailure(
+          err,
+          "Failed to reset trim",
+          {
+            kind: "reset_trim",
+            episodeId,
+            episodeIndex:
+              allEpisodesRef.current.find((ep) => ep.id === episodeId)?.episode_index ?? null,
+          },
+          [episodeId],
+        );
       } finally {
         setIsMutatingEpisode(false);
       }
@@ -1377,10 +1536,10 @@ export function CurationStudio({
     [
       applyInPlaceEditResult,
       getKnownEpisodeVersion,
+      handleEditFailure,
       isMutatingEpisode,
       playbackStore,
-      refreshAfterConflict,
-      selectedDatasetId,
+      presence,
     ],
   );
 
@@ -1396,6 +1555,7 @@ export function CurationStudio({
       if (isMutatingEpisode) {
         return;
       }
+      presence.recordActivity();
       const frameBeforeEdit = playbackStore.getLiveFrame();
       setIsMutatingEpisode(true);
       setErrorMessage("");
@@ -1410,10 +1570,18 @@ export function CurationStudio({
           frameBeforeEdit,
         });
       } catch (err) {
-        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
-          void refreshAfterConflict(selectedDatasetId, [episodeId]);
-        }
-        setErrorMessage(err instanceof Error ? err.message : "Failed to update task");
+        await handleEditFailure(
+          err,
+          "Failed to update task",
+          {
+            kind: "task",
+            episodeId,
+            episodeIndex:
+              allEpisodesRef.current.find((ep) => ep.id === episodeId)?.episode_index ?? null,
+            taskText,
+          },
+          [episodeId],
+        );
       } finally {
         setIsMutatingEpisode(false);
       }
@@ -1421,10 +1589,10 @@ export function CurationStudio({
     [
       applyInPlaceEditResult,
       getKnownEpisodeVersion,
+      handleEditFailure,
       isMutatingEpisode,
       playbackStore,
-      refreshAfterConflict,
-      selectedDatasetId,
+      presence,
     ],
   );
 
@@ -1433,6 +1601,7 @@ export function CurationStudio({
       if (isMutatingEpisode) {
         return;
       }
+      presence.recordActivity();
       playbackStore.pause();
       setIsMutatingEpisode(true);
       setErrorMessage("");
@@ -1444,10 +1613,18 @@ export function CurationStudio({
         );
         await applyStructuralEditResult(result, { pauseAtStart: true });
       } catch (err) {
-        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
-          void refreshAfterConflict(selectedDatasetId, [episodeId]);
-        }
-        setErrorMessage(err instanceof Error ? err.message : "Failed to split episode");
+        await handleEditFailure(
+          err,
+          "Failed to split episode",
+          {
+            kind: "split",
+            episodeId,
+            episodeIndex:
+              allEpisodesRef.current.find((ep) => ep.id === episodeId)?.episode_index ?? null,
+            splitAtFrame,
+          },
+          [episodeId],
+        );
       } finally {
         setIsMutatingEpisode(false);
       }
@@ -1455,10 +1632,10 @@ export function CurationStudio({
     [
       applyStructuralEditResult,
       getKnownEpisodeVersion,
+      handleEditFailure,
       isMutatingEpisode,
       playbackStore,
-      refreshAfterConflict,
-      selectedDatasetId,
+      presence,
     ],
   );
 
@@ -1479,6 +1656,7 @@ export function CurationStudio({
       if (isMutatingEpisode) {
         return;
       }
+      presence.recordActivity();
       const frameBeforeEdit = playbackStore.getLiveFrame();
       setIsMutatingEpisode(true);
       setErrorMessage("");
@@ -1494,10 +1672,18 @@ export function CurationStudio({
           resetFrameToZero: true,
         });
       } catch (err) {
-        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
-          void refreshAfterConflict(selectedDatasetId, [episodeId]);
-        }
-        setErrorMessage(err instanceof Error ? err.message : "Failed to reorder clips");
+        await handleEditFailure(
+          err,
+          "Failed to reorder clips",
+          {
+            kind: "reorder_clips",
+            episodeId,
+            episodeIndex:
+              allEpisodesRef.current.find((ep) => ep.id === episodeId)?.episode_index ?? null,
+            clipIndices,
+          },
+          [episodeId],
+        );
       } finally {
         setIsMutatingEpisode(false);
       }
@@ -1505,10 +1691,10 @@ export function CurationStudio({
     [
       applyInPlaceEditResult,
       getKnownEpisodeVersion,
+      handleEditFailure,
       isMutatingEpisode,
       playbackStore,
-      refreshAfterConflict,
-      selectedDatasetId,
+      presence,
     ],
   );
 
@@ -1517,6 +1703,7 @@ export function CurationStudio({
       if (isMutatingEpisode) {
         return;
       }
+      presence.recordActivity();
       playbackStore.pause();
       setIsMutatingEpisode(true);
       setErrorMessage("");
@@ -1528,10 +1715,18 @@ export function CurationStudio({
         );
         await applyStructuralEditResult(result, { pauseAtStart: true });
       } catch (err) {
-        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
-          void refreshAfterConflict(selectedDatasetId, [episodeId]);
-        }
-        setErrorMessage(err instanceof Error ? err.message : "Failed to unmerge clip");
+        await handleEditFailure(
+          err,
+          "Failed to unmerge clip",
+          {
+            kind: "unmerge",
+            episodeId,
+            episodeIndex:
+              allEpisodesRef.current.find((ep) => ep.id === episodeId)?.episode_index ?? null,
+            clipIndex,
+          },
+          [episodeId],
+        );
       } finally {
         setIsMutatingEpisode(false);
       }
@@ -1539,10 +1734,10 @@ export function CurationStudio({
     [
       applyStructuralEditResult,
       getKnownEpisodeVersion,
+      handleEditFailure,
       isMutatingEpisode,
       playbackStore,
-      refreshAfterConflict,
-      selectedDatasetId,
+      presence,
     ],
   );
 
@@ -1566,6 +1761,7 @@ export function CurationStudio({
       }
       expectedVersions[id] = ver;
     }
+    presence.recordActivity();
     playbackStore.pause();
     setSelectedMergeIds([]);
     setIsMutatingEpisode(true);
@@ -1578,10 +1774,12 @@ export function CurationStudio({
       );
       await applyStructuralEditResult(result, { pauseAtStart: true });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        void refreshAfterConflict(selectedDatasetId, orderedIds);
-      }
-      setErrorMessage(err instanceof Error ? err.message : "Failed to merge episodes");
+      await handleEditFailure(
+        err,
+        "Failed to merge episodes",
+        { kind: "merge", datasetId: selectedDatasetId, episodeIds: orderedIds },
+        orderedIds,
+      );
     } finally {
       setIsMutatingEpisode(false);
     }
@@ -1589,9 +1787,10 @@ export function CurationStudio({
     allEpisodes,
     applyStructuralEditResult,
     getKnownEpisodeVersion,
+    handleEditFailure,
     isMutatingEpisode,
     playbackStore,
-    refreshAfterConflict,
+    presence,
     selectedDatasetId,
     selectedMergeIds,
   ]);
@@ -1600,6 +1799,7 @@ export function CurationStudio({
     if (!selectedDatasetId || !historyState?.can_undo || isMutatingEpisode) {
       return;
     }
+    presence.recordActivity();
     playbackStore.pause();
     setSelectedMergeIds([]);
     setIsMutatingEpisode(true);
@@ -1608,19 +1808,22 @@ export function CurationStudio({
       const result = await undoEdit(selectedDatasetId, selectedEpisodeId || undefined);
       await applyStructuralEditResult(result, { pauseAtStart: true });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        void refreshAfterConflict(selectedDatasetId, []);
-      }
-      setErrorMessage(err instanceof Error ? err.message : "Failed to undo");
+      await handleEditFailure(
+        err,
+        "Failed to undo",
+        { kind: "undo", datasetId: selectedDatasetId, actionLabel: historyState.undo_label },
+        [],
+      );
     } finally {
       setIsMutatingEpisode(false);
     }
   }, [
     applyStructuralEditResult,
-    historyState?.can_undo,
+    handleEditFailure,
+    historyState,
     isMutatingEpisode,
     playbackStore,
-    refreshAfterConflict,
+    presence,
     selectedDatasetId,
     selectedEpisodeId,
   ]);
@@ -1629,6 +1832,7 @@ export function CurationStudio({
     if (!selectedDatasetId || !historyState?.can_redo || isMutatingEpisode) {
       return;
     }
+    presence.recordActivity();
     playbackStore.pause();
     setSelectedMergeIds([]);
     setIsMutatingEpisode(true);
@@ -1637,19 +1841,22 @@ export function CurationStudio({
       const result = await redoEdit(selectedDatasetId, selectedEpisodeId || undefined);
       await applyStructuralEditResult(result, { pauseAtStart: true });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        void refreshAfterConflict(selectedDatasetId, []);
-      }
-      setErrorMessage(err instanceof Error ? err.message : "Failed to redo");
+      await handleEditFailure(
+        err,
+        "Failed to redo",
+        { kind: "redo", datasetId: selectedDatasetId, actionLabel: historyState.redo_label },
+        [],
+      );
     } finally {
       setIsMutatingEpisode(false);
     }
   }, [
     applyStructuralEditResult,
-    historyState?.can_redo,
+    handleEditFailure,
+    historyState,
     isMutatingEpisode,
     playbackStore,
-    refreshAfterConflict,
+    presence,
     selectedDatasetId,
     selectedEpisodeId,
   ]);
@@ -1704,6 +1911,9 @@ export function CurationStudio({
         episodeDetailRef.current = updated;
         return updated;
       });
+      if (selectedEpisodeIdRef.current === episodeId) {
+        setRemoteUpdatedNotice(false);
+      }
       if (history) {
         setHistoryState(history);
       }
@@ -1719,41 +1929,221 @@ export function CurationStudio({
 
   const handleDeleteEpisode = useCallback(
     async (episodeId: string) => {
+      presence.recordActivity();
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
         const res = await deleteEpisode(episodeId, getKnownEpisodeVersion(episodeId));
         applyEpisodeDeletionState(res.id, res.is_deleted, res.history, res.version);
       } catch (err) {
-        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
-          void refreshAfterConflict(selectedDatasetId, [episodeId]);
-        }
-        setErrorMessage(err instanceof Error ? err.message : "Failed to delete episode");
+        await handleEditFailure(
+          err,
+          "Failed to delete episode",
+          {
+            kind: "delete",
+            episodeId,
+            episodeIndex:
+              allEpisodesRef.current.find((ep) => ep.id === episodeId)?.episode_index ?? null,
+          },
+          [episodeId],
+        );
       } finally {
         setIsMutatingEpisode(false);
       }
     },
-    [applyEpisodeDeletionState, getKnownEpisodeVersion, refreshAfterConflict, selectedDatasetId],
+    [applyEpisodeDeletionState, getKnownEpisodeVersion, handleEditFailure, presence],
   );
 
   const handleRestoreEpisode = useCallback(
     async (episodeId: string) => {
+      presence.recordActivity();
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
         const res = await restoreEpisode(episodeId, getKnownEpisodeVersion(episodeId));
         applyEpisodeDeletionState(res.id, res.is_deleted, res.history, res.version);
       } catch (err) {
-        if (err instanceof ApiError && err.status === 409 && selectedDatasetId) {
-          void refreshAfterConflict(selectedDatasetId, [episodeId]);
-        }
-        setErrorMessage(err instanceof Error ? err.message : "Failed to restore episode");
+        await handleEditFailure(
+          err,
+          "Failed to restore episode",
+          {
+            kind: "restore",
+            episodeId,
+            episodeIndex:
+              allEpisodesRef.current.find((ep) => ep.id === episodeId)?.episode_index ?? null,
+          },
+          [episodeId],
+        );
       } finally {
         setIsMutatingEpisode(false);
       }
     },
-    [applyEpisodeDeletionState, getKnownEpisodeVersion, refreshAfterConflict, selectedDatasetId],
+    [applyEpisodeDeletionState, getKnownEpisodeVersion, handleEditFailure, presence],
   );
+
+  const handleAdoptConflictLatest = useCallback(async () => {
+    if (!conflictDialogState) {
+      return;
+    }
+    const { action } = conflictDialogState;
+    const affectedIds =
+      "episodeId" in action && action.episodeId
+        ? [action.episodeId]
+        : action.kind === "merge"
+          ? action.episodeIds
+          : [];
+    setIsResolvingConflict(true);
+    try {
+      if (selectedDatasetId) {
+        await refreshAfterConflict(selectedDatasetId, affectedIds);
+      }
+      setDraftSyncRevision((prev) => prev + 1);
+      setRemoteUpdatedNotice(false);
+      setConflictDialogState(null);
+      setErrorMessage("");
+    } finally {
+      setIsResolvingConflict(false);
+    }
+  }, [conflictDialogState, refreshAfterConflict, selectedDatasetId]);
+
+  const handleOverwriteConflict = useCallback(async () => {
+    if (!conflictDialogState) {
+      return;
+    }
+    const { action, serverEpisode } = conflictDialogState;
+    if (!("episodeId" in action) || !serverEpisode) {
+      return;
+    }
+    const latestVersion = serverEpisode.version;
+    const frameBeforeEdit = playbackStore.getLiveFrame();
+    setIsResolvingConflict(true);
+    setErrorMessage("");
+    try {
+      switch (action.kind) {
+        case "task": {
+          const result = await updateEpisodeTask(
+            action.episodeId,
+            action.taskText,
+            latestVersion,
+          );
+          await applyInPlaceEditResult(result, { preservePlayback: true, frameBeforeEdit });
+          break;
+        }
+        case "trim": {
+          const result = await trimEpisode(
+            action.episodeId,
+            action.startFrame,
+            action.endFrame,
+            latestVersion,
+          );
+          await applyInPlaceEditResult(result, {
+            preservePlayback: true,
+            frameBeforeEdit,
+            trimStartOffset: action.startFrame,
+          });
+          break;
+        }
+        case "reset_trim": {
+          const result = await resetEpisodeTrim(action.episodeId, latestVersion);
+          await applyInPlaceEditResult(result, { preservePlayback: true, frameBeforeEdit });
+          break;
+        }
+        case "split": {
+          const result = await splitEpisode(
+            action.episodeId,
+            action.splitAtFrame,
+            latestVersion,
+          );
+          await applyStructuralEditResult(result, { pauseAtStart: true });
+          break;
+        }
+        case "reorder_clips": {
+          const result = await reorderEpisodeClips(
+            action.episodeId,
+            action.clipIndices,
+            latestVersion,
+          );
+          await applyInPlaceEditResult(result, {
+            preservePlayback: false,
+            frameBeforeEdit,
+            resetFrameToZero: true,
+          });
+          break;
+        }
+        case "unmerge": {
+          const result = await unmergeClip(
+            action.episodeId,
+            action.clipIndex,
+            latestVersion,
+          );
+          await applyStructuralEditResult(result, { pauseAtStart: true });
+          break;
+        }
+        case "delete": {
+          const res = await deleteEpisode(action.episodeId, latestVersion);
+          applyEpisodeDeletionState(res.id, res.is_deleted, res.history, res.version);
+          break;
+        }
+        case "restore": {
+          const res = await restoreEpisode(action.episodeId, latestVersion);
+          applyEpisodeDeletionState(res.id, res.is_deleted, res.history, res.version);
+          break;
+        }
+      }
+      setConflictDialogState(null);
+      setRemoteUpdatedNotice(false);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        let fresh: EpisodeDetail | null = null;
+        try {
+          fresh = await fetchEpisodeDetail(action.episodeId, undefined, { includePreview: false });
+        } catch {
+          fresh = null;
+        }
+        setConflictDialogState({ action, serverEpisode: fresh });
+      } else if (err instanceof ApiError && err.status === 423) {
+        setConflictDialogState(null);
+        void presence.refreshPresence();
+        setErrorMessage(formatLockedError(err));
+      } else {
+        setConflictDialogState(null);
+        setErrorMessage(err instanceof Error ? err.message : "Failed to overwrite edit");
+      }
+    } finally {
+      setIsResolvingConflict(false);
+    }
+  }, [
+    applyEpisodeDeletionState,
+    applyInPlaceEditResult,
+    applyStructuralEditResult,
+    conflictDialogState,
+    formatLockedError,
+    playbackStore,
+    presence,
+  ]);
+
+  const handleSkipConflictHistory = useCallback(async () => {
+    if (!conflictDialogState) {
+      return;
+    }
+    const { action } = conflictDialogState;
+    if (action.kind !== "undo" && action.kind !== "redo") {
+      return;
+    }
+    setIsResolvingConflict(true);
+    setErrorMessage("");
+    try {
+      const nextHistory = await skipHistoryConflict(action.datasetId, action.kind);
+      setHistoryState(nextHistory);
+      await refreshAfterConflict(action.datasetId, []);
+      setConflictDialogState(null);
+    } catch (err) {
+      setConflictDialogState(null);
+      setErrorMessage(err instanceof Error ? err.message : "Failed to skip history conflict");
+    } finally {
+      setIsResolvingConflict(false);
+    }
+  }, [conflictDialogState, refreshAfterConflict]);
 
   const handleImported = useCallback(
     async (result: ImportDatasetResult) => {
@@ -1884,8 +2274,8 @@ export function CurationStudio({
   useKeyboardNavigation({
     visibleEpisodesRef,
     selectedEpisodeIdRef,
-    modalOpen: isImportModalOpen,
-    canEdit,
+    modalOpen: isImportModalOpen || Boolean(conflictDialogState),
+    canEdit: canEditCurrentEpisode,
     frameSkipStep: settings.frameSkipStep,
     onSelectEpisode: selectEpisodeImmediate,
     onTogglePlay: playbackStore.togglePlay,
@@ -1926,6 +2316,8 @@ export function CurationStudio({
     canEdit,
     canImport,
     canExport,
+    presenceByEpisode: presence.presenceByEpisode,
+    episodeAutoLock: presence.episodeAutoLock,
     onSearchChange: setSearchQuery,
     onToggleMergeId: handleToggleMergeId,
     onClearMergeSelection: handleClearMergeSelection,
@@ -1940,8 +2332,30 @@ export function CurationStudio({
     playbackStore,
     isLoading: isLoadingDataset,
     isMutating: isMutatingEpisode,
-    canEdit,
+    canEdit: canEditCurrentEpisode,
+    hasBaseEditPermission: canEdit,
     confirmBeforeDelete: settings.confirmBeforeDelete,
+    lockedByOther: presence.lockedByOther,
+    otherEditorsOnEpisode: presence.otherEditorsOnEpisode,
+    isIdleReleased: presence.isIdleReleased,
+    idleWarningSecondsLeft: presence.idleWarningSecondsLeft,
+    takenOverByOwnOtherTab: presence.takenOverByOwnOtherTab,
+    canForceRelease,
+    episodeAutoLock: presence.episodeAutoLock,
+    remoteUpdatedNotice,
+    draftSyncRevision,
+    onContinueEditing: () => {
+      void presence.continueEditing();
+    },
+    onResumeEditing: () => {
+      void presence.resumeEditing();
+    },
+    onForceReleaseLock: (epId: string) => {
+      void presence.forceReleaseLock(epId, false);
+    },
+    onApplyRemoteUpdate: () => {
+      setRemoteUpdatedNotice(false);
+    },
     onDeleteEpisode: handleDeleteEpisode,
     onRestoreEpisode: handleRestoreEpisode,
     onTrimEpisode: handleTrimEpisodeStable,
@@ -2006,6 +2420,11 @@ export function CurationStudio({
         showDeleted={settings.showDeleted}
         confirmBeforeDelete={settings.confirmBeforeDelete}
         autoPlay={settings.autoPlay}
+        showPresenceViewers={settings.showPresenceViewers}
+        showConflictModal={settings.showConflictModal}
+        collaborators={presence.visibleParticipants}
+        selfScopedActorId={presence.selfScopedActorId}
+        episodeAutoLock={presence.episodeAutoLock}
         authSession={authSession}
         isLoggingOut={isLoggingOut}
         logoutError={logoutError}
@@ -2019,6 +2438,9 @@ export function CurationStudio({
         onToggleShowDeleted={setShowDeleted}
         onToggleConfirmBeforeDelete={setConfirmBeforeDelete}
         onToggleAutoPlay={setAutoPlay}
+        onToggleShowPresenceViewers={setShowPresenceViewers}
+        onToggleShowConflictModal={setShowConflictModal}
+        onJumpToEpisode={handleSelectEpisodeDesktop}
         onLogout={onLogout}
       />
 
@@ -2067,7 +2489,7 @@ export function CurationStudio({
             fps={episodeDetail?.fps ?? DEFAULT_FPS}
             disabled={!episodeDetail}
             isMutating={isMutatingEpisode}
-            canEdit={canEdit}
+            canEdit={canEditCurrentEpisode}
             clipBoundaries={episodeDetail?.clip_boundaries ?? []}
             isTrimmed={episodeDetail?.is_trimmed ?? false}
             showTelemetryGraph={showTelemetryGraph}
@@ -2131,6 +2553,14 @@ export function CurationStudio({
         onOpenChange={setIsImportModalOpen}
         onImportStart={playbackStore.pause}
         onImported={handleImported}
+      />
+
+      <ConflictResolutionDialog
+        conflict={conflictDialogState}
+        isResolving={isResolvingConflict}
+        onAdoptLatest={() => void handleAdoptConflictLatest()}
+        onOverwriteWithMine={() => void handleOverwriteConflict()}
+        onSkipHistoryConflict={() => void handleSkipConflictHistory()}
       />
     </div>
   );

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { memo } from "react";
 import { Link } from "react-router";
+import { CollaboratorsPopover } from "@/components/CollaboratorsPopover";
 import { ThemeModeControl } from "@/components/ThemeModeControl";
 import { UserAvatar } from "@/components/UserAvatar";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +25,7 @@ import {
 } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { useLocale } from "@/lib/i18n";
-import type { AuthSession, EditHistoryState } from "@/types/rovon";
+import type { AuthSession, EditHistoryState, PresenceParticipant } from "@/types/rovon";
 
 interface HeaderBarProps {
   teamId?: string;
@@ -45,6 +46,11 @@ interface HeaderBarProps {
   showDeleted: boolean;
   confirmBeforeDelete: boolean;
   autoPlay: boolean;
+  showPresenceViewers?: boolean;
+  showConflictModal?: boolean;
+  collaborators?: PresenceParticipant[];
+  selfScopedActorId?: string | null;
+  episodeAutoLock?: boolean;
   authSession: AuthSession;
   isLoggingOut?: boolean;
   logoutError?: string;
@@ -58,6 +64,9 @@ interface HeaderBarProps {
   onToggleShowDeleted: (checked: boolean) => void;
   onToggleConfirmBeforeDelete: (checked: boolean) => void;
   onToggleAutoPlay: (checked: boolean) => void;
+  onToggleShowPresenceViewers?: (checked: boolean) => void;
+  onToggleShowConflictModal?: (checked: boolean) => void;
+  onJumpToEpisode?: (episodeId: string) => void;
   onLogout: () => void;
 }
 
@@ -91,6 +100,11 @@ function HeaderBarInner({
   showDeleted,
   confirmBeforeDelete,
   autoPlay,
+  showPresenceViewers = true,
+  showConflictModal = true,
+  collaborators = [],
+  selfScopedActorId = null,
+  episodeAutoLock = false,
   authSession,
   isLoggingOut = false,
   logoutError = "",
@@ -104,6 +118,9 @@ function HeaderBarInner({
   onToggleShowDeleted,
   onToggleConfirmBeforeDelete,
   onToggleAutoPlay,
+  onToggleShowPresenceViewers,
+  onToggleShowConflictModal,
+  onJumpToEpisode,
   onLogout,
 }: HeaderBarProps) {
   const { messages } = useLocale();
@@ -206,6 +223,17 @@ function HeaderBarInner({
       )}
 
       <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+        {onJumpToEpisode && (
+          <CollaboratorsPopover
+            participants={collaborators}
+            selfScopedActorId={selfScopedActorId}
+            episodeAutoLock={episodeAutoLock}
+            showViewers={showPresenceViewers}
+            onToggleShowViewers={(checked) => onToggleShowPresenceViewers?.(checked)}
+            onSelectEpisode={onJumpToEpisode}
+          />
+        )}
+
         <div className="flex items-center gap-1 border-r border-zinc-200 pr-1.5 dark:border-neutral-800">
           <Button
             variant="outline"
@@ -337,6 +365,26 @@ function HeaderBarInner({
                   onCheckedChange={onToggleConfirmBeforeDelete}
                 />
               </label>
+
+              {onToggleShowPresenceViewers && (
+                <label className="flex cursor-pointer items-center justify-between gap-3 text-xs text-zinc-700 dark:text-neutral-200">
+                  <span>{messages.studio.collaboration.showViewersLabel}</span>
+                  <Switch
+                    checked={showPresenceViewers}
+                    onCheckedChange={onToggleShowPresenceViewers}
+                  />
+                </label>
+              )}
+
+              {onToggleShowConflictModal && (
+                <label className="flex cursor-pointer items-center justify-between gap-3 text-xs text-zinc-700 dark:text-neutral-200">
+                  <span>{messages.studio.collaboration.showConflictModalLabel}</span>
+                  <Switch
+                    checked={showConflictModal}
+                    onCheckedChange={onToggleShowConflictModal}
+                  />
+                </label>
+              )}
             </div>
 
             <div className="border-t border-zinc-100 pt-2 dark:border-neutral-800">

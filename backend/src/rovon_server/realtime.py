@@ -60,6 +60,48 @@ def emit_dataset_event_in_tx(
     return payload
 
 
+def emit_presence_event_in_tx(
+    db: Session,
+    *,
+    dataset_id: str,
+    actor_id: str | None = None,
+    episode_id: str | None = None,
+    reason: str = "presence_updated",
+) -> dict[str, Any]:
+    """Emit a transactional PostgreSQL ``NOTIFY`` event when episode presence or locks change."""
+    payload: dict[str, Any] = {
+        "type": "presence_changed",
+        "dataset_id": dataset_id,
+        "actor_id": actor_id,
+        "episode_id": episode_id,
+        "reason": reason,
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+    serialized = json.dumps(payload, separators=(",", ":"))
+    db.execute(select(func.pg_notify(DATASET_EVENTS_CHANNEL, serialized)))
+    return payload
+
+
+def emit_team_settings_event_in_tx(
+    db: Session,
+    *,
+    dataset_id: str,
+    team_id: uuid.UUID,
+    episode_auto_lock: bool,
+) -> dict[str, Any]:
+    """Emit a transactional PostgreSQL ``NOTIFY`` event when team lock settings change."""
+    payload: dict[str, Any] = {
+        "type": "team_settings_changed",
+        "dataset_id": dataset_id,
+        "team_id": str(team_id),
+        "episode_auto_lock": bool(episode_auto_lock),
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+    serialized = json.dumps(payload, separators=(",", ":"))
+    db.execute(select(func.pg_notify(DATASET_EVENTS_CHANNEL, serialized)))
+    return payload
+
+
 def emit_access_change_in_tx(
     db: Session,
     *,

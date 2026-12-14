@@ -34,6 +34,7 @@ from .models import (
     TeamRole,
     TeamSummary,
 )
+from .presence import clear_team_locks, is_default_episode_auto_lock_enabled
 from .profile import build_avatar_url
 from .realtime import emit_access_change_in_tx
 from .telemetry_blocks import get_telemetry_cache_namespace
@@ -116,6 +117,7 @@ def ensure_default_team(db: Session) -> Team:
             name=DEFAULT_TEAM_NAME,
             is_personal=False,
             is_default=True,
+            episode_auto_lock=is_default_episode_auto_lock_enabled(),
             created_by=None,
             created_at=now,
             updated_at=now,
@@ -162,6 +164,7 @@ def ensure_personal_team(db: Session, user: User) -> tuple[Team, bool]:
         name=PERSONAL_TEAM_NAME,
         is_personal=True,
         is_default=False,
+        episode_auto_lock=False,
         created_by=user.id,
         created_at=now,
         updated_at=now,
@@ -361,6 +364,7 @@ def _build_team_summary(
         my_permissions=resolve_member_permissions(member.role, member.permissions_json),
         member_count=member_count,
         dataset_count=dataset_count,
+        episode_auto_lock=bool(team.episode_auto_lock and not team.is_personal),
         created_at=_as_utc_iso(team.created_at),
         updated_at=_as_utc_iso(team.updated_at),
     )
@@ -469,6 +473,7 @@ def create_team(db: Session, user: User, name: str) -> TeamSummary:
         name=name,
         is_personal=False,
         is_default=False,
+        episode_auto_lock=is_default_episode_auto_lock_enabled(),
         created_by=user.id,
         created_at=now,
         updated_at=now,
@@ -496,6 +501,29 @@ def update_team(db: Session, auth_ctx: AuthorizedTeamContext, name: str) -> Team
     auth_ctx.team.name = name
     auth_ctx.team.updated_at = datetime.now(UTC)
     db.flush()
+    member_counts, dataset_counts = _load_team_counts(db, [auth_ctx.team.id])
+    return _build_team_summary(
+        auth_ctx.team,
+        auth_ctx.member,
+        member_count=member_counts.get(auth_ctx.team.id, 0),
+        dataset_count=dataset_counts.get(auth_ctx.team.id, 0),
+    )
+
+
+def update_team_settings(
+    db: Session,
+    auth_ctx: AuthorizedTeamContext,
+    *,
+    episode_auto_lock: bool,
+) -> TeamSummary:
+    """Toggle collaboration settings (such as ``episode_auto_lock``) for a shared team."""
+    if auth_ctx.team.is_personal:
+        raise TeamValidationError("Auto episode lock is not available for Personal teams.")
+
+    auth_ctx.team.episode_auto_lock = bool(episode_auto_lock)
+    auth_ctx.team.updated_at = datetime.now(UTC)
+    db.flush()
+    clear_team_locks(db, team_id=auth_ctx.team.id, episode_auto_lock=bool(episode_auto_lock))
     member_counts, dataset_counts = _load_team_counts(db, [auth_ctx.team.id])
     return _build_team_summary(
         auth_ctx.team,
