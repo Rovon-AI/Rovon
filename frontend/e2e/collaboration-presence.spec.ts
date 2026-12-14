@@ -73,6 +73,7 @@ test.describe("Collaboration presence, team auto-lock, and conflict resolution",
     await expect(page.getByText("Episode #1")).toBeVisible();
 
     // Edit task and verify Updated by displays in Inspector Overview.
+    await page.getByRole("button", { name: "Toggle right panel" }).click();
     await page.getByRole("tab", { name: "Edit" }).click();
     const taskInput = page.getByPlaceholder("Enter task instruction...");
     await taskInput.fill("Updated shared task text");
@@ -101,6 +102,7 @@ test.describe("Collaboration presence, team auto-lock, and conflict resolution",
     });
 
     await page.goto("/datasets/ds-shared");
+    await page.getByRole("button", { name: "Toggle right panel" }).click();
     await expect(page.getByText(/Bob Viewer \(@bob01\) が編集中/)).toBeVisible();
     await page.getByRole("button", { name: "強制解除" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "強制解除" }).click();
@@ -122,6 +124,7 @@ test.describe("Collaboration presence, team auto-lock, and conflict resolution",
     });
 
     await page.goto("/datasets/ds-shared");
+    await page.getByRole("button", { name: "Toggle right panel" }).click();
     await page.getByRole("tab", { name: "Edit" }).click();
     const taskInput = page.getByPlaceholder("Enter task instruction...");
     await taskInput.fill("My local conflicting task");

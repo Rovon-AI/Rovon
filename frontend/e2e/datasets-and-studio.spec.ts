@@ -31,6 +31,7 @@ test("searches and sorts /datasets, opens studio, edits episode task, and undoes
   await expect(page.getByText("Pick up the red cube").first()).toBeVisible();
 
   // Edit episode task text in the Inspector Edit tab.
+  await page.getByRole("button", { name: "Toggle right panel" }).click();
   await page.getByRole("tab", { name: "Edit" }).click();
   const taskInput = page.getByPlaceholder("Enter task instruction...");
   await expect(taskInput).toHaveValue("Pick up the red cube");

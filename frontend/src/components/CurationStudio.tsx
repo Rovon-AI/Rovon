@@ -273,7 +273,7 @@ export function CurationStudio({
   );
 
   const [showLeftPane, setShowLeftPane] = useState<boolean>(true);
-  const [showRightPane, setShowRightPane] = useState<boolean>(true);
+  const [showRightPane, setShowRightPane] = useState<boolean>(false);
   const [mobileDrawer, setMobileDrawer] = useState<MobileDrawer>("none");
 
   const [activeClipIndex, setActiveClipIndex] = useState<number>(0);

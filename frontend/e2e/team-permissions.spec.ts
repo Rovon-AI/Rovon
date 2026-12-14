@@ -61,6 +61,7 @@ test("adds member, updates granular permission in drawer, and enforces read-only
   await page.goto("/datasets/ds-shared");
   await expect(page.getByText("shared_lab_eval")).toBeVisible();
   await expect(page.getByText("閲覧専用").first()).toBeVisible();
+  await page.getByRole("button", { name: "Toggle right panel" }).click();
   await page.getByRole("tab", { name: "Edit" }).click();
   await expect(
     page.getByText("Read-only permission: curation edits are disabled for your role."),
