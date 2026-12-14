@@ -1,5 +1,4 @@
-import { HardDrive, LogOut, MonitorSmartphone, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { LogOut, MonitorSmartphone } from "lucide-react";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
 import { Button } from "@/components/ui/button";
 import { useLocale } from "@/lib/i18n";
@@ -104,95 +103,6 @@ export function SettingsSessionsSection({
         <UnimplementedBadge compact />
         <span>{s.unimplementedNotice}</span>
       </div>
-    </div>
-  );
-}
-
-export function SettingsStorageSection() {
-  const { messages } = useLocale();
-  const st = messages.settings.storage;
-  const [cacheNotice, setCacheNotice] = useState("");
-
-  return (
-    <div className="space-y-6">
-      <div className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-            {st.title}
-          </h2>
-          <UnimplementedBadge />
-        </div>
-        <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{st.description}</p>
-      </div>
-
-      {/* Dataset volume summary */}
-      <div className="rounded border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <HardDrive className="mt-0.5 h-5 w-5 text-[#0a4c95] dark:text-blue-400" strokeWidth={1.75} />
-            <div>
-              <h3 className="text-base font-bold text-neutral-950 dark:text-neutral-100">
-                {st.volumeTitle}
-              </h3>
-              <p className="mt-0.5 font-mono text-xs text-neutral-600 dark:text-neutral-400">
-                ROVON_DATASETS_DIR (data/datasets/&lt;team_id&gt;/&lt;dataset_id&gt;)
-              </p>
-            </div>
-          </div>
-          <UnimplementedBadge />
-        </div>
-
-        <div className="mt-4 grid grid-cols-1 gap-4 border-t border-neutral-200 pt-4 sm:grid-cols-3 dark:border-neutral-800">
-          <div>
-            <div className="text-xs font-semibold text-neutral-500 uppercase dark:text-neutral-400">
-              {st.freeSpace}
-            </div>
-            <div className="mt-1 font-mono text-lg font-bold text-neutral-950 tabular-nums dark:text-neutral-100">—</div>
-          </div>
-          <div>
-            <div className="text-xs font-semibold text-neutral-500 uppercase dark:text-neutral-400">
-              {st.spriteCache}
-            </div>
-            <div className="mt-1 font-mono text-lg font-bold text-neutral-950 tabular-nums dark:text-neutral-100">—</div>
-          </div>
-          <div>
-            <div className="text-xs font-semibold text-neutral-500 uppercase dark:text-neutral-400">
-              {st.telemetryCache}
-            </div>
-            <div className="mt-1 font-mono text-lg font-bold text-neutral-950 tabular-nums dark:text-neutral-100">—</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Clear cache action */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="min-w-0 flex-1">
-          <h3 className="text-base font-bold text-neutral-950 dark:text-neutral-100">
-            {st.clearCacheTitle}
-          </h3>
-          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            {st.clearCacheDesc}
-          </p>
-        </div>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => setCacheNotice(st.clearCacheNotice)}
-          className="h-9 gap-1.5 rounded border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-900 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:hover:bg-neutral-800"
-        >
-          <Trash2 className="h-4 w-4 text-neutral-600 dark:text-neutral-400" strokeWidth={1.75} />
-          <span>{st.clearCacheButton}</span>
-          <UnimplementedBadge compact />
-        </Button>
-      </div>
-
-      {cacheNotice && (
-        <div className="rounded border border-neutral-300 bg-neutral-50 px-4 py-3 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
-          {cacheNotice}
-        </div>
-      )}
     </div>
   );
 }
