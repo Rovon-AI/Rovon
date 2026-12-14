@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .auth_router import auth_router, user_router
 from .database import dispose_engine, init_db, load_env
 from .export_jobs import export_job_manager
+from .presence_router import presence_router
 from .realtime import dataset_event_hub
 from .routers import router
 from .scanner import scan_datasets
@@ -107,6 +108,7 @@ def create_app() -> FastAPI:
     application.include_router(user_router)
     application.include_router(team_router)
     application.include_router(storage_router)
+    application.include_router(presence_router)
     application.include_router(router)
 
     @application.middleware("http")

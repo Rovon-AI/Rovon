@@ -113,6 +113,13 @@ export interface DatasetSummary {
   updated_at: string;
 }
 
+export interface EpisodeEditorSummary {
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+}
+
 export interface EpisodeSummary {
   id: string;
   dataset_id: string;
@@ -131,6 +138,8 @@ export interface EpisodeSummary {
   is_edited: boolean;
   preview_source_episode_index?: number | null;
   preview_start_frame?: number;
+  updated_at?: string | null;
+  updated_by_user?: EpisodeEditorSummary | null;
 }
 
 export type CuratedEpisodeSummary = EpisodeSummary;
@@ -164,6 +173,8 @@ export interface EpisodeDetail {
   parquet_columns: ParquetColumnInfo[];
   preview_rows: ParquetPreviewRow[];
   history: EditHistoryState;
+  updated_at?: string | null;
+  updated_by_user?: EpisodeEditorSummary | null;
 }
 
 export type CuratedEpisodeDetail = EpisodeDetail;
@@ -334,6 +345,71 @@ export interface DatasetMutationEvent {
   timestamp: string;
 }
 
+export interface DatasetPresenceEvent {
+  type: "presence_changed";
+  dataset_id: string;
+  actor_id: string | null;
+  episode_id: string | null;
+  reason: string;
+  timestamp: string;
+}
+
+export interface TeamSettingsChangedEvent {
+  type: "team_settings_changed";
+  dataset_id: string;
+  team_id: string;
+  episode_auto_lock: boolean;
+  timestamp: string;
+}
+
+export type PresenceMode = "editing" | "viewing";
+
+export interface PresenceParticipant {
+  actor_id: string;
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+  dataset_id: string;
+  episode_id: string | null;
+  episode_index: number | null;
+  can_edit: boolean;
+  mode: PresenceMode;
+  has_lock: boolean;
+  acquired_at: string;
+  last_heartbeat_at: string;
+  expires_at: string;
+}
+
+export interface DatasetPresenceResponse {
+  dataset_id: string;
+  episode_auto_lock: boolean;
+  lease_ttl_s: number;
+  participants: PresenceParticipant[];
+}
+
+export interface PresenceUpdateResponse extends DatasetPresenceResponse {
+  self_presence: PresenceParticipant | null;
+  lock_denied_by: PresenceParticipant | null;
+}
+
+export interface DatasetActiveUsersSummary {
+  dataset_id: string;
+  participants: PresenceParticipant[];
+}
+
+export interface TeamPresenceResponse {
+  team_id: string;
+  datasets: DatasetActiveUsersSummary[];
+}
+
+export interface EpisodeLockedDetail {
+  code: "episode_locked";
+  message: string;
+  episode_id: string;
+  locked_by: PresenceParticipant;
+}
+
 export interface ExportJobStatus {
   job_id: string;
   dataset_id: string;
@@ -442,6 +518,7 @@ export interface TeamSummary {
   my_permissions: TeamPermissions;
   member_count: number;
   dataset_count: number;
+  episode_auto_lock?: boolean;
   created_at: string;
   updated_at: string;
 }

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from .database import CuratedEpisode, Dataset, EditOperation, Episode, session_scope
 from .models import EditHistoryState, EditMutationResult, EpisodeStatusResult
 from .order_key import key_between
+from .presence import assert_episodes_not_locked_by_other, transfer_actor_lock_to_episode
 from .realtime import emit_dataset_event_in_tx
 
 MAX_HISTORY_GENERATIONS = 30
@@ -46,6 +47,21 @@ def normalize_actor_id(actor_id: str | None) -> str:
     if not cleaned:
         return DEFAULT_ACTOR_ID
     return cleaned[:MAX_ACTOR_ID_LENGTH]
+
+
+def _resolve_editor_user_id(
+    actor_id: str,
+    explicit_user_id: uuid.UUID | None,
+) -> uuid.UUID | None:
+    if explicit_user_id is not None:
+        return explicit_user_id
+    prefix = actor_id.split(":", 1)[0].strip()
+    if not prefix:
+        return None
+    try:
+        return uuid.UUID(prefix)
+    except ValueError:
+        return None
 
 
 def compute_total_frames(clips: Sequence[dict[str, Any]]) -> int:
@@ -302,6 +318,7 @@ def _insert_episode_after(
     clips: list[dict[str, Any]],
     is_deleted: bool,
     updated_at: datetime,
+    updated_by: uuid.UUID | None = None,
 ) -> CuratedEpisode:
     """Insert a new curated episode right after ``anchor_sort_key`` with O(1) retry on collision."""
     frame_count = compute_total_frames(clips)
@@ -325,6 +342,7 @@ def _insert_episode_after(
             task_text=task_text,
             clips=clips,
             is_deleted=is_deleted,
+            updated_by=updated_by,
             updated_at=updated_at,
         )
         try:
@@ -346,12 +364,20 @@ def trim_episode(
     end_frame: int,
     expected_version: int | None = None,
     actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Trim a curated episode to inclusive logical frame bounds ``[start_frame, end_frame]``."""
     actor = normalize_actor_id(actor_id)
+    resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        assert_episodes_not_locked_by_other(
+            db,
+            dataset_id=ce.dataset_id,
+            episode_ids=[ce.id],
+            actor_id=actor,
+        )
         _assert_expected_version(ce, expected_version)
         before_row = _serialize_curated_row(ce)
 
@@ -359,6 +385,7 @@ def trim_episode(
         ce.clips = new_clips
         ce.frame_count = compute_total_frames(new_clips)
         ce.version = int(ce.version) + 1
+        ce.updated_by = resolved_editor_id
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
@@ -396,12 +423,20 @@ def reset_episode_trim(
     episode_id: str,
     expected_version: int | None = None,
     actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Restore every clip inside a curated episode to its full source episode length."""
     actor = normalize_actor_id(actor_id)
+    resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        assert_episodes_not_locked_by_other(
+            db,
+            dataset_id=ce.dataset_id,
+            episode_ids=[ce.id],
+            actor_id=actor,
+        )
         _assert_expected_version(ce, expected_version)
         before_row = _serialize_curated_row(ce)
 
@@ -427,6 +462,7 @@ def reset_episode_trim(
         ce.clips = reset_clips
         ce.frame_count = compute_total_frames(reset_clips)
         ce.version = int(ce.version) + 1
+        ce.updated_by = resolved_editor_id
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
@@ -465,6 +501,7 @@ def update_episode_task(
     task_text: str,
     expected_version: int | None = None,
     actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Update the editable task instruction text on a curated episode."""
@@ -473,13 +510,21 @@ def update_episode_task(
         raise EditValidationError("Task description cannot be empty.")
 
     actor = normalize_actor_id(actor_id)
+    resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        assert_episodes_not_locked_by_other(
+            db,
+            dataset_id=ce.dataset_id,
+            episode_ids=[ce.id],
+            actor_id=actor,
+        )
         _assert_expected_version(ce, expected_version)
         before_row = _serialize_curated_row(ce)
 
         ce.task_text = cleaned
         ce.version = int(ce.version) + 1
+        ce.updated_by = resolved_editor_id
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
@@ -518,12 +563,20 @@ def split_episode(
     split_at_frame: int,
     expected_version: int | None = None,
     actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Split a curated episode into ``[0, split_at_frame - 1]`` and ``[split_at_frame, end]`` in O(1)."""
     actor = normalize_actor_id(actor_id)
+    resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        assert_episodes_not_locked_by_other(
+            db,
+            dataset_id=ce.dataset_id,
+            episode_ids=[ce.id],
+            actor_id=actor,
+        )
         _assert_expected_version(ce, expected_version)
         total_frames = compute_total_frames(ce.clips)
         if split_at_frame < 1 or split_at_frame >= total_frames:
@@ -539,6 +592,7 @@ def split_episode(
         ce.clips = first_clips
         ce.frame_count = compute_total_frames(first_clips)
         ce.version = int(ce.version) + 1
+        ce.updated_by = resolved_editor_id
         ce.updated_at = now_dt
         db.flush()
 
@@ -550,6 +604,14 @@ def split_episode(
             clips=second_clips,
             is_deleted=ce.is_deleted,
             updated_at=now_dt,
+            updated_by=resolved_editor_id,
+        )
+        transfer_actor_lock_to_episode(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor,
+            from_episode_id=ce.id,
+            to_episode_id=second_ep.id,
         )
 
         affected_ids = [str(ce.id), str(second_ep.id)]
@@ -588,6 +650,7 @@ def merge_episodes(
     episode_ids: Sequence[str],
     expected_versions: Mapping[str, int] | None = None,
     actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Concatenate 2+ curated episodes into the first episode in the specified order."""
@@ -612,6 +675,7 @@ def merge_episodes(
             normalized_expected[str(parse_curated_id(raw_key))] = int(ver)
 
     actor = normalize_actor_id(actor_id)
+    resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
         if db.get(Dataset, dataset_id) is None:
             raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
@@ -632,6 +696,13 @@ def merge_episodes(
         if len(rows_by_id) != len(unique_check):
             raise EditNotFoundError("One or more episodes were not found in this dataset.")
 
+        assert_episodes_not_locked_by_other(
+            db,
+            dataset_id=dataset_id,
+            episode_ids=unique_check,
+            actor_id=actor,
+        )
+
         ordered_targets = [rows_by_id[ep_uuid] for ep_uuid in unique_check]
         if normalized_expected is not None:
             for target in ordered_targets:
@@ -648,6 +719,7 @@ def merge_episodes(
         primary.frame_count = compute_total_frames(merged_clips)
         primary.version = int(primary.version) + 1
         primary.is_deleted = False
+        primary.updated_by = resolved_editor_id
         primary.updated_at = datetime.now(UTC)
 
         remove_ids = [target.id for target in ordered_targets[1:]]
@@ -690,12 +762,20 @@ def reorder_episode_clips(
     clip_indices: Sequence[int],
     expected_version: int | None = None,
     actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Reorder clips inside a multi-clip curated episode according to ``clip_indices``."""
     actor = normalize_actor_id(actor_id)
+    resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        assert_episodes_not_locked_by_other(
+            db,
+            dataset_id=ce.dataset_id,
+            episode_ids=[ce.id],
+            actor_id=actor,
+        )
         _assert_expected_version(ce, expected_version)
         clip_count = len(ce.clips)
         if clip_count < 2:
@@ -710,6 +790,7 @@ def reorder_episode_clips(
         ce.clips = reordered
         ce.frame_count = compute_total_frames(reordered)
         ce.version = int(ce.version) + 1
+        ce.updated_by = resolved_editor_id
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
@@ -748,12 +829,20 @@ def unmerge_clip(
     clip_index: int,
     expected_version: int | None = None,
     actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Extract one clip from a merged episode into an independent curated episode in O(1)."""
     actor = normalize_actor_id(actor_id)
+    resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        assert_episodes_not_locked_by_other(
+            db,
+            dataset_id=ce.dataset_id,
+            episode_ids=[ce.id],
+            actor_id=actor,
+        )
         _assert_expected_version(ce, expected_version)
         clip_count = len(ce.clips)
         if clip_count < 2:
@@ -769,6 +858,7 @@ def unmerge_clip(
         ce.clips = clips_copy
         ce.frame_count = compute_total_frames(clips_copy)
         ce.version = int(ce.version) + 1
+        ce.updated_by = resolved_editor_id
         ce.updated_at = now_dt
         db.flush()
 
@@ -780,6 +870,7 @@ def unmerge_clip(
             clips=[extracted_clip],
             is_deleted=ce.is_deleted,
             updated_at=now_dt,
+            updated_by=resolved_editor_id,
         )
 
         affected_ids = [str(ce.id), str(new_ep.id)]
@@ -817,17 +908,26 @@ def set_curated_episode_deleted(
     is_deleted: bool,
     expected_version: int | None = None,
     actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
     session: Session | None = None,
 ) -> EpisodeStatusResult:
     """Toggle logical ``is_deleted`` on a curated episode and record per-actor history."""
     actor = normalize_actor_id(actor_id)
+    resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
         ce = _get_curated_episode_for_update(db, episode_id)
+        assert_episodes_not_locked_by_other(
+            db,
+            dataset_id=ce.dataset_id,
+            episode_ids=[ce.id],
+            actor_id=actor,
+        )
         _assert_expected_version(ce, expected_version)
         before_row = _serialize_curated_row(ce)
 
         ce.is_deleted = is_deleted
         ce.version = int(ce.version) + 1
+        ce.updated_by = resolved_editor_id
         ce.updated_at = datetime.now(UTC)
         db.flush()
 
@@ -870,6 +970,7 @@ def _apply_row_diff(
     expected_rows: Sequence[dict[str, Any]],
     target_rows: Sequence[dict[str, Any]],
     action_verb: str,
+    editor_user_id: uuid.UUID | None = None,
 ) -> list[str]:
     """Verify preconditions on affected rows and apply an O(1) differential Undo/Redo transition."""
     expected_by_id: dict[uuid.UUID, dict[str, Any]] = {
@@ -945,6 +1046,7 @@ def _apply_row_diff(
         current.frame_count = compute_total_frames(clips_copy)
         current.version = int(current.version) + 1
         current.is_deleted = bool(target["is_deleted"])
+        current.updated_by = editor_user_id
         current.updated_at = now_dt
 
     for ep_id in insert_ids:
@@ -960,6 +1062,7 @@ def _apply_row_diff(
                 task_text=target["task_text"],
                 clips=clips_copy,
                 is_deleted=bool(target["is_deleted"]),
+                updated_by=editor_user_id,
                 updated_at=now_dt,
             )
         )
@@ -973,10 +1076,12 @@ def _step_history(
     direction: int,
     preferred_episode_id: str | None = None,
     actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Undo (``direction < 0``) or Redo (``direction > 0``) the latest operation for ``actor_id``."""
     actor = normalize_actor_id(actor_id)
+    resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
         if db.get(Dataset, dataset_id) is None:
             raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
@@ -997,12 +1102,22 @@ def _step_history(
             )
             if op is None:
                 raise EditValidationError("Nothing to undo.")
+            lock_targets = [
+                str(row["id"]) for row in (*list(op.before_rows), *list(op.after_rows)) if row.get("id")
+            ]
+            assert_episodes_not_locked_by_other(
+                db,
+                dataset_id=dataset_id,
+                episode_ids=lock_targets,
+                actor_id=actor,
+            )
             restored_ids = _apply_row_diff(
                 db,
                 dataset_id,
                 expected_rows=list(op.after_rows),
                 target_rows=list(op.before_rows),
                 action_verb="undo",
+                editor_user_id=resolved_editor_id,
             )
             op.status = OP_STATUS_UNDONE
             verb = "Undo"
@@ -1020,12 +1135,22 @@ def _step_history(
             )
             if op is None:
                 raise EditValidationError("Nothing to redo.")
+            lock_targets = [
+                str(row["id"]) for row in (*list(op.before_rows), *list(op.after_rows)) if row.get("id")
+            ]
+            assert_episodes_not_locked_by_other(
+                db,
+                dataset_id=dataset_id,
+                episode_ids=lock_targets,
+                actor_id=actor,
+            )
             restored_ids = _apply_row_diff(
                 db,
                 dataset_id,
                 expected_rows=list(op.before_rows),
                 target_rows=list(op.after_rows),
                 action_verb="redo",
+                editor_user_id=resolved_editor_id,
             )
             op.status = OP_STATUS_APPLIED
             verb = "Redo"
@@ -1083,6 +1208,7 @@ def undo_edit(
     dataset_id: str,
     preferred_episode_id: str | None = None,
     actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Revert ``actor_id``'s most recent curation operation in ``dataset_id``."""
@@ -1091,6 +1217,7 @@ def undo_edit(
         direction=-1,
         preferred_episode_id=preferred_episode_id,
         actor_id=actor_id,
+        editor_user_id=editor_user_id,
         session=session,
     )
 
@@ -1099,6 +1226,7 @@ def redo_edit(
     dataset_id: str,
     preferred_episode_id: str | None = None,
     actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
     """Re-apply ``actor_id``'s next undone curation operation in ``dataset_id``."""
@@ -1107,5 +1235,55 @@ def redo_edit(
         direction=1,
         preferred_episode_id=preferred_episode_id,
         actor_id=actor_id,
+        editor_user_id=editor_user_id,
         session=session,
     )
+
+
+def skip_history_conflict(
+    dataset_id: str,
+    direction: str,
+    actor_id: str | None = None,
+    session: Session | None = None,
+) -> EditHistoryState:
+    """Remove the top conflicting Undo or Redo operation for ``(dataset_id, actor_id)``."""
+    actor = normalize_actor_id(actor_id)
+    with session_scope(session) as db:
+        if db.get(Dataset, dataset_id) is None:
+            raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
+
+        _acquire_actor_history_lock(db, dataset_id, actor)
+        if direction == "undo":
+            op = db.scalar(
+                select(EditOperation)
+                .where(
+                    EditOperation.dataset_id == dataset_id,
+                    EditOperation.actor_id == actor,
+                    EditOperation.status == OP_STATUS_APPLIED,
+                )
+                .order_by(EditOperation.actor_seq.desc())
+                .limit(1)
+                .with_for_update()
+            )
+            if op is None:
+                raise EditValidationError("Nothing to undo.")
+        elif direction == "redo":
+            op = db.scalar(
+                select(EditOperation)
+                .where(
+                    EditOperation.dataset_id == dataset_id,
+                    EditOperation.actor_id == actor,
+                    EditOperation.status == OP_STATUS_UNDONE,
+                )
+                .order_by(EditOperation.actor_seq.asc())
+                .limit(1)
+                .with_for_update()
+            )
+            if op is None:
+                raise EditValidationError("Nothing to redo.")
+        else:
+            raise EditValidationError("direction must be 'undo' or 'redo'.")
+
+        db.delete(op)
+        db.flush()
+        return _build_actor_history_state(db, dataset_id, actor)
