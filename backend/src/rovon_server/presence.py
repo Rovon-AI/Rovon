@@ -1,13 +1,11 @@
-"""Real-time dataset presence tracking and optional lease-based episode locks."""
+"""Real-time dataset presence tracking and lease-based episode lock coordination."""
 
 from __future__ import annotations
 
-import os
 import uuid
-from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .database import CuratedEpisode, Dataset, EpisodePresence, Team, User
@@ -19,136 +17,23 @@ from .models import (
     PresenceUpdateResponse,
     TeamPresenceResponse,
 )
-from .profile import build_avatar_url
-from .realtime import emit_presence_event_in_tx, emit_team_settings_event_in_tx
-
-PRESENCE_LEASE_TTL_S = 45
-ENV_DEFAULT_EPISODE_AUTO_LOCK = "ROVON_DEFAULT_EPISODE_AUTO_LOCK"
-PRESENCE_MODE_EDITING: PresenceMode = "editing"
-PRESENCE_MODE_VIEWING: PresenceMode = "viewing"
-
-
-class EpisodeLockedError(RuntimeError):
-    """Raised when an operation targets an episode currently locked by another editor."""
-
-    def __init__(self, episode_id: str, locked_by: PresenceParticipant, message: str) -> None:
-        super().__init__(message)
-        self.episode_id = episode_id
-        self.locked_by = locked_by
-        self.message = message
-
-
-def is_default_episode_auto_lock_enabled() -> bool:
-    """Return True when ``ROVON_DEFAULT_EPISODE_AUTO_LOCK`` is explicitly enabled."""
-    raw = os.getenv(ENV_DEFAULT_EPISODE_AUTO_LOCK)
-    if raw is None or not raw.strip():
-        return False
-    return raw.strip().lower() in ("1", "true", "yes", "on")
-
-
-def _as_utc_iso(dt: datetime) -> str:
-    utc_dt = dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
-    return utc_dt.isoformat()
-
-
-def _parse_episode_uuid(raw_id: str | uuid.UUID | None) -> uuid.UUID | None:
-    if raw_id is None:
-        return None
-    if isinstance(raw_id, uuid.UUID):
-        return raw_id
-    cleaned = str(raw_id).strip()
-    if not cleaned:
-        return None
-    try:
-        return uuid.UUID(cleaned)
-    except ValueError:
-        return None
-
-
-def prune_expired_presence(
-    db: Session,
-    *,
-    dataset_id: str | None = None,
-    episode_ids: Sequence[uuid.UUID] | None = None,
-    now: datetime | None = None,
-) -> int:
-    """Delete expired presence lease rows and return the number removed."""
-    cutoff = now or datetime.now(UTC)
-    stmt = delete(EpisodePresence).where(EpisodePresence.expires_at <= cutoff)
-    if dataset_id is not None:
-        stmt = stmt.where(EpisodePresence.dataset_id == dataset_id)
-    if episode_ids:
-        stmt = stmt.where(EpisodePresence.episode_id.in_(list(episode_ids)))
-    result = db.execute(stmt)
-    return int(result.rowcount or 0)
-
-
-def _load_episode_indices(
-    db: Session,
-    dataset_ids: Sequence[str],
-    episode_ids: Sequence[uuid.UUID],
-) -> dict[uuid.UUID, int]:
-    """Resolve 0-based ordinal indices for active curated episodes using window functions."""
-    unique_ds = sorted({ds for ds in dataset_ids if ds})
-    unique_eps = list({ep for ep in episode_ids if ep is not None})
-    if not unique_ds or not unique_eps:
-        return {}
-
-    ranked = (
-        select(
-            CuratedEpisode.id.label("id"),
-            (
-                func.row_number().over(
-                    partition_by=CuratedEpisode.dataset_id,
-                    order_by=CuratedEpisode.sort_key.asc(),
-                )
-                - 1
-            ).label("ordinal_index"),
-        )
-        .where(CuratedEpisode.dataset_id.in_(unique_ds))
-        .subquery()
-    )
-    rows = db.execute(
-        select(ranked.c.id, ranked.c.ordinal_index).where(ranked.c.id.in_(unique_eps))
-    ).all()
-    return {ep_id: int(idx) for ep_id, idx in rows}
-
-
-def _to_participant(
-    row: EpisodePresence,
-    user: User,
-    episode_index_map: dict[uuid.UUID, int],
-) -> PresenceParticipant:
-    mode_val: PresenceMode = (
-        PRESENCE_MODE_EDITING if row.mode == PRESENCE_MODE_EDITING else PRESENCE_MODE_VIEWING
-    )
-    ep_id_str = str(row.episode_id) if row.episode_id is not None else None
-    ep_idx = episode_index_map.get(row.episode_id) if row.episode_id is not None else None
-    return PresenceParticipant(
-        actor_id=row.actor_id,
-        user_id=str(user.id),
-        username=user.username,
-        display_name=user.display_name,
-        avatar_url=build_avatar_url(user.id, user.avatar_version),
-        dataset_id=row.dataset_id,
-        episode_id=ep_id_str,
-        episode_index=ep_idx,
-        can_edit=bool(row.can_edit),
-        mode=mode_val,
-        has_lock=bool(row.has_lock),
-        acquired_at=_as_utc_iso(row.acquired_at),
-        last_heartbeat_at=_as_utc_iso(row.last_heartbeat_at),
-        expires_at=_as_utc_iso(row.expires_at),
-    )
-
-
-def _participant_sort_key(p: PresenceParticipant) -> tuple[int, int, str, str]:
-    return (
-        0 if p.has_lock else (1 if p.mode == PRESENCE_MODE_EDITING else 2),
-        p.episode_index if p.episode_index is not None else 10**9,
-        p.display_name.lower(),
-        p.actor_id,
-    )
+from .presence_locks import (
+    ENV_DEFAULT_EPISODE_AUTO_LOCK,
+    PRESENCE_LEASE_TTL_S,
+    PRESENCE_MODE_EDITING,
+    PRESENCE_MODE_VIEWING,
+    EpisodeLockedError,
+    assert_episodes_not_locked_by_other,
+    clear_team_locks,
+    is_default_episode_auto_lock_enabled,
+    load_episode_indices,
+    parse_episode_uuid,
+    participant_sort_key,
+    prune_expired_presence,
+    to_participant,
+    transfer_actor_lock_to_episode,
+)
+from .realtime import emit_presence_event_in_tx
 
 
 def list_dataset_presence(
@@ -170,9 +55,9 @@ def list_dataset_presence(
         )
     ).all()
     ep_ids = [row.episode_id for row, _ in rows if row.episode_id is not None]
-    ep_index_map = _load_episode_indices(db, [dataset_id], ep_ids)
-    participants = [_to_participant(row, usr, ep_index_map) for row, usr in rows]
-    participants.sort(key=_participant_sort_key)
+    ep_index_map = load_episode_indices(db, [dataset_id], ep_ids)
+    participants = [to_participant(row, usr, ep_index_map) for row, usr in rows]
+    participants.sort(key=participant_sort_key)
 
     auto_lock = bool(team.episode_auto_lock and not team.is_personal)
     return DatasetPresenceResponse(
@@ -199,7 +84,7 @@ def upsert_dataset_presence(
     expires_at = now + timedelta(seconds=PRESENCE_LEASE_TTL_S)
     prune_expired_presence(db, dataset_id=dataset_id, now=now)
 
-    parsed_ep_uuid = _parse_episode_uuid(episode_id)
+    parsed_ep_uuid = parse_episode_uuid(episode_id)
     if parsed_ep_uuid is not None:
         target_episode = db.scalar(
             select(CuratedEpisode)
@@ -258,8 +143,8 @@ def upsert_dataset_presence(
                 else:
                     has_lock = False
                     mode = PRESENCE_MODE_VIEWING
-                    ep_idx_map = _load_episode_indices(db, [dataset_id], [parsed_ep_uuid])
-                    lock_denied_by = _to_participant(holder_presence, holder_user, ep_idx_map)
+                    ep_idx_map = load_episode_indices(db, [dataset_id], [parsed_ep_uuid])
+                    lock_denied_by = to_participant(holder_presence, holder_user, ep_idx_map)
         else:
             has_lock = False
             mode = PRESENCE_MODE_VIEWING
@@ -359,7 +244,7 @@ def force_release_episode_lock(
     acquire_for_requester: bool = False,
 ) -> DatasetPresenceResponse | None:
     """Release an active lock on ``episode_id`` (Admin/Owner only) and optionally acquire it."""
-    parsed_ep_uuid = _parse_episode_uuid(episode_id)
+    parsed_ep_uuid = parse_episode_uuid(episode_id)
     if parsed_ep_uuid is None:
         return None
     target_episode = db.scalar(
@@ -413,130 +298,6 @@ def force_release_episode_lock(
     return list_dataset_presence(db, dataset_id=dataset_id, team=team)
 
 
-def assert_episodes_not_locked_by_other(
-    db: Session,
-    *,
-    dataset_id: str,
-    episode_ids: Sequence[uuid.UUID | str],
-    actor_id: str,
-) -> None:
-    """Enforce exclusive lock checks when the dataset's team enables ``episode_auto_lock``."""
-    team = db.scalar(
-        select(Team).join(Dataset, Dataset.team_id == Team.id).where(Dataset.id == dataset_id)
-    )
-    if team is None or team.is_personal or not team.episode_auto_lock:
-        return
-
-    parsed_ids = [uid for uid in (_parse_episode_uuid(ep_id) for ep_id in episode_ids) if uid is not None]
-    if not parsed_ids:
-        return
-
-    now = datetime.now(UTC)
-    prune_expired_presence(db, dataset_id=dataset_id, episode_ids=parsed_ids, now=now)
-
-    holder_row = db.execute(
-        select(EpisodePresence, User)
-        .join(User, EpisodePresence.user_id == User.id)
-        .where(
-            EpisodePresence.dataset_id == dataset_id,
-            EpisodePresence.episode_id.in_(parsed_ids),
-            EpisodePresence.has_lock.is_(True),
-            EpisodePresence.expires_at > now,
-            EpisodePresence.actor_id != actor_id,
-        )
-        .limit(1)
-    ).first()
-    if holder_row is None:
-        return
-
-    holder_presence, holder_user = holder_row
-    ep_idx_map = _load_episode_indices(db, [dataset_id], parsed_ids)
-    participant = _to_participant(holder_presence, holder_user, ep_idx_map)
-    raise EpisodeLockedError(
-        episode_id=str(holder_presence.episode_id),
-        locked_by=participant,
-        message=(
-            f"Episode is currently locked for editing by "
-            f"{holder_user.display_name} (@{holder_user.username})."
-        ),
-    )
-
-
-def transfer_actor_lock_to_episode(
-    db: Session,
-    *,
-    dataset_id: str,
-    actor_id: str,
-    from_episode_id: uuid.UUID,
-    to_episode_id: uuid.UUID,
-) -> None:
-    """Move an actor's active lock from ``from_episode_id`` to ``to_episode_id`` (e.g. after split)."""
-    row = db.scalar(
-        select(EpisodePresence)
-        .where(
-            EpisodePresence.dataset_id == dataset_id,
-            EpisodePresence.actor_id == actor_id,
-            EpisodePresence.episode_id == from_episode_id,
-            EpisodePresence.has_lock.is_(True),
-        )
-        .with_for_update()
-    )
-    if row is None:
-        return
-    now = datetime.now(UTC)
-    row.episode_id = to_episode_id
-    row.acquired_at = now
-    row.last_heartbeat_at = now
-    row.expires_at = now + timedelta(seconds=PRESENCE_LEASE_TTL_S)
-    db.flush()
-    emit_presence_event_in_tx(
-        db,
-        dataset_id=dataset_id,
-        actor_id=actor_id,
-        episode_id=str(to_episode_id),
-        reason="lock_transferred",
-    )
-
-
-def clear_team_locks(db: Session, *, team_id: uuid.UUID, episode_auto_lock: bool) -> list[str]:
-    """Release all active episode locks across datasets in ``team_id`` and broadcast settings change."""
-    dataset_ids = list(
-        db.scalars(select(Dataset.id).where(Dataset.team_id == team_id)).all()
-    )
-    if not dataset_ids:
-        return []
-
-    if not episode_auto_lock:
-        locked_rows = list(
-            db.scalars(
-                select(EpisodePresence)
-                .where(
-                    EpisodePresence.dataset_id.in_(dataset_ids),
-                    EpisodePresence.has_lock.is_(True),
-                )
-                .with_for_update()
-            ).all()
-        )
-        for row in locked_rows:
-            row.has_lock = False
-            row.mode = PRESENCE_MODE_EDITING if row.can_edit and row.episode_id else PRESENCE_MODE_VIEWING
-        db.flush()
-
-    for ds_id in dataset_ids:
-        emit_team_settings_event_in_tx(
-            db,
-            dataset_id=ds_id,
-            team_id=team_id,
-            episode_auto_lock=episode_auto_lock,
-        )
-        emit_presence_event_in_tx(
-            db,
-            dataset_id=ds_id,
-            reason="team_settings_changed",
-        )
-    return dataset_ids
-
-
 def list_team_presence(db: Session, *, team_id: uuid.UUID) -> TeamPresenceResponse:
     """Return active presence participants grouped by dataset for a team."""
     now = datetime.now(UTC)
@@ -562,17 +323,36 @@ def list_team_presence(db: Session, *, team_id: uuid.UUID) -> TeamPresenceRespon
         )
     ).all()
     ep_ids = [row.episode_id for row, _ in rows if row.episode_id is not None]
-    ep_index_map = _load_episode_indices(db, dataset_ids, ep_ids)
+    ep_index_map = load_episode_indices(db, dataset_ids, ep_ids)
 
     grouped: dict[str, list[PresenceParticipant]] = {}
     for row, usr in rows:
-        participant = _to_participant(row, usr, ep_index_map)
+        participant = to_participant(row, usr, ep_index_map)
         grouped.setdefault(row.dataset_id, []).append(participant)
 
     summaries: list[DatasetActiveUsersSummary] = []
     for ds_id in sorted(grouped.keys()):
         participants = grouped[ds_id]
-        participants.sort(key=_participant_sort_key)
+        participants.sort(key=participant_sort_key)
         summaries.append(DatasetActiveUsersSummary(dataset_id=ds_id, participants=participants))
 
     return TeamPresenceResponse(team_id=str(team_id), datasets=summaries)
+
+
+__all__ = [
+    "ENV_DEFAULT_EPISODE_AUTO_LOCK",
+    "PRESENCE_LEASE_TTL_S",
+    "PRESENCE_MODE_EDITING",
+    "PRESENCE_MODE_VIEWING",
+    "EpisodeLockedError",
+    "assert_episodes_not_locked_by_other",
+    "clear_team_locks",
+    "force_release_episode_lock",
+    "is_default_episode_auto_lock_enabled",
+    "leave_dataset_presence",
+    "list_dataset_presence",
+    "list_team_presence",
+    "prune_expired_presence",
+    "transfer_actor_lock_to_episode",
+    "upsert_dataset_presence",
+]
