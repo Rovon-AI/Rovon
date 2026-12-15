@@ -41,7 +41,12 @@ from .models import (
     ResolvedDatasetEpisodesResponse,
 )
 from .profile import build_avatar_url
-from .telemetry_queries import _BoundedLruCache, _clips_fingerprint, _parse_axis_info
+from .telemetry_queries import (
+    _BoundedLruCache,
+    _clips_fingerprint,
+    _load_curated_episode_source_snapshot,
+    _parse_axis_info,
+)
 
 PREVIEW_ROW_LIMIT = 10
 PREVIEW_CACHE_CAPACITY = 128
@@ -432,44 +437,19 @@ def get_episode_parquet_preview(
     session: Session | None = None,
 ) -> ParquetPreviewResponse | None:
     """Return LRU-cached top Parquet preview rows on demand when viewing the Data tab."""
-    try:
-        curated_uuid = parse_curated_id(episode_id)
-    except EditNotFoundError:
-        return None
-
-    with session_scope(session) as db:
-        ce = db.scalar(
-            select(CuratedEpisode)
-            .options(joinedload(CuratedEpisode.dataset))
-            .where(CuratedEpisode.id == curated_uuid)
-        )
-        if ce is None:
-            return None
-
-        source_ids = [str(c["source_episode_id"]) for c in ce.clips]
-        source_by_id = {
-            ep.id: ep
-            for ep in db.scalars(select(Episode).where(Episode.id.in_(source_ids))).all()
-        }
-        dataset_root_path = ce.dataset.root_path
-        dataset_fps = int(ce.dataset.fps) if int(ce.dataset.fps) > 0 else 30
-        ce_id_str = str(ce.id)
-        raw_clips = list(ce.clips)
-
-    try:
-        dataset_root = resolve_dataset_root(dataset_root_path)
-    except ValueError:
+    snapshot = _load_curated_episode_source_snapshot(episode_id, session=session)
+    if snapshot is None:
         return None
 
     columns, rows = _get_cached_parquet_preview(
-        dataset_root=dataset_root,
-        episode_id=ce_id_str,
-        raw_clips=raw_clips,
-        source_by_id=source_by_id,
-        fps=dataset_fps,
+        dataset_root=snapshot.dataset_root,
+        episode_id=snapshot.episode_id,
+        raw_clips=snapshot.raw_clips,
+        source_by_id=snapshot.source_by_id,
+        fps=snapshot.fps,
     )
     return ParquetPreviewResponse(
-        episode_id=ce_id_str,
+        episode_id=snapshot.episode_id,
         parquet_columns=columns,
         preview_rows=rows,
     )

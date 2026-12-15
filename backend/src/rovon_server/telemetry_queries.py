@@ -313,11 +313,24 @@ def _load_curated_telemetry(
     )
 
 
-def get_episode_telemetry(
+@dataclass(frozen=True)
+class _CuratedEpisodeSourceSnapshot:
+    """Short-lived DB snapshot of a curated episode, its source episodes, and dataset root."""
+
+    episode_id: str
+    dataset_root: Path
+    fps: int
+    raw_clips: list[dict[str, Any]]
+    source_by_id: dict[str, Episode]
+    state_info: AxisGroupInfo | None
+    action_info: AxisGroupInfo | None
+
+
+def _load_curated_episode_source_snapshot(
     episode_id: str,
     session: Session | None = None,
-) -> EpisodeTelemetryResponse | None:
-    """Return LRU-cached ``observation.state`` / ``action`` arrays for a curated episode."""
+) -> _CuratedEpisodeSourceSnapshot | None:
+    """Fetch a curated episode, its source episodes, and validated dataset root, then close DB."""
     try:
         curated_uuid = parse_curated_id(episode_id)
     except EditNotFoundError:
@@ -350,19 +363,43 @@ def get_episode_telemetry(
     except ValueError:
         return None
 
-    cache_key = (ce_id_str, f"{dataset_root}:{_clips_fingerprint(raw_clips)}", dataset_fps)
+    return _CuratedEpisodeSourceSnapshot(
+        episode_id=ce_id_str,
+        dataset_root=dataset_root,
+        fps=dataset_fps,
+        raw_clips=raw_clips,
+        source_by_id=source_by_id,
+        state_info=state_info,
+        action_info=action_info,
+    )
+
+
+def get_episode_telemetry(
+    episode_id: str,
+    session: Session | None = None,
+) -> EpisodeTelemetryResponse | None:
+    """Return LRU-cached ``observation.state`` / ``action`` arrays for a curated episode."""
+    snapshot = _load_curated_episode_source_snapshot(episode_id, session=session)
+    if snapshot is None:
+        return None
+
+    cache_key = (
+        snapshot.episode_id,
+        f"{snapshot.dataset_root}:{_clips_fingerprint(snapshot.raw_clips)}",
+        snapshot.fps,
+    )
     cached = _telemetry_cache.get(cache_key)
     if cached is not None:
         return cached
 
     telemetry = _load_curated_telemetry(
-        dataset_root=dataset_root,
-        episode_id=ce_id_str,
-        raw_clips=raw_clips,
-        source_by_id=source_by_id,
-        fps=dataset_fps,
-        state_info=state_info,
-        action_info=action_info,
+        dataset_root=snapshot.dataset_root,
+        episode_id=snapshot.episode_id,
+        raw_clips=snapshot.raw_clips,
+        source_by_id=snapshot.source_by_id,
+        fps=snapshot.fps,
+        state_info=snapshot.state_info,
+        action_info=snapshot.action_info,
     )
     _telemetry_cache.set(cache_key, telemetry)
     return telemetry
