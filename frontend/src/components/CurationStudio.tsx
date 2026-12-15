@@ -577,6 +577,7 @@ export function CurationStudio({
     exportProgress,
     isMutating: isMutatingEpisode,
     canEdit,
+    confirmBeforeDelete: settings.confirmBeforeDelete,
     canImport,
     canExport,
     presenceByEpisode: presence.presenceByEpisode,
@@ -585,6 +586,7 @@ export function CurationStudio({
     onToggleMergeId: handleToggleMergeId,
     onClearMergeSelection: handleClearMergeSelection,
     onMergeSelected: mutations.handleMergeSelected,
+    onDeleteEpisode: mutations.handleDeleteEpisode,
     onExportZip: handleExportZip,
     onLoadMore: handleLoadMoreEpisodes,
   };

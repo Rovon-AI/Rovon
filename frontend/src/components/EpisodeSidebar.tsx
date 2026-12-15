@@ -30,12 +30,14 @@ interface EpisodeSidebarProps {
   exportProgress?: number | null;
   isMutating: boolean;
   canEdit?: boolean;
+  confirmBeforeDelete: boolean;
   canImport?: boolean;
   canExport?: boolean;
   presenceByEpisode?: Map<string, PresenceParticipant[]>;
   episodeAutoLock?: boolean;
   onSearchChange: (query: string) => void;
   onSelectEpisode: (episodeId: string) => void;
+  onDeleteEpisode: (episodeId: string) => void;
   onToggleMergeId: (episodeId: string) => void;
   onClearMergeSelection: () => void;
   onMergeSelected: () => void;
@@ -70,12 +72,14 @@ function EpisodeSidebarInner({
   exportProgress = null,
   isMutating,
   canEdit = true,
+  confirmBeforeDelete,
   canImport = true,
   canExport = true,
   presenceByEpisode,
   episodeAutoLock = false,
   onSearchChange,
   onSelectEpisode,
+  onDeleteEpisode,
   onToggleMergeId,
   onClearMergeSelection,
   onMergeSelected,
@@ -328,9 +332,11 @@ function EpisodeSidebarInner({
                       isCheckedForMerge={selectedMergeSet.has(ep.id)}
                       isMutating={isMutating}
                       canEdit={canEdit}
+                      confirmBeforeDelete={confirmBeforeDelete}
                       collaborators={presenceByEpisode?.get(ep.id)}
                       episodeAutoLock={episodeAutoLock}
                       onSelectEpisode={onSelectEpisode}
+                      onDeleteEpisode={onDeleteEpisode}
                       onToggleMergeId={onToggleMergeId}
                     />
                   </div>

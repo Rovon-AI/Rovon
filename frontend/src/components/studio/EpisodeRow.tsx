@@ -2,6 +2,7 @@ import { memo } from "react";
 import { UserAvatar } from "@/components/UserAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
+import { EpisodeDeleteButton } from "@/components/studio/EpisodeDeleteButton";
 import { formatMessage, useLocale } from "@/lib/i18n";
 import type { EpisodeSummary, PresenceParticipant } from "@/types/rovon";
 
@@ -11,9 +12,11 @@ export interface EpisodeRowProps {
   isCheckedForMerge: boolean;
   isMutating: boolean;
   canEdit: boolean;
+  confirmBeforeDelete: boolean;
   collaborators?: PresenceParticipant[];
   episodeAutoLock: boolean;
   onSelectEpisode: (episodeId: string) => void;
+  onDeleteEpisode: (episodeId: string) => void;
   onToggleMergeId: (episodeId: string) => void;
 }
 
@@ -27,9 +30,11 @@ function EpisodeRowInner({
   isCheckedForMerge,
   isMutating,
   canEdit,
+  confirmBeforeDelete,
   collaborators,
   episodeAutoLock,
   onSelectEpisode,
+  onDeleteEpisode,
   onToggleMergeId,
 }: EpisodeRowProps) {
   const { messages } = useLocale();
@@ -62,7 +67,7 @@ function EpisodeRowInner({
   return (
     <div
       onClick={() => onSelectEpisode(episode.id)}
-      className={`flex h-[56px] cursor-pointer select-none items-stretch border-b border-l-2 border-b-zinc-100 transition-colors duration-100 dark:border-b-neutral-800/80 ${rowStyle}`}
+      className={`group flex h-[56px] cursor-pointer select-none items-stretch border-b border-l-2 border-b-zinc-100 transition-colors duration-100 dark:border-b-neutral-800/80 ${rowStyle}`}
     >
       {canEdit && (
         <div
@@ -134,7 +139,7 @@ function EpisodeRowInner({
               </Badge>
             )}
           </span>
-          <span className="flex shrink-0 items-center gap-1.5">
+          <span className="flex shrink-0 items-center gap-1">
             {visibleCollabs.length > 0 && (
               <span
                 title={collabTooltip}
@@ -167,8 +172,21 @@ function EpisodeRowInner({
                 )}
               </span>
             )}
+            {canEdit && !episode.is_deleted && !lockHolder && (
+              <span
+                onClick={(event) => event.stopPropagation()}
+                className="hidden group-hover:inline-flex group-focus-within:inline-flex"
+              >
+                <EpisodeDeleteButton
+                  episodeIndex={episode.episode_index}
+                  confirmBeforeDelete={confirmBeforeDelete}
+                  disabled={isMutating}
+                  onDelete={() => onDeleteEpisode(episode.id)}
+                />
+              </span>
+            )}
             <span
-              className={`shrink-0 font-mono text-xs tabular-nums ${
+              className={`shrink-0 font-mono text-xs tabular-nums group-hover:hidden group-focus-within:hidden ${
                 isSelected
                   ? "text-blue-700 dark:text-blue-300"
                   : "text-slate-400 dark:text-neutral-500"

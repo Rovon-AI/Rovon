@@ -4,6 +4,7 @@ import { CollaborationBanners } from "@/components/inspector/CollaborationBanner
 import { EditTab } from "@/components/inspector/EditTab";
 import { OverviewTab } from "@/components/inspector/OverviewTab";
 import { Button } from "@/components/ui/button";
+import { EpisodeDeleteButton } from "@/components/studio/EpisodeDeleteButton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getClipsSignature } from "@/lib/clipPlayback";
 import type { PlaybackStore } from "@/lib/playbackStore";
@@ -81,6 +82,7 @@ function InspectorPaneInner({
   const [activeTab, setActiveTab] = useState<InspectorTab>("overview");
   const clipsSignature = episode ? getClipsSignature(episode.clips) : "";
   const liveEpisodeIndex = selectedSummary?.episode_index ?? episode?.episode_index ?? 0;
+  const isDeleted = selectedSummary?.is_deleted ?? episode?.is_deleted ?? false;
 
   return (
     <aside
@@ -106,10 +108,20 @@ function InspectorPaneInner({
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as InspectorTab)}
       >
-        <TabsList>
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="edit">Edit</TabsTrigger>
-        </TabsList>
+        <div className="flex items-center justify-between pr-3">
+          <TabsList>
+            <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="edit">Edit</TabsTrigger>
+          </TabsList>
+          {episode && !isDeleted && canEdit && !lockedByOther && (
+            <EpisodeDeleteButton
+              episodeIndex={liveEpisodeIndex}
+              confirmBeforeDelete={confirmBeforeDelete}
+              disabled={isMutating}
+              onDelete={() => onDeleteEpisode(episode.id)}
+            />
+          )}
+        </div>
 
         {isLoading ? (
           <div className="flex flex-1 items-center justify-center text-xs text-slate-500 dark:text-neutral-400">
@@ -144,8 +156,6 @@ function InspectorPaneInner({
                 clipsSignature={clipsSignature}
                 isMutating={isMutating}
                 canEdit={canEdit}
-                confirmBeforeDelete={confirmBeforeDelete}
-                onDeleteEpisode={onDeleteEpisode}
                 onRestoreEpisode={onRestoreEpisode}
               />
             </TabsContent>
