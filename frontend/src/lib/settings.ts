@@ -9,7 +9,6 @@ export type ThemeMode = "system" | "light" | "dark";
 
 export interface RovonSettings {
   showDeleted: boolean;
-  confirmBeforeDelete: boolean;
   autoPlay: boolean;
   defaultPlaybackRate: PlaybackRate;
   frameSkipStep: number;
@@ -24,7 +23,6 @@ export const SUPPORTED_FRAME_SKIP_STEPS = [5, 10, 15, 30] as const;
 
 export const DEFAULT_ROVON_SETTINGS: RovonSettings = Object.freeze({
   showDeleted: true,
-  confirmBeforeDelete: true,
   autoPlay: true,
   defaultPlaybackRate: 1,
   frameSkipStep: 10,
@@ -53,10 +51,6 @@ export function parseStoredSettings(raw: string | null): RovonSettings {
         typeof parsed.showDeleted === "boolean"
           ? parsed.showDeleted
           : DEFAULT_ROVON_SETTINGS.showDeleted,
-      confirmBeforeDelete:
-        typeof parsed.confirmBeforeDelete === "boolean"
-          ? parsed.confirmBeforeDelete
-          : DEFAULT_ROVON_SETTINGS.confirmBeforeDelete,
       autoPlay:
         typeof parsed.autoPlay === "boolean"
           ? parsed.autoPlay
@@ -186,10 +180,6 @@ export function useRovonSettings() {
     settings,
     setShowDeleted: useCallback(
       (checked: boolean) => updateSetting("showDeleted", checked),
-      [updateSetting],
-    ),
-    setConfirmBeforeDelete: useCallback(
-      (checked: boolean) => updateSetting("confirmBeforeDelete", checked),
       [updateSetting],
     ),
     setAutoPlay: useCallback(

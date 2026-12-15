@@ -587,9 +587,6 @@ export const JA_MESSAGES: AppMessages = {
       showDeletedTitle: "論理削除済みエピソードをデフォルト表示",
       showDeletedDesc:
         "オフにすると削除済みエピソードを一覧から隠し、有効なエピソードだけに集中できます。",
-      confirmDeleteTitle: "削除時の確認ダイアログを表示",
-      confirmDeleteDesc:
-        "オフにするとキーボードやボタンからワンアクションで高速に論理削除できます（Undo 可）。",
       showPresenceViewersTitle: "Viewer（閲覧専用）もプレゼンスに表示",
       showPresenceViewersDesc:
         "スタジオやデータセット一覧のアクティブメンバー表示に Viewer 権限のメンバーを含めます。",
@@ -722,8 +719,6 @@ export const JA_MESSAGES: AppMessages = {
     autoPlayDescription: "エピソードを切り替えたときに先頭から自動的に再生を開始します。",
     showDeletedLabel: "削除済みエピソードを表示",
     showDeletedDescription: "論理削除されたエピソードをサイドバーの一覧に表示します。",
-    confirmDeleteLabel: "削除前に確認ダイアログを表示",
-    confirmDeleteDescription: "エピソード削除操作の前に確認モーダルを表示します。",
     playbackRateLabel: "デフォルト再生速度",
     playbackRateDescription: "スタジオ起動時および初期再生時の基準再生速度を設定します。",
     languageLabel: "表示言語",

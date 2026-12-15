@@ -11,13 +11,19 @@ test("performs soft delete/restore, trim, split, merge, and undo inside Curation
   await page.getByRole("button", { name: "Toggle right panel" }).click();
 
   // 1) Soft delete & restore episode
-  await page.getByRole("button", { name: "Delete Episode" }).click();
-  await page.getByRole("button", { name: "Mark as Deleted" }).click();
+  const episodeZeroRow = page
+    .locator("aside button")
+    .filter({ hasText: "#00" })
+    .first()
+    .locator("xpath=..");
+  await episodeZeroRow.hover();
+  await episodeZeroRow.getByRole("button", { name: "Delete episode 0" }).click();
   await page.locator("aside button").filter({ hasText: "#00" }).first().click();
   const restoreBtn = page.getByRole("button", { name: "Restore (Undo)" });
   await expect(restoreBtn).toBeVisible();
   await restoreBtn.click();
-  await expect(page.getByRole("button", { name: "Delete Episode" })).toBeVisible();
+  await episodeZeroRow.hover();
+  await expect(episodeZeroRow.getByRole("button", { name: "Delete episode 0" })).toBeVisible();
 
   // 2) Open Edit tab -> Trim episode -> verify Trimmed badge -> Undo
   await page.getByRole("tab", { name: "Edit" }).click();
@@ -112,7 +118,6 @@ test("moves to the next active episode after deleting the selected episode", asy
   ).toBeLessThanOrEqual(1);
 
   await page.getByRole("button", { name: "Delete episode 0" }).last().click();
-  await page.getByRole("button", { name: "Mark as Deleted" }).click();
 
   await expect(page.getByText("Episode #1", { exact: true })).toBeVisible();
 });
@@ -178,9 +183,8 @@ test("bulk deletes checked episodes with auto-advance and restores all with a si
   await expect(page.getByRole("button", { name: /^(Delete \(2\)|削除 \(2\))$/ })).toBeEnabled();
   await expect(page.getByRole("button", { name: /^(Merge \(2\)|結合 \(2\))$/ })).toBeEnabled();
 
-  // Click Delete (2) and confirm in AlertDialog.
+  // Click Delete (2), then verify the single undo restores both episodes.
   await page.getByRole("button", { name: /^(Delete \(2\)|削除 \(2\))$/ }).click();
-  await page.getByRole("button", { name: /^(Mark as Deleted|削除済みにする)$/ }).click();
 
   // Both #00 and #01 are marked deleted, and selection auto-advances to #02.
   await expect(page.getByText("Episode #2", { exact: true })).toBeVisible();

@@ -72,12 +72,10 @@ export function ShortcutsPopover() {
 interface StudioSettingsPopoverProps {
   autoPlay: boolean;
   showDeleted: boolean;
-  confirmBeforeDelete: boolean;
   showPresenceViewers: boolean;
   showConflictModal: boolean;
   onToggleAutoPlay: (checked: boolean) => void;
   onToggleShowDeleted: (checked: boolean) => void;
-  onToggleConfirmBeforeDelete: (checked: boolean) => void;
   onToggleShowPresenceViewers?: (checked: boolean) => void;
   onToggleShowConflictModal?: (checked: boolean) => void;
 }
@@ -85,12 +83,10 @@ interface StudioSettingsPopoverProps {
 export function StudioSettingsPopover({
   autoPlay,
   showDeleted,
-  confirmBeforeDelete,
   showPresenceViewers,
   showConflictModal,
   onToggleAutoPlay,
   onToggleShowDeleted,
-  onToggleConfirmBeforeDelete,
   onToggleShowPresenceViewers,
   onToggleShowConflictModal,
 }: StudioSettingsPopoverProps) {
@@ -129,14 +125,6 @@ export function StudioSettingsPopover({
           <label className="flex cursor-pointer items-center justify-between gap-3 text-xs text-zinc-700 dark:text-neutral-200">
             <span>Show deleted episodes</span>
             <Switch checked={showDeleted} onCheckedChange={onToggleShowDeleted} />
-          </label>
-
-          <label className="flex cursor-pointer items-center justify-between gap-3 text-xs text-zinc-700 dark:text-neutral-200">
-            <span>Confirm before deleting</span>
-            <Switch
-              checked={confirmBeforeDelete}
-              onCheckedChange={onToggleConfirmBeforeDelete}
-            />
           </label>
 
           {onToggleShowPresenceViewers && (

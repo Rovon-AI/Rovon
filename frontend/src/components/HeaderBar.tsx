@@ -36,7 +36,6 @@ interface HeaderBarProps {
   isLeftDrawerOpen?: boolean;
   isRightDrawerOpen?: boolean;
   showDeleted: boolean;
-  confirmBeforeDelete: boolean;
   autoPlay: boolean;
   showPresenceViewers?: boolean;
   showConflictModal?: boolean;
@@ -54,7 +53,6 @@ interface HeaderBarProps {
   onToggleLeftDrawer?: () => void;
   onToggleRightDrawer?: () => void;
   onToggleShowDeleted: (checked: boolean) => void;
-  onToggleConfirmBeforeDelete: (checked: boolean) => void;
   onToggleAutoPlay: (checked: boolean) => void;
   onToggleShowPresenceViewers?: (checked: boolean) => void;
   onToggleShowConflictModal?: (checked: boolean) => void;
@@ -79,7 +77,6 @@ function HeaderBarInner({
   isLeftDrawerOpen = false,
   isRightDrawerOpen = false,
   showDeleted,
-  confirmBeforeDelete,
   autoPlay,
   showPresenceViewers = true,
   showConflictModal = true,
@@ -97,7 +94,6 @@ function HeaderBarInner({
   onToggleLeftDrawer,
   onToggleRightDrawer,
   onToggleShowDeleted,
-  onToggleConfirmBeforeDelete,
   onToggleAutoPlay,
   onToggleShowPresenceViewers,
   onToggleShowConflictModal,
@@ -262,12 +258,10 @@ function HeaderBarInner({
           <StudioSettingsPopover
             autoPlay={autoPlay}
             showDeleted={showDeleted}
-            confirmBeforeDelete={confirmBeforeDelete}
             showPresenceViewers={showPresenceViewers}
             showConflictModal={showConflictModal}
             onToggleAutoPlay={onToggleAutoPlay}
             onToggleShowDeleted={onToggleShowDeleted}
-            onToggleConfirmBeforeDelete={onToggleConfirmBeforeDelete}
             onToggleShowPresenceViewers={onToggleShowPresenceViewers}
             onToggleShowConflictModal={onToggleShowConflictModal}
           />
@@ -277,6 +271,7 @@ function HeaderBarInner({
           {onJumpToEpisode && (
             <CollaboratorsPopover
               participants={collaborators}
+              selfUserId={authSession.user.id}
               selfScopedActorId={selfScopedActorId}
               episodeAutoLock={episodeAutoLock}
               showViewers={showPresenceViewers}

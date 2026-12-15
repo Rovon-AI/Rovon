@@ -12,7 +12,6 @@ export interface EpisodeRowProps {
   isCheckedForMerge: boolean;
   isMutating: boolean;
   canEdit: boolean;
-  confirmBeforeDelete: boolean;
   collaborators?: PresenceParticipant[];
   episodeAutoLock: boolean;
   onSelectEpisode: (episodeId: string) => void;
@@ -30,7 +29,6 @@ function EpisodeRowInner({
   isCheckedForMerge,
   isMutating,
   canEdit,
-  confirmBeforeDelete,
   collaborators,
   episodeAutoLock,
   onSelectEpisode,
@@ -195,12 +193,11 @@ function EpisodeRowInner({
           {episode.task_summary}
         </span>
       </button>
-      <div className="flex h-full w-8 shrink-0 items-center justify-center">
+      <div className="flex h-full w-9 shrink-0 items-center justify-center">
         {canEdit && !episode.is_deleted && !lockHolder && (
           <span className="invisible opacity-0 transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
             <EpisodeDeleteButton
               episodeIndex={episode.episode_index}
-              confirmBeforeDelete={confirmBeforeDelete}
               disabled={isMutating}
               compact
               onDelete={() => onDeleteEpisode(episode.id)}

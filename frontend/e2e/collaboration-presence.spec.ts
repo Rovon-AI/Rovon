@@ -83,6 +83,86 @@ test.describe("Collaboration presence, team auto-lock, and conflict resolution",
     await expect(page.getByText("Alice Owner").first()).toBeVisible();
   });
 
+  test("shows responsive participant avatars and opens the full roster from overflow", async ({
+    page,
+  }) => {
+    await installMockRovonApi(page, {
+      initialPresence: [
+        makeRemoteParticipant(),
+        makeRemoteParticipant({
+          actor_id: "user-bob:second-tab",
+          episode_id: "ds-shared-ep-1",
+          episode_index: 1,
+        }),
+        makeRemoteParticipant({
+          actor_id: "user-carol:remote-tab",
+          user_id: "user-carol",
+          username: "carol02",
+          display_name: "Carol Editor",
+          episode_id: "ds-shared-ep-1",
+          episode_index: 1,
+        }),
+        makeRemoteParticipant({
+          actor_id: "user-dave:remote-tab",
+          user_id: "user-dave",
+          username: "dave03",
+          display_name: "Dave Editor",
+          episode_id: "ds-shared-ep-2",
+          episode_index: 2,
+        }),
+        makeRemoteParticipant({
+          actor_id: "user-ellen:remote-tab",
+          user_id: "user-ellen",
+          username: "ellen04",
+          display_name: "Ellen Editor",
+          episode_id: "ds-shared-ep-3",
+          episode_index: 3,
+        }),
+        makeRemoteParticipant({
+          actor_id: `${MOCK_USERS.alice01.id}:second-tab`,
+          user_id: MOCK_USERS.alice01.id,
+          username: MOCK_USERS.alice01.username,
+          display_name: MOCK_USERS.alice01.display_name,
+          episode_id: "ds-shared-ep-1",
+          episode_index: 1,
+        }),
+      ],
+    });
+
+    await page.goto("/datasets/ds-shared");
+
+    const collabTrigger = page.getByRole("button", { name: "アクティブなメンバー" });
+    const bobAvatar = collabTrigger.locator('[title="Bob Viewer"]');
+    const carolAvatar = collabTrigger.locator('[title="Carol Editor"]');
+    const daveAvatar = collabTrigger.locator('[title="Dave Editor"]');
+    const overflowIcon = collabTrigger.locator("svg.lucide-ellipsis:visible");
+
+    await expect(bobAvatar).toBeVisible();
+    await expect(bobAvatar).toHaveCount(1);
+    await expect(collabTrigger.locator('[title="Alice Owner"]')).toHaveCount(0);
+    await expect(collabTrigger).not.toContainText(/\d+\s*(名が参加中|active)/i);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(carolAvatar).toBeHidden();
+    await expect(overflowIcon).toHaveCount(1);
+
+    await page.setViewportSize({ width: 700, height: 900 });
+    await expect(carolAvatar).toBeVisible();
+    await expect(daveAvatar).toBeHidden();
+    await expect(overflowIcon).toHaveCount(1);
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(daveAvatar).toBeVisible();
+    await expect(overflowIcon).toHaveCount(1);
+
+    await collabTrigger.click();
+    await expect(page.getByText("Bob Viewer").first()).toBeVisible();
+    await expect(page.getByText("Bob Viewer")).toHaveCount(2);
+    await expect(page.getByText("Carol Editor")).toBeVisible();
+    await expect(page.getByText("Dave Editor")).toBeVisible();
+    await expect(page.getByText("Ellen Editor")).toBeVisible();
+  });
+
   test("enforces auto-lock with Admin force-release and opens 409 conflict diff modal in soft mode", async ({
     page,
   }) => {

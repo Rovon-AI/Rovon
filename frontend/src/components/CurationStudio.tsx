@@ -64,7 +64,6 @@ export function CurationStudio({
     settings,
     setAutoPlay,
     setShowDeleted,
-    setConfirmBeforeDelete,
     setShowPresenceViewers,
     setShowConflictModal,
   } = useRovonSettings();
@@ -583,7 +582,6 @@ export function CurationStudio({
     exportProgress,
     isMutating: isMutatingEpisode,
     canEdit,
-    confirmBeforeDelete: settings.confirmBeforeDelete,
     canImport,
     canExport,
     presenceByEpisode: presence.presenceByEpisode,
@@ -606,7 +604,6 @@ export function CurationStudio({
     isMutating: isMutatingEpisode,
     canEdit: canEditCurrentEpisode,
     hasBaseEditPermission: canEdit,
-    confirmBeforeDelete: settings.confirmBeforeDelete,
     lockedByOther: presence.lockedByOther,
     otherEditorsOnEpisode: presence.otherEditorsOnEpisode,
     isIdleReleased: presence.isIdleReleased,
@@ -620,7 +617,6 @@ export function CurationStudio({
     onResumeEditing: () => void presence.resumeEditing(),
     onForceReleaseLock: (epId: string) => void presence.forceReleaseLock(epId, false),
     onApplyRemoteUpdate: () => setRemoteUpdatedNotice(false),
-    onDeleteEpisode: mutations.handleDeleteEpisode,
     onRestoreEpisode: mutations.handleRestoreEpisode,
     onTrimEpisode: (epId: string, s: number, e: number) => void mutations.handleTrimEpisode(epId, s, e),
     onResetTrim: (epId: string) => void mutations.handleResetTrim(epId),
@@ -659,7 +655,6 @@ export function CurationStudio({
         isLeftDrawerOpen={mobileDrawer === "episodes"}
         isRightDrawerOpen={mobileDrawer === "inspector"}
         showDeleted={settings.showDeleted}
-        confirmBeforeDelete={settings.confirmBeforeDelete}
         autoPlay={settings.autoPlay}
         showPresenceViewers={settings.showPresenceViewers}
         showConflictModal={settings.showConflictModal}
@@ -677,7 +672,6 @@ export function CurationStudio({
         onToggleLeftDrawer={handleToggleLeftDrawer}
         onToggleRightDrawer={handleToggleRightDrawer}
         onToggleShowDeleted={setShowDeleted}
-        onToggleConfirmBeforeDelete={setConfirmBeforeDelete}
         onToggleAutoPlay={setAutoPlay}
         onToggleShowPresenceViewers={setShowPresenceViewers}
         onToggleShowConflictModal={setShowConflictModal}
