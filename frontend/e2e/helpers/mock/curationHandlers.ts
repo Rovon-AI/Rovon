@@ -429,6 +429,41 @@ export async function handleDatasetAndCurationRoutes(
     return true;
   }
 
+  const bulkDeleteMatch = /^\/api\/datasets\/([^/]+)\/episodes\/bulk-delete$/.exec(pathname);
+  if (bulkDeleteMatch && method === "POST") {
+    const datasetId = decodeURIComponent(bulkDeleteMatch[1]);
+    const epState = state.episodeStateByDataset.get(datasetId);
+    if (!epState) {
+      await fulfillJson(route, { detail: "Dataset not found." }, 404);
+      return true;
+    }
+    const body = request.postDataJSON() as { episode_ids: string[] };
+    const targetIds = body.episode_ids ?? [];
+    if (targetIds.length < 1) {
+      await fulfillJson(route, { detail: "Select at least 1 episode to delete." }, 400);
+      return true;
+    }
+    const targetSet = new Set(targetIds);
+    const label =
+      targetIds.length === 1 ? "Delete 1 Episode" : `Delete ${targetIds.length} Episodes`;
+    epState.undoStack.push({ episodes: cloneEpisodes(epState.episodes), label });
+    for (const ep of epState.episodes) {
+      if (targetSet.has(ep.id)) {
+        ep.is_deleted = true;
+        ep.version = (ep.version ?? 1) + 1;
+      }
+    }
+    const history = buildHistory(epState);
+    await fulfillJson(route, {
+      dataset_id: datasetId,
+      action_label: label,
+      affected_episode_ids: targetIds,
+      selected_episode_id: null,
+      history,
+    });
+    return true;
+  }
+
   const undoMatch = /^\/api\/datasets\/([^/]+)\/undo$/.exec(pathname);
   if (undoMatch && method === "POST") {
     const datasetId = decodeURIComponent(undoMatch[1]);

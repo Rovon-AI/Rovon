@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import {
+  bulkDeleteEpisodes,
   deleteEpisode,
   mergeEpisodes,
   redoEdit,
@@ -55,6 +56,12 @@ interface UseStudioMutationsParams {
     history?: EditHistoryState | null,
     version?: number,
   ) => void;
+  applyBulkEpisodeDeletionState: (
+    episodeIds: readonly string[],
+    deleted: boolean,
+    history?: EditHistoryState | null,
+    versionsById?: ReadonlyMap<string, number>,
+  ) => void;
   handleEditFailure: (
     err: unknown,
     fallbackMessage: string,
@@ -81,8 +88,32 @@ export function useStudioMutations({
   applyInPlaceEditResult,
   applyStructuralEditResult,
   applyEpisodeDeletionState,
+  applyBulkEpisodeDeletionState,
   handleEditFailure,
 }: UseStudioMutationsParams) {
+  const collectOrderedSelection = useCallback(
+    (minCount: number) => {
+      const orderedIds = allEpisodes
+        .filter((ep) => selectedMergeIds.includes(ep.id))
+        .map((ep) => ep.id);
+      if (orderedIds.length < minCount) return null;
+      const expectedVersions: Record<string, number> = {};
+      let hasAllVersions = true;
+      for (const id of orderedIds) {
+        const ver = getKnownEpisodeVersion(id);
+        if (ver === undefined) {
+          hasAllVersions = false;
+          break;
+        }
+        expectedVersions[id] = ver;
+      }
+      return {
+        orderedIds,
+        expectedVersions: hasAllVersions ? expectedVersions : undefined,
+      };
+    },
+    [allEpisodes, getKnownEpisodeVersion, selectedMergeIds],
+  );
   const handleTrimEpisode = useCallback(
     async (episodeId: string, startFrame: number, endFrame: number) => {
       if (isMutatingEpisode) return;
@@ -385,20 +416,8 @@ export function useStudioMutations({
 
   const handleMergeSelected = useCallback(async () => {
     if (!selectedDatasetId || selectedMergeIds.length < 2 || isMutatingEpisode) return;
-    const orderedIds = allEpisodes
-      .filter((ep) => selectedMergeIds.includes(ep.id))
-      .map((ep) => ep.id);
-    if (orderedIds.length < 2) return;
-    const expectedVersions: Record<string, number> = {};
-    let hasAllVersions = true;
-    for (const id of orderedIds) {
-      const ver = getKnownEpisodeVersion(id);
-      if (ver === undefined) {
-        hasAllVersions = false;
-        break;
-      }
-      expectedVersions[id] = ver;
-    }
+    const selection = collectOrderedSelection(2);
+    if (!selection) return;
     recordPresenceActivity();
     playbackStore.pause();
     setSelectedMergeIds([]);
@@ -407,30 +426,72 @@ export function useStudioMutations({
     try {
       const result = await mergeEpisodes(
         selectedDatasetId,
-        orderedIds,
-        hasAllVersions ? expectedVersions : undefined,
+        selection.orderedIds,
+        selection.expectedVersions,
       );
       await applyStructuralEditResult(result, { pauseAtStart: true });
     } catch (err) {
       await handleEditFailure(
         err,
         "Failed to merge episodes",
-        { kind: "merge", datasetId: selectedDatasetId, episodeIds: orderedIds },
-        orderedIds,
+        { kind: "merge", datasetId: selectedDatasetId, episodeIds: selection.orderedIds },
+        selection.orderedIds,
       );
     } finally {
       setIsMutatingEpisode(false);
     }
   }, [
-    allEpisodes,
     applyStructuralEditResult,
-    getKnownEpisodeVersion,
+    collectOrderedSelection,
     handleEditFailure,
     isMutatingEpisode,
     playbackStore,
     recordPresenceActivity,
     selectedDatasetId,
-    selectedMergeIds,
+    selectedMergeIds.length,
+    setErrorMessage,
+    setIsMutatingEpisode,
+    setSelectedMergeIds,
+  ]);
+
+  const handleBulkDeleteSelected = useCallback(async () => {
+    if (!selectedDatasetId || selectedMergeIds.length < 1 || isMutatingEpisode) return;
+    const selection = collectOrderedSelection(1);
+    if (!selection) return;
+    recordPresenceActivity();
+    if (selection.orderedIds.includes(selectedEpisodeId)) {
+      playbackStore.pause();
+    }
+    setSelectedMergeIds([]);
+    setIsMutatingEpisode(true);
+    setErrorMessage("");
+    try {
+      const result = await bulkDeleteEpisodes(
+        selectedDatasetId,
+        selection.orderedIds,
+        selection.expectedVersions,
+      );
+      applyBulkEpisodeDeletionState(result.affected_episode_ids, true, result.history);
+    } catch (err) {
+      await handleEditFailure(
+        err,
+        "Failed to delete selected episodes",
+        { kind: "bulk_delete", datasetId: selectedDatasetId, episodeIds: selection.orderedIds },
+        selection.orderedIds,
+      );
+    } finally {
+      setIsMutatingEpisode(false);
+    }
+  }, [
+    applyBulkEpisodeDeletionState,
+    collectOrderedSelection,
+    handleEditFailure,
+    isMutatingEpisode,
+    playbackStore,
+    recordPresenceActivity,
+    selectedDatasetId,
+    selectedEpisodeId,
+    selectedMergeIds.length,
     setErrorMessage,
     setIsMutatingEpisode,
     setSelectedMergeIds,
@@ -586,6 +647,7 @@ export function useStudioMutations({
     handleReorderClips,
     handleUnmergeClip,
     handleMergeSelected,
+    handleBulkDeleteSelected,
     handleUndo,
     handleRedo,
     handleDeleteEpisode,

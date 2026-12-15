@@ -404,6 +404,16 @@ export const JA_MESSAGES: AppMessages = {
       conflictOverwrite: "自分の変更で上書き",
       conflictSkipHistory: "競合した履歴をスキップ",
     },
+    bulkActions: {
+      deleteSelected: "削除 ({count})",
+      mergeSelected: "結合 ({count})",
+      clearSelection: "選択を解除",
+      bulkDeleteConfirmTitle: "{count} 件のエピソードを削除しますか？",
+      bulkDeleteConfirmDesc:
+        "これは非破壊の論理削除です。元ファイルは変更されず、1回の Undo ですべての選択エピソードをまとめて復元できます。",
+      bulkDeleteConfirmAction: "削除済みにする",
+      cancel: "キャンセル",
+    },
   },
   settings: {
     headerTitle: "個人設定",

@@ -9,7 +9,9 @@ import type {
   EpisodeDetail,
   EpisodeSummary,
 } from "@/types/rovon";
-import { getEpisodeIdAfterDeletion } from "./episodeDeleteNavigation";
+import {
+  getEpisodeIdAfterBulkDeletion,
+} from "./episodeDeleteNavigation";
 
 interface UseStudioResultAppliersParams {
   allEpisodes: EpisodeSummary[];
@@ -148,56 +150,84 @@ export function useStudioResultAppliers({
     ],
   );
 
-  const applyEpisodeDeletionState = useCallback(
+  const applyBulkEpisodeDeletionState = useCallback(
     (
-      episodeId: string,
+      episodeIds: readonly string[],
       deleted: boolean,
       history?: EditHistoryState | null,
-      version?: number,
+      versionsById?: ReadonlyMap<string, number>,
     ) => {
-      const prevSummary = allEpisodes.find((ep) => ep.id === episodeId);
-      const wasDeleted =
-        prevSummary?.is_deleted ??
-        (episodeDetailRef.current?.id === episodeId ? episodeDetailRef.current.is_deleted : undefined);
+      if (episodeIds.length === 0) return;
+      const targetSet = new Set(episodeIds);
 
-      const existing = episodeDetailCacheRef.current.get(episodeId);
-      if (existing) {
-        episodeDetailCacheRef.current.set(episodeId, {
-          ...existing,
-          is_deleted: deleted,
-          version: version ?? existing.version,
-          history: history ?? existing.history,
-        });
+      let toggledCount = 0;
+      const summaryById = new Map(allEpisodes.map((ep) => [ep.id, ep]));
+      for (const episodeId of targetSet) {
+        const prevSummary = summaryById.get(episodeId);
+        const wasDeleted =
+          prevSummary?.is_deleted ??
+          (episodeDetailRef.current?.id === episodeId
+            ? episodeDetailRef.current.is_deleted
+            : undefined);
+        if (wasDeleted !== undefined && wasDeleted !== deleted) {
+          toggledCount += 1;
+        }
+
+        const existing = episodeDetailCacheRef.current.get(episodeId);
+        if (existing) {
+          episodeDetailCacheRef.current.set(episodeId, {
+            ...existing,
+            is_deleted: deleted,
+            version:
+              versionsById?.get(episodeId) ??
+              (existing.version !== undefined ? existing.version + 1 : undefined),
+            history: history ?? existing.history,
+          });
+        }
       }
 
-      if (wasDeleted !== undefined && wasDeleted !== deleted) {
-        setActiveEpisodeCount((count) => Math.max(0, count + (deleted ? -1 : 1)));
-        setDeletedEpisodeCount((count) => Math.max(0, count + (deleted ? 1 : -1)));
+      if (toggledCount > 0) {
+        setActiveEpisodeCount((count) => Math.max(0, count + (deleted ? -toggledCount : toggledCount)));
+        setDeletedEpisodeCount((count) => Math.max(0, count + (deleted ? toggledCount : -toggledCount)));
         if (!showDeleted) {
-          setTotalMatchingCount((count) => Math.max(0, count + (deleted ? -1 : 1)));
+          setTotalMatchingCount((count) => Math.max(0, count + (deleted ? -toggledCount : toggledCount)));
         }
       }
 
       setAllEpisodes((prev) =>
         prev.map((ep) =>
-          ep.id === episodeId ? { ...ep, is_deleted: deleted, version: version ?? ep.version } : ep,
+          targetSet.has(ep.id)
+            ? {
+                ...ep,
+                is_deleted: deleted,
+                version:
+                  versionsById?.get(ep.id) ??
+                  (ep.version !== undefined ? ep.version + 1 : undefined),
+              }
+            : ep,
         ),
       );
       setEpisodeDetail((prev) => {
-        if (!prev || prev.id !== episodeId) return prev;
+        if (!prev || !targetSet.has(prev.id)) return prev;
         const updated = {
           ...prev,
           is_deleted: deleted,
-          version: version ?? prev.version,
+          version:
+            versionsById?.get(prev.id) ??
+            (prev.version !== undefined ? prev.version + 1 : undefined),
           history: history ?? prev.history,
         };
         episodeDetailRef.current = updated;
         return updated;
       });
-      if (selectedEpisodeIdRef.current === episodeId) setRemoteUpdatedNotice(false);
+      if (targetSet.has(selectedEpisodeIdRef.current)) setRemoteUpdatedNotice(false);
       if (history) setHistoryState(history);
-      if (deleted && selectedEpisodeIdRef.current === episodeId) {
-        const nextEpisodeId = getEpisodeIdAfterDeletion(allEpisodes, episodeId);
+      if (deleted && targetSet.has(selectedEpisodeIdRef.current)) {
+        const nextEpisodeId = getEpisodeIdAfterBulkDeletion(
+          allEpisodes,
+          selectedEpisodeIdRef.current,
+          targetSet,
+        );
         if (nextEpisodeId) selectEpisodeImmediate(nextEpisodeId);
       }
     },
@@ -218,9 +248,27 @@ export function useStudioResultAppliers({
     ],
   );
 
+  const applyEpisodeDeletionState = useCallback(
+    (
+      episodeId: string,
+      deleted: boolean,
+      history?: EditHistoryState | null,
+      version?: number,
+    ) => {
+      applyBulkEpisodeDeletionState(
+        [episodeId],
+        deleted,
+        history,
+        version !== undefined ? new Map([[episodeId, version]]) : undefined,
+      );
+    },
+    [applyBulkEpisodeDeletionState],
+  );
+
   return {
     applyInPlaceEditResult,
     applyStructuralEditResult,
     applyEpisodeDeletionState,
+    applyBulkEpisodeDeletionState,
   };
 }

@@ -379,6 +379,15 @@ export interface AppMessages {
       conflictOverwrite: string;
       conflictSkipHistory: string;
     };
+    bulkActions: {
+      deleteSelected: string;
+      mergeSelected: string;
+      clearSelection: string;
+      bulkDeleteConfirmTitle: string;
+      bulkDeleteConfirmDesc: string;
+      bulkDeleteConfirmAction: string;
+      cancel: string;
+    };
   };
   settings: {
     headerTitle: string;

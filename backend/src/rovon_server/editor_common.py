@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -117,6 +117,60 @@ def parse_curated_id(raw_id: str) -> uuid.UUID:
         return uuid.UUID(raw_id)
     except (ValueError, AttributeError) as exc:
         raise EditNotFoundError(f"Episode '{raw_id}' not found") from exc
+
+
+def parse_unique_curated_ids(
+    episode_ids: Sequence[str],
+    *,
+    duplicate_message: str,
+) -> list[uuid.UUID]:
+    """Parse and deduplicate curated episode UUID strings while preserving order."""
+    unique_ids: list[uuid.UUID] = []
+    seen_uuids: set[uuid.UUID] = set()
+    for raw_id in episode_ids:
+        parsed = parse_curated_id(raw_id)
+        if parsed in seen_uuids:
+            raise EditValidationError(duplicate_message)
+        seen_uuids.add(parsed)
+        unique_ids.append(parsed)
+    return unique_ids
+
+
+def normalize_expected_versions(
+    expected_versions: Mapping[str, int] | None,
+) -> dict[str, int] | None:
+    """Validate and canonicalize an episode-ID-to-version mapping."""
+    if expected_versions is None:
+        return None
+    normalized: dict[str, int] = {}
+    for raw_key, ver in expected_versions.items():
+        if int(ver) < 1:
+            raise EditValidationError("Expected version must be >= 1.")
+        normalized[str(parse_curated_id(raw_key))] = int(ver)
+    return normalized
+
+
+def _lock_dataset_episodes(
+    db: Session,
+    dataset_id: str,
+    episode_uuids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, CuratedEpisode]:
+    """Lock target ``CuratedEpisode`` rows in deterministic UUID order to prevent deadlocks."""
+    rows = list(
+        db.scalars(
+            select(CuratedEpisode)
+            .where(
+                CuratedEpisode.dataset_id == dataset_id,
+                CuratedEpisode.id.in_(episode_uuids),
+            )
+            .order_by(CuratedEpisode.id.asc())
+            .with_for_update()
+        ).all()
+    )
+    rows_by_id = {row.id: row for row in rows}
+    if len(rows_by_id) != len(episode_uuids):
+        raise EditNotFoundError("One or more episodes were not found in this dataset.")
+    return rows_by_id
 
 
 def _normalize_clips(clips: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:

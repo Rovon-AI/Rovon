@@ -397,6 +397,16 @@ export const EN_MESSAGES: AppMessages = {
       conflictOverwrite: "Overwrite with mine",
       conflictSkipHistory: "Skip conflicting step",
     },
+    bulkActions: {
+      deleteSelected: "Delete ({count})",
+      mergeSelected: "Merge ({count})",
+      clearSelection: "Clear selection",
+      bulkDeleteConfirmTitle: "Delete {count} episodes?",
+      bulkDeleteConfirmDesc:
+        "This performs a non-destructive logical deletion. Source files remain untouched and all selected episodes can be restored with a single Undo.",
+      bulkDeleteConfirmAction: "Mark as Deleted",
+      cancel: "Cancel",
+    },
   },
   settings: {
     headerTitle: "Settings",

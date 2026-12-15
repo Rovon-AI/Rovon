@@ -375,7 +375,12 @@ export function CurationStudio({
     return allEpisodesRef.current.find((ep) => ep.id === episodeId)?.version;
   }, []);
 
-  const { applyInPlaceEditResult, applyStructuralEditResult, applyEpisodeDeletionState } =
+  const {
+    applyInPlaceEditResult,
+    applyStructuralEditResult,
+    applyEpisodeDeletionState,
+    applyBulkEpisodeDeletionState,
+  } =
     useStudioResultAppliers({
       allEpisodes,
       showDeleted: settings.showDeleted,
@@ -438,6 +443,7 @@ export function CurationStudio({
     applyInPlaceEditResult,
     applyStructuralEditResult,
     applyEpisodeDeletionState,
+    applyBulkEpisodeDeletionState,
     handleEditFailure,
   });
 
@@ -586,6 +592,7 @@ export function CurationStudio({
     onToggleMergeId: handleToggleMergeId,
     onClearMergeSelection: handleClearMergeSelection,
     onMergeSelected: mutations.handleMergeSelected,
+    onBulkDeleteSelected: mutations.handleBulkDeleteSelected,
     onDeleteEpisode: mutations.handleDeleteEpisode,
     onExportZip: handleExportZip,
     onLoadMore: handleLoadMoreEpisodes,
