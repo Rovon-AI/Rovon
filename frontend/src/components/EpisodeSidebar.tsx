@@ -223,7 +223,7 @@ function EpisodeSidebarInner({
 
   return (
     <aside
-      className={`flex h-full w-full flex-col border-r border-slate-200 bg-white lg:w-64 lg:shrink-0 dark:border-neutral-800 dark:bg-neutral-900 ${className}`}
+      className={`flex h-full w-full flex-col border-r border-slate-200 bg-white lg:w-[280px] lg:shrink-0 dark:border-neutral-800 dark:bg-neutral-900 ${className}`}
     >
       {onClose && (
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200 px-3 dark:border-neutral-800">

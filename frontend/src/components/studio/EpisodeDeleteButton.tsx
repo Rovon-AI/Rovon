@@ -39,7 +39,7 @@ export function EpisodeDeleteButton({
         compact ? "h-6 w-6" : "h-7 w-7"
       }`}
     >
-      <Trash2 className="h-3.5 w-3.5" />
+      <Trash2 className={compact ? "h-5 w-5" : "h-3.5 w-3.5"} />
     </Button>
   );
 

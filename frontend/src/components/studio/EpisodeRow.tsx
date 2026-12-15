@@ -180,7 +180,7 @@ function EpisodeRowInner({
             >
               {episode.duration_s.toFixed(1)}s
             </span>
-            <span aria-hidden="true" className="h-6 w-6 shrink-0" />
+            <span aria-hidden="true" className="w-6 shrink-0" />
           </span>
         </span>
         <span
@@ -195,17 +195,19 @@ function EpisodeRowInner({
           {episode.task_summary}
         </span>
       </button>
-      {canEdit && !episode.is_deleted && !lockHolder && (
-        <span className="invisible absolute top-0 right-3 z-10 h-6 w-6 opacity-0 transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
-          <EpisodeDeleteButton
-            episodeIndex={episode.episode_index}
-            confirmBeforeDelete={confirmBeforeDelete}
-            disabled={isMutating}
-            compact
-            onDelete={() => onDeleteEpisode(episode.id)}
-          />
-        </span>
-      )}
+      <div className="flex h-full w-6 shrink-0 flex-col">
+        {canEdit && !episode.is_deleted && !lockHolder && (
+          <span className="invisible block h-6 w-6 opacity-0 transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+            <EpisodeDeleteButton
+              episodeIndex={episode.episode_index}
+              confirmBeforeDelete={confirmBeforeDelete}
+              disabled={isMutating}
+              compact
+              onDelete={() => onDeleteEpisode(episode.id)}
+            />
+          </span>
+        )}
+      </div>
     </div>
   );
 }
