@@ -388,6 +388,22 @@ export interface AppMessages {
       bulkDeleteConfirmAction: string;
       cancel: string;
     };
+    videoWorkspace: {
+      focusCameraTooltip: string;
+      returnToSplitTooltip: string;
+      soloCameraTooltip: string;
+      exitSoloTooltip: string;
+      swapWithMainTooltip: string;
+      hidePipTooltip: string;
+      restoreCameraLabel: string;
+      resetLayoutButton: string;
+      resetLayoutTooltip: string;
+      dropZoneCenter: string;
+      dropZoneLeft: string;
+      dropZoneRight: string;
+      dropZoneTop: string;
+      dropZoneBottom: string;
+    };
   };
   settings: {
     headerTitle: string;

@@ -46,4 +46,6 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
     // Media / sprite / telemetry binary warm endpoints are non-critical for smoke tests.
     await route.fulfill({ status: 404, body: "" });
   });
+
+  return state;
 }
