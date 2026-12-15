@@ -30,12 +30,14 @@ interface EpisodeSidebarProps {
   exportProgress?: number | null;
   isMutating: boolean;
   canEdit?: boolean;
+  confirmBeforeDelete: boolean;
   canImport?: boolean;
   canExport?: boolean;
   presenceByEpisode?: Map<string, PresenceParticipant[]>;
   episodeAutoLock?: boolean;
   onSearchChange: (query: string) => void;
   onSelectEpisode: (episodeId: string) => void;
+  onDeleteEpisode: (episodeId: string) => void;
   onToggleMergeId: (episodeId: string) => void;
   onClearMergeSelection: () => void;
   onMergeSelected: () => void;
@@ -70,12 +72,14 @@ function EpisodeSidebarInner({
   exportProgress = null,
   isMutating,
   canEdit = true,
+  confirmBeforeDelete,
   canImport = true,
   canExport = true,
   presenceByEpisode,
   episodeAutoLock = false,
   onSearchChange,
   onSelectEpisode,
+  onDeleteEpisode,
   onToggleMergeId,
   onClearMergeSelection,
   onMergeSelected,
@@ -219,7 +223,7 @@ function EpisodeSidebarInner({
 
   return (
     <aside
-      className={`flex h-full w-full flex-col border-r border-slate-200 bg-white lg:w-64 lg:shrink-0 dark:border-neutral-800 dark:bg-neutral-900 ${className}`}
+      className={`flex h-full w-full flex-col border-r border-slate-200 bg-white lg:w-[284px] lg:shrink-0 dark:border-neutral-800 dark:bg-neutral-900 ${className}`}
     >
       {onClose && (
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200 px-3 dark:border-neutral-800">
@@ -328,9 +332,11 @@ function EpisodeSidebarInner({
                       isCheckedForMerge={selectedMergeSet.has(ep.id)}
                       isMutating={isMutating}
                       canEdit={canEdit}
+                      confirmBeforeDelete={confirmBeforeDelete}
                       collaborators={presenceByEpisode?.get(ep.id)}
                       episodeAutoLock={episodeAutoLock}
                       onSelectEpisode={onSelectEpisode}
+                      onDeleteEpisode={onDeleteEpisode}
                       onToggleMergeId={onToggleMergeId}
                     />
                   </div>

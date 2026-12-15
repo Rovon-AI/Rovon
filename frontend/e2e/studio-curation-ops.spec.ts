@@ -13,6 +13,7 @@ test("performs soft delete/restore, trim, split, merge, and undo inside Curation
   // 1) Soft delete & restore episode
   await page.getByRole("button", { name: "Delete Episode" }).click();
   await page.getByRole("button", { name: "Mark as Deleted" }).click();
+  await page.locator("aside button").filter({ hasText: "#00" }).first().click();
   const restoreBtn = page.getByRole("button", { name: "Restore (Undo)" });
   await expect(restoreBtn).toBeVisible();
   await restoreBtn.click();
@@ -75,6 +76,45 @@ test("clicking a visible episode keeps the sidebar scroll position instead of pi
   const afterBox = await ep1Button.boundingBox();
   expect(afterBox).not.toBeNull();
   expect(Math.abs((afterBox?.y ?? 0) - (initialBox?.y ?? 0))).toBeLessThan(2);
+});
+
+test("moves to the next active episode after deleting the selected episode", async ({ page }) => {
+  await installMockRovonApi(page, { initialUser: "alice01" });
+
+  await page.goto("/datasets/ds-so101");
+  await expect(page.getByText("Pick up the red cube").first()).toBeVisible();
+  await page.getByRole("button", { name: "Toggle right panel" }).click();
+  await page.getByRole("tab", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Split", exact: true }).click();
+  await page.getByRole("button", { name: "Next frame" }).click();
+  await page.getByRole("button", { name: /Split at Frame #1 \(S\)/ }).click();
+
+  const firstEpisode = page.locator("aside button").filter({ hasText: "#00" }).first();
+  await firstEpisode.click();
+  await expect(firstEpisode.getByText(/^\d+\.\ds$/)).toBeVisible();
+  const firstEpisodeRow = firstEpisode.locator("xpath=..");
+  const firstEpisodeBox = await firstEpisodeRow.boundingBox();
+  const sidebarDeleteButton = firstEpisodeRow.getByRole("button", {
+    name: "Delete episode 0",
+  });
+  const sidebarDeleteBox = await sidebarDeleteButton.boundingBox();
+  if (!firstEpisodeBox || !sidebarDeleteBox) {
+    throw new Error("Expected the episode row and its delete button to have visible bounds");
+  }
+  expect(sidebarDeleteBox.width).toBeLessThanOrEqual(28.5);
+  expect(sidebarDeleteBox.height).toBeLessThanOrEqual(28.5);
+  expect(
+    Math.abs(
+      sidebarDeleteBox.y +
+        sidebarDeleteBox.height / 2 -
+        (firstEpisodeBox.y + firstEpisodeBox.height / 2),
+    ),
+  ).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: "Delete episode 0" }).last().click();
+  await page.getByRole("button", { name: "Mark as Deleted" }).click();
+
+  await expect(page.getByText("Episode #1", { exact: true })).toBeVisible();
 });
 
 test("updates episode task instruction and resets trim inside Curation Studio", async ({

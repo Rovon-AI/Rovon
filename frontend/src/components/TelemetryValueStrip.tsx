@@ -1,4 +1,7 @@
 import { memo } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { TELEMETRY_EMPTY_VALUE, type TelemetryAxisMeta } from "@/lib/telemetry";
 
 interface TelemetryValueStripProps {
@@ -18,12 +21,53 @@ export const TelemetryValueStrip = memo(function TelemetryValueStrip({
   onRegisterStateNode,
   onRegisterActionNode,
 }: TelemetryValueStripProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateScrollEdges = useCallback(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    setCanScrollLeft(node.scrollLeft > 1);
+    setCanScrollRight(node.scrollLeft + node.clientWidth < node.scrollWidth - 1);
+  }, []);
+
+  useEffect(() => {
+    const node = scrollRef.current;
+    const track = trackRef.current;
+    if (!node) return;
+    updateScrollEdges();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateScrollEdges);
+    observer.observe(node);
+    if (track) observer.observe(track);
+    return () => observer.disconnect();
+  }, [axes.length, updateScrollEdges]);
+
+  const scrollHorizontally = (direction: -1 | 1) => {
+    const node = scrollRef.current;
+    if (!node) return;
+    node.scrollBy({ left: direction * node.clientWidth * 0.8, behavior: "smooth" });
+  };
+
   return (
-    <div
-      aria-label="Live telemetry values at playhead"
-      className="h-[52px] shrink-0 overflow-x-auto overflow-y-hidden border-b border-slate-100 bg-slate-50/50 px-3 sm:px-4 dark:border-neutral-800 dark:bg-neutral-950/70"
-    >
-      <div className="flex h-full flex-nowrap items-center gap-x-2">
+    <div className="group relative h-[52px] shrink-0 border-b border-slate-100 bg-slate-50/50 dark:border-neutral-800 dark:bg-neutral-950/70">
+      <div
+        ref={scrollRef}
+        role="region"
+        aria-label="Live telemetry values at playhead"
+        onScroll={updateScrollEdges}
+        onWheel={(event) => {
+          const node = scrollRef.current;
+          if (node && event.deltaX === 0 && node.scrollWidth > node.clientWidth) {
+            event.preventDefault();
+            node.scrollLeft += event.deltaY;
+          }
+        }}
+        className="h-full overflow-x-auto overflow-y-hidden px-3 sm:px-4"
+      >
+      <div ref={trackRef} className="flex h-full w-max min-w-full flex-nowrap items-center gap-x-2">
         {axes.length === 0 ? (
           <span className="text-[11px] text-slate-400 dark:text-neutral-500">
             {isLoading ? "Loading values..." : "No live values"}
@@ -99,6 +143,37 @@ export const TelemetryValueStrip = memo(function TelemetryValueStrip({
           })
         )}
       </div>
+      </div>
+      {canScrollLeft && (
+        <>
+          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-slate-50/90 dark:bg-neutral-950/90" />
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-xs"
+            aria-label="Scroll telemetry left"
+            onClick={() => scrollHorizontally(-1)}
+            className="absolute left-1 top-1/2 z-10 -translate-y-1/2 border-slate-200 bg-white/95 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 dark:border-neutral-700 dark:bg-neutral-900/95"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </Button>
+        </>
+      )}
+      {canScrollRight && (
+        <>
+          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-1 bg-slate-50/90 dark:bg-neutral-950/90" />
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-xs"
+            aria-label="Scroll telemetry right"
+            onClick={() => scrollHorizontally(1)}
+            className="absolute right-1 top-1/2 z-10 -translate-y-1/2 border-slate-200 bg-white/95 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 dark:border-neutral-700 dark:bg-neutral-900/95"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </Button>
+        </>
+      )}
     </div>
   );
 });

@@ -577,6 +577,7 @@ export function CurationStudio({
     exportProgress,
     isMutating: isMutatingEpisode,
     canEdit,
+    confirmBeforeDelete: settings.confirmBeforeDelete,
     canImport,
     canExport,
     presenceByEpisode: presence.presenceByEpisode,
@@ -585,6 +586,7 @@ export function CurationStudio({
     onToggleMergeId: handleToggleMergeId,
     onClearMergeSelection: handleClearMergeSelection,
     onMergeSelected: mutations.handleMergeSelected,
+    onDeleteEpisode: mutations.handleDeleteEpisode,
     onExportZip: handleExportZip,
     onLoadMore: handleLoadMoreEpisodes,
   };
@@ -684,7 +686,7 @@ export function CurationStudio({
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {showLeftPane && (
-          <div className="hidden lg:flex lg:w-64 lg:shrink-0">
+          <div className="hidden lg:flex lg:w-[284px] lg:shrink-0">
             <EpisodeSidebar
               {...sharedSidebarProps}
               onSelectEpisode={handleSelectEpisodeDesktop}
@@ -752,7 +754,7 @@ export function CurationStudio({
                 role="dialog"
                 aria-modal="true"
                 aria-label="Episodes drawer"
-                className="fixed inset-y-0 left-0 z-50 flex w-[min(88vw,320px)] shadow-xl"
+                className="fixed inset-y-0 left-0 z-50 flex w-[calc(min(88vw,320px)+28px)] shadow-xl"
               >
                 <EpisodeSidebar
                   {...sharedSidebarProps}

@@ -9,6 +9,7 @@ import type {
   EpisodeDetail,
   EpisodeSummary,
 } from "@/types/rovon";
+import { getEpisodeIdAfterDeletion } from "./episodeDeleteNavigation";
 
 interface UseStudioResultAppliersParams {
   allEpisodes: EpisodeSummary[];
@@ -195,9 +196,9 @@ export function useStudioResultAppliers({
       });
       if (selectedEpisodeIdRef.current === episodeId) setRemoteUpdatedNotice(false);
       if (history) setHistoryState(history);
-      if (deleted && !showDeleted && selectedEpisodeIdRef.current === episodeId) {
-        const nextActive = allEpisodes.find((ep) => ep.id !== episodeId && !ep.is_deleted);
-        if (nextActive) selectEpisodeImmediate(nextActive.id);
+      if (deleted && selectedEpisodeIdRef.current === episodeId) {
+        const nextEpisodeId = getEpisodeIdAfterDeletion(allEpisodes, episodeId);
+        if (nextEpisodeId) selectEpisodeImmediate(nextEpisodeId);
       }
     },
     [

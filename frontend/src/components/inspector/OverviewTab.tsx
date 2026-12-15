@@ -71,8 +71,6 @@ export function OverviewTab({
   clipsSignature,
   isMutating,
   canEdit,
-  confirmBeforeDelete,
-  onDeleteEpisode,
   onRestoreEpisode,
 }: {
   episode: EpisodeDetail;
@@ -80,8 +78,6 @@ export function OverviewTab({
   clipsSignature: string;
   isMutating: boolean;
   canEdit: boolean;
-  confirmBeforeDelete: boolean;
-  onDeleteEpisode: (episodeId: string) => void;
   onRestoreEpisode: (episodeId: string) => void;
 }) {
   const { messages } = useLocale();
@@ -91,7 +87,6 @@ export function OverviewTab({
   const [openSchema, setOpenSchema] = useState<boolean>(false);
 
   const liveId = selectedSummary?.id ?? episode.id;
-  const liveEpisodeIndex = selectedSummary?.episode_index ?? episode.episode_index;
   const liveIsDeleted = selectedSummary?.is_deleted ?? episode.is_deleted;
   const liveTaskSummary = selectedSummary?.task_summary ?? episode.task_summary;
   const liveLength = selectedSummary?.length ?? episode.length;
@@ -103,11 +98,8 @@ export function OverviewTab({
     <div className="flex-1 space-y-5 overflow-y-auto p-4">
       <EpisodeLifecycleSection
         targetId={liveId}
-        episodeIndex={liveEpisodeIndex}
         isDeleted={liveIsDeleted}
         isMutating={isMutating || !canEdit}
-        confirmBeforeDelete={confirmBeforeDelete}
-        onDeleteEpisode={onDeleteEpisode}
         onRestoreEpisode={onRestoreEpisode}
       />
 

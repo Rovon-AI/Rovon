@@ -32,3 +32,17 @@ test("applies playback speed, initial telemetry state, and frame skip step from 
   await page.keyboard.press("Shift+ArrowRight");
   await expect(page.getByText("Frame 030 / 090")).toBeVisible();
 });
+
+test("changes playback speed from the compact control in a narrow Studio pane", async ({ page }) => {
+  await installMockRovonApi(page, { initialUser: "alice01" });
+  await page.setViewportSize({ width: 720, height: 720 });
+  await page.goto("/datasets/ds-so101");
+  await expect(page.getByText("so101_pick_cube")).toBeVisible();
+
+  const rateButton = page.getByRole("button", { name: "Playback speed 1x" });
+  await expect(rateButton).toBeVisible();
+  await rateButton.click();
+  await page.getByRole("button", { name: "2x", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Playback speed 2x" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "2x", exact: true })).toHaveCount(0);
+});

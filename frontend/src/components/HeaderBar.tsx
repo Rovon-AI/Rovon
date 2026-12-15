@@ -204,17 +204,6 @@ function HeaderBarInner({
       )}
 
       <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-        {onJumpToEpisode && (
-          <CollaboratorsPopover
-            participants={collaborators}
-            selfScopedActorId={selfScopedActorId}
-            episodeAutoLock={episodeAutoLock}
-            showViewers={showPresenceViewers}
-            onToggleShowViewers={(checked) => onToggleShowPresenceViewers?.(checked)}
-            onSelectEpisode={onJumpToEpisode}
-          />
-        )}
-
         <div className="flex items-center gap-1 border-r border-zinc-200 pr-1.5 dark:border-neutral-800">
           <Button
             variant="outline"
@@ -247,48 +236,66 @@ function HeaderBarInner({
           >
             <Redo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
           </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onRescan}
+            disabled={isScanning || !canImport}
+            title={isScanning ? "Rescanning..." : "Rescan datasets"}
+            aria-label={isScanning ? "Rescanning datasets" : "Rescan datasets"}
+            className="h-7 rounded-md border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 sm:px-2.5 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isScanning ? "animate-spin" : ""}`}
+              strokeWidth={1.75}
+            />
+            <span className="hidden sm:inline">{isScanning ? "Rescanning..." : "Rescan"}</span>
+          </Button>
         </div>
 
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onRescan}
-          disabled={isScanning || !canImport}
-          title={isScanning ? "Rescanning..." : "Rescan datasets"}
-          aria-label={isScanning ? "Rescanning datasets" : "Rescan datasets"}
-          className="h-7 rounded-md border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 sm:px-2.5 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${isScanning ? "animate-spin" : ""}`}
-            strokeWidth={1.75}
+        <div className="flex items-center gap-0.5">
+          <div className="hidden md:inline-flex">
+            <ShortcutsPopover />
+          </div>
+
+          <StudioSettingsPopover
+            autoPlay={autoPlay}
+            showDeleted={showDeleted}
+            confirmBeforeDelete={confirmBeforeDelete}
+            showPresenceViewers={showPresenceViewers}
+            showConflictModal={showConflictModal}
+            onToggleAutoPlay={onToggleAutoPlay}
+            onToggleShowDeleted={onToggleShowDeleted}
+            onToggleConfirmBeforeDelete={onToggleConfirmBeforeDelete}
+            onToggleShowPresenceViewers={onToggleShowPresenceViewers}
+            onToggleShowConflictModal={onToggleShowConflictModal}
           />
-          <span className="hidden sm:inline">{isScanning ? "Rescanning..." : "Rescan"}</span>
-        </Button>
-
-        <div className="hidden md:inline-flex">
-          <ShortcutsPopover />
         </div>
 
-        <StudioSettingsPopover
-          autoPlay={autoPlay}
-          showDeleted={showDeleted}
-          confirmBeforeDelete={confirmBeforeDelete}
-          showPresenceViewers={showPresenceViewers}
-          showConflictModal={showConflictModal}
-          onToggleAutoPlay={onToggleAutoPlay}
-          onToggleShowDeleted={onToggleShowDeleted}
-          onToggleConfirmBeforeDelete={onToggleConfirmBeforeDelete}
-          onToggleShowPresenceViewers={onToggleShowPresenceViewers}
-          onToggleShowConflictModal={onToggleShowConflictModal}
-        />
+        <div className="flex items-center gap-1.5">
+          {onJumpToEpisode && (
+            <CollaboratorsPopover
+              participants={collaborators}
+              selfScopedActorId={selfScopedActorId}
+              episodeAutoLock={episodeAutoLock}
+              showViewers={showPresenceViewers}
+              onToggleShowViewers={(checked) => onToggleShowPresenceViewers?.(checked)}
+              onSelectEpisode={onJumpToEpisode}
+            />
+          )}
 
-        <StudioAccountPopover
-          authSession={authSession}
-          isLoggingOut={isLoggingOut}
-          logoutError={logoutError}
-          onLogout={onLogout}
-        />
+          <StudioAccountPopover
+            authSession={authSession}
+            isLoggingOut={isLoggingOut}
+            logoutError={logoutError}
+            onLogout={onLogout}
+          />
+        </div>
 
+        <div aria-hidden="true" className="hidden h-5 w-px bg-zinc-200 sm:block dark:bg-neutral-800" />
+
+        <div className="flex items-center gap-1">
         <Button
           variant="outline"
           size="icon"
@@ -336,6 +343,7 @@ function HeaderBarInner({
         >
           <PanelRight className="h-3.5 w-3.5" strokeWidth={1.75} />
         </Button>
+        </div>
       </div>
     </header>
   );

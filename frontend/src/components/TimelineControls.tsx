@@ -4,12 +4,12 @@ import {
   Loader2,
   Pause,
   Play,
-  RotateCcw,
   Scissors,
   StepBack,
   StepForward,
+  Undo2,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { TimelineRateAndTelemetry } from "@/components/studio/TimelineRateAndTelemetry";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,7 +21,7 @@ import {
 import { clampNumber, DEFAULT_FPS } from "@/lib/clipPlayback";
 import type { PlaybackStore } from "@/lib/playbackStore";
 
-const TOOLTIP_DELAY_MS = 200;
+const TOOLTIP_DELAY_MS = 50;
 
 interface TimelineControlsProps {
   playbackStore: PlaybackStore;
@@ -78,6 +78,8 @@ export const TimelineControls = memo(function TimelineControls({
   const { isPlaying, playbackRate } = status;
 
   const scrubberRef = useRef<HTMLInputElement | null>(null);
+  const controlsRowRef = useRef<HTMLDivElement | null>(null);
+  const [compactRate, setCompactRate] = useState(false);
   const frameLabelRef = useRef<HTMLSpanElement | null>(null);
   const secondsLabelRef = useRef<HTMLSpanElement | null>(null);
   const stepBackBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -136,6 +138,25 @@ export const TimelineControls = memo(function TimelineControls({
     });
   }, [playbackStore, syncDomToFrame]);
 
+  useEffect(() => {
+    const node = controlsRowRef.current;
+    if (!node) return;
+
+    const updateCompactRate = () => setCompactRate(node.clientWidth < 760);
+    updateCompactRate();
+    if (typeof ResizeObserver === "undefined") {
+      if (typeof window !== "undefined") {
+        window.addEventListener("resize", updateCompactRate);
+        return () => window.removeEventListener("resize", updateCompactRate);
+      }
+      return;
+    }
+
+    const observer = new ResizeObserver(updateCompactRate);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <TooltipProvider delay={TOOLTIP_DELAY_MS}>
       <div className="flex shrink-0 select-none flex-col justify-center gap-2 border-t border-slate-200 bg-white px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 md:h-16 md:gap-1.5 md:px-6 md:py-0 dark:border-neutral-800 dark:bg-neutral-900">
@@ -170,9 +191,12 @@ export const TimelineControls = memo(function TimelineControls({
               ))}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 md:grid md:grid-cols-[1fr_auto_1fr] md:items-center md:gap-3">
+        <div
+          ref={controlsRowRef}
+          className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-2 md:flex-nowrap md:gap-3"
+        >
           {/* Left (desktop) / Row 2 (mobile): Playback transport + spaced curation edit icon toolbar */}
-          <div className="order-3 flex w-full items-center justify-between sm:justify-start md:order-1 md:w-auto md:justify-self-start">
+          <div className="order-3 flex w-full items-center justify-between sm:justify-start md:order-1 md:min-w-0 md:flex-1">
             <div className="flex items-center gap-1 sm:gap-1.5">
               <Button
                 ref={stepBackBtnRef}
@@ -214,7 +238,7 @@ export const TimelineControls = memo(function TimelineControls({
 
             <div aria-hidden="true" className="mx-2 h-5 w-px bg-slate-200 sm:mx-3 dark:bg-neutral-800" />
 
-            <div className="flex items-center gap-0.5 sm:gap-1" role="group" aria-label="Curation edit actions">
+            <div className="flex items-center gap-0.5 sm:gap-1" role="group" aria-label="Trim range actions">
               <Tooltip>
                 <TooltipTrigger render={<span className="inline-flex" />}>
                   <Button
@@ -223,13 +247,13 @@ export const TimelineControls = memo(function TimelineControls({
                     size="icon"
                     onClick={onTrimStart}
                     disabled={editLocked}
-                    aria-label="現在位置から開始 (I)"
+                    aria-label="開始位置を設定 (I)"
                     className="h-9 w-9 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 md:h-8 md:w-8 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
                   >
                     <ArrowRightToLine className="h-4 w-4" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>現在位置から開始 (I)</TooltipContent>
+                <TooltipContent>開始位置を設定 (I)</TooltipContent>
               </Tooltip>
 
               <Tooltip>
@@ -240,15 +264,19 @@ export const TimelineControls = memo(function TimelineControls({
                     size="icon"
                     onClick={onTrimEnd}
                     disabled={editLocked}
-                    aria-label="現在位置で終了 (O)"
+                    aria-label="終了位置を設定 (O)"
                     className="h-9 w-9 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 md:h-8 md:w-8 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
                   >
                     <ArrowLeftToLine className="h-4 w-4" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>現在位置で終了 (O)</TooltipContent>
+                <TooltipContent>終了位置を設定 (O)</TooltipContent>
               </Tooltip>
 
+              <div aria-hidden="true" className="mx-1 h-5 w-px bg-slate-200 dark:bg-neutral-800" />
+            </div>
+
+            <div className="flex items-center gap-0.5 sm:gap-1" role="group" aria-label="Split and reset actions">
               <Tooltip>
                 <TooltipTrigger render={<span className="inline-flex" />}>
                   <Button
@@ -257,13 +285,13 @@ export const TimelineControls = memo(function TimelineControls({
                     size="icon"
                     onClick={onSplit}
                     disabled={editLocked}
-                    aria-label="現在位置で分割 (S)"
+                    aria-label="エピソードを分割 (S)"
                     className="h-9 w-9 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 md:h-8 md:w-8 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
                   >
                     <Scissors className="h-4 w-4" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>現在位置で分割 (S)</TooltipContent>
+                <TooltipContent>エピソードを分割 (S)</TooltipContent>
               </Tooltip>
 
               <Tooltip>
@@ -276,7 +304,7 @@ export const TimelineControls = memo(function TimelineControls({
                     aria-label="トリムをリセット"
                     className="h-9 w-9 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 md:h-8 md:w-8 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
                   >
-                    <RotateCcw className="h-4 w-4" />
+                    <Undo2 className="h-4 w-4" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>トリムをリセット</TooltipContent>
@@ -300,6 +328,7 @@ export const TimelineControls = memo(function TimelineControls({
 
           <TimelineRateAndTelemetry
             playbackRate={playbackRate}
+            compactRate={compactRate}
             disabled={disabled}
             showTelemetryGraph={showTelemetryGraph}
             playbackStore={playbackStore}
