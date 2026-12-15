@@ -76,3 +76,29 @@ test("clicking a visible episode keeps the sidebar scroll position instead of pi
   expect(afterBox).not.toBeNull();
   expect(Math.abs((afterBox?.y ?? 0) - (initialBox?.y ?? 0))).toBeLessThan(2);
 });
+
+test("updates episode task instruction and resets trim inside Curation Studio", async ({
+  page,
+}) => {
+  await installMockRovonApi(page, { initialUser: "alice01" });
+
+  await page.goto("/datasets/ds-so101");
+  await expect(page.getByText("Pick up the red cube").first()).toBeVisible();
+  await page.getByRole("button", { name: "Toggle right panel" }).click();
+  await page.getByRole("tab", { name: "Edit" }).click();
+
+  // 1) Update task instruction and verify persistence in sidebar.
+  const taskInput = page.getByPlaceholder("Enter task instruction...");
+  await taskInput.fill("Place cube into blue tray");
+  await page.getByRole("button", { name: "Save Task" }).click();
+  await expect(page.getByText("Place cube into blue tray").first()).toBeVisible();
+
+  // 2) Trim episode and then reset trim back to source length.
+  const trimInputs = page.locator('input[type="number"]');
+  await trimInputs.nth(1).fill("39");
+  await page.getByRole("button", { name: "Apply Trim (40f)" }).click();
+  await expect(page.getByText("Trimmed").first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(page.getByText("Trimmed")).toHaveCount(0);
+});

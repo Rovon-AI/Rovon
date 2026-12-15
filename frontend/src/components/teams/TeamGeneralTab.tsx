@@ -1,21 +1,11 @@
-import { Crown, Loader2, LogOut, Plus, Trash2 } from "lucide-react";
+import { Loader2, Plus } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
+import { TeamDangerZoneCard } from "@/components/teams/TeamDangerZoneCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { formatMessage, useLocale } from "@/lib/i18n";
+import { useLocale } from "@/lib/i18n";
 import type { TeamMemberSummary, TeamSummary } from "@/types/rovon";
 
 interface TeamGeneralTabProps {
@@ -51,29 +41,13 @@ export function TeamGeneralTab({
 
   const [renameInput, setRenameInput] = useState(team.name);
   const [newTeamInput, setNewTeamInput] = useState("");
-  const [transferTargetId, setTransferTargetId] = useState("");
 
   const isSystemTeam = team.is_personal || team.is_default;
-  const isOwner = team.my_role === "owner";
   const canManageTeam = team.my_permissions.can_manage_team && !isSystemTeam;
-  const canLeave = !team.is_personal && !isOwner;
-  const canDeleteEmptyTeam = canManageTeam && datasetCount === 0;
-
-  const transferCandidates = members.filter((m) => m.user_id !== currentUserId);
 
   useEffect(() => {
     setRenameInput(team.name);
   }, [team.id, team.name]);
-
-  useEffect(() => {
-    if (transferCandidates.length === 0) {
-      setTransferTargetId("");
-      return;
-    }
-    if (!transferCandidates.some((c) => c.user_id === transferTargetId)) {
-      setTransferTargetId(transferCandidates[0].user_id);
-    }
-  }, [transferCandidates, transferTargetId]);
 
   const handleRenameSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -93,8 +67,6 @@ export function TeamGeneralTab({
     await onCreateTeam(cleaned);
     setNewTeamInput("");
   };
-
-  const selectedTransferMember = transferCandidates.find((m) => m.user_id === transferTargetId);
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -199,183 +171,16 @@ export function TeamGeneralTab({
         </form>
       </section>
 
-      {/* Danger Zone */}
-      <section className="overflow-hidden rounded border border-rose-300 bg-white dark:border-rose-900/80 dark:bg-neutral-900">
-        <div className="border-b border-rose-200 bg-rose-50 px-6 py-3.5 dark:border-rose-900/80 dark:bg-rose-950/50">
-          <h2 className="text-xs font-bold tracking-wider text-rose-900 uppercase dark:text-rose-300">
-            Danger Zone
-          </h2>
-        </div>
-
-        <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
-          {/* Transfer ownership */}
-          {!team.is_personal && isOwner && (
-            <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-5">
-              <div className="min-w-0 flex-1">
-                <div className="text-[15px] font-bold text-neutral-950 dark:text-neutral-50">
-                  {t.transferOwnership}
-                </div>
-                <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-                  {transferCandidates.length === 0
-                    ? tg.transferNoCandidates
-                    : tg.transferDesc}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label={t.transferOwnership}
-                  value={transferTargetId}
-                  disabled={isBusy || transferCandidates.length === 0}
-                  onChange={(event) => setTransferTargetId(event.target.value)}
-                  className="h-8 min-w-[160px] rounded-md border border-zinc-200 bg-white px-2.5 text-xs text-zinc-800 outline-none focus:border-blue-600 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:focus:border-blue-500"
-                >
-                  {transferCandidates.length === 0 ? (
-                    <option value="">—</option>
-                  ) : (
-                    transferCandidates.map((member) => (
-                      <option key={member.user_id} value={member.user_id}>
-                        {member.display_name} (@{member.username})
-                      </option>
-                    ))
-                  )}
-                </select>
-
-                <AlertDialog>
-                  <AlertDialogTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={isBusy || !transferTargetId}
-                        className="h-8 gap-1.5 rounded-md border-rose-200 bg-white px-3 text-xs font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:bg-neutral-950 dark:text-rose-400 dark:hover:bg-rose-950/60"
-                      />
-                    }
-                  >
-                    <Crown className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    <span>{t.transferOwnership}</span>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>{t.transferConfirmTitle}</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        {formatMessage(t.transferConfirmBody, {
-                          username: selectedTransferMember?.username ?? "",
-                        })}
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>{t.cancel}</AlertDialogCancel>
-                      <AlertDialogAction
-                        onClick={() => void onTransferOwnership(transferTargetId)}
-                        className="bg-rose-600 text-white hover:bg-rose-700"
-                      >
-                        {t.confirm}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              </div>
-            </div>
-          )}
-
-          {/* Leave team */}
-          {canLeave && (
-            <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-semibold text-zinc-900 dark:text-neutral-100">{t.leaveTeam}</div>
-                <p className="mt-0.5 text-xs text-zinc-500 dark:text-neutral-400">
-                  {tg.leaveTeamDesc}
-                </p>
-              </div>
-
-              <AlertDialog>
-                <AlertDialogTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={isBusy}
-                      className="h-8 gap-1.5 rounded-md border-rose-200 bg-white px-3 text-xs font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:bg-neutral-950 dark:text-rose-400 dark:hover:bg-rose-950/60"
-                    />
-                  }
-                >
-                  <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>{t.leaveTeam}</span>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>{t.leaveTeamConfirmTitle}</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      {formatMessage(t.leaveTeamConfirmBody, { team: team.name })}
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>{t.cancel}</AlertDialogCancel>
-                    <AlertDialogAction
-                      onClick={() => void onLeaveTeam()}
-                      className="bg-rose-600 text-white hover:bg-rose-700"
-                    >
-                      {t.leaveTeam}
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            </div>
-          )}
-
-          {/* Delete empty team */}
-          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-            <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-semibold text-zinc-900 dark:text-neutral-100">{t.deleteTeamTitle}</div>
-              <p className="mt-0.5 text-xs text-zinc-500 dark:text-neutral-400">
-                {t.deleteTeamDescription}
-                {canManageTeam && datasetCount > 0 && (
-                  <span className="ml-1 font-mono text-rose-700 tabular-nums dark:text-rose-400">
-                    ({formatMessage(tg.datasetsRemaining, { count: datasetCount })})
-                  </span>
-                )}
-              </p>
-            </div>
-
-            <AlertDialog>
-              <AlertDialogTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={isBusy || !canDeleteEmptyTeam}
-                    className="h-8 gap-1.5 rounded-md border-rose-200 bg-white px-3 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:bg-neutral-950 dark:text-rose-400 dark:hover:bg-rose-950/60"
-                  />
-                }
-              >
-                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>{t.deleteTeamButton}</span>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>{t.deleteTeamConfirmTitle}</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {formatMessage(t.deleteTeamConfirmBody, { team: team.name })}
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>{t.cancel}</AlertDialogCancel>
-                  <AlertDialogAction
-                    onClick={() => void onDeleteTeam()}
-                    className="bg-rose-600 text-white hover:bg-rose-700"
-                  >
-                    {t.deleteTeamButton}
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          </div>
-        </div>
-      </section>
+      <TeamDangerZoneCard
+        team={team}
+        members={members}
+        datasetCount={datasetCount}
+        currentUserId={currentUserId}
+        isBusy={isBusy}
+        onTransferOwnership={onTransferOwnership}
+        onLeaveTeam={onLeaveTeam}
+        onDeleteTeam={onDeleteTeam}
+      />
     </div>
   );
 }

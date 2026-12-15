@@ -1,28 +1,12 @@
-import {
-  ArrowRightLeft,
-  Database,
-  ExternalLink,
-  Loader2,
-  Trash2,
-} from "lucide-react";
+import { Database, ExternalLink } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
+import { TeamDatasetsBulkBar } from "@/components/teams/TeamDatasetsBulkBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { UnimplementedBadge } from "@/components/UnimplementedBadge";
-import { formatMessage, useLocale } from "@/lib/i18n";
+import { useLocale } from "@/lib/i18n";
 import type {
   DatasetSummary,
   TeamMemberSummary,
@@ -150,96 +134,20 @@ export function TeamDatasetsTab({
 
   return (
     <div className="space-y-4">
-      {/* Bulk action toolbar */}
       {canBulkAct && datasets.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-neutral-200 bg-neutral-50 px-4 py-3 dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300">
-            <span className="font-mono font-bold text-neutral-950 tabular-nums dark:text-neutral-50">
-              {selectedIds.length}
-            </span>
-            <span>{formatMessage(td.selectedCount, { total: datasets.length })}</span>
-            {selectedIds.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setSelectedIds([])}
-                className="ml-1 text-sm font-semibold text-[#0a4c95] hover:underline dark:text-blue-400"
-              >
-                {td.clearSelection}
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {canMove && destinationTeams.length > 0 && (
-              <div className="flex items-center gap-1.5">
-                <select
-                  aria-label={t.moveDatasetLabel}
-                  value={targetTeamId}
-                  disabled={isBusy || selectedIds.length === 0}
-                  onChange={(event) => setTargetTeamId(event.target.value)}
-                  className="h-9 max-w-[200px] rounded border border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-900 outline-none focus:border-[#0a4c95] disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:focus:border-blue-500"
-                >
-                  {destinationTeams.map((dest) => (
-                    <option key={dest.id} value={dest.id}>
-                      {dest.name}
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={isBusy || selectedIds.length === 0 || !targetTeamId}
-                  onClick={() => void handleMove()}
-                  className="h-9 gap-1.5 rounded border-neutral-300 bg-white px-3.5 text-sm font-medium text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-800"
-                >
-                  {isBusy ? (
-                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
-                  ) : (
-                    <ArrowRightLeft className="h-4 w-4 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
-                  )}
-                  <span>{td.moveSelected}</span>
-                </Button>
-              </div>
-            )}
-
-            {canDelete && (
-              <AlertDialog>
-                <AlertDialogTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={isBusy || selectedIds.length === 0}
-                      className="h-9 gap-1.5 rounded border-rose-300 bg-white px-3.5 text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:bg-neutral-950 dark:text-rose-400 dark:hover:bg-rose-950/60"
-                    />
-                  }
-                >
-                  <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-                  <span>{td.deleteSelected}</span>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>
-                      {formatMessage(td.deleteConfirmTitle, { count: selectedIds.length })}
-                    </AlertDialogTitle>
-                    <AlertDialogDescription>{td.deleteConfirmBody}</AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>{t.cancel}</AlertDialogCancel>
-                    <AlertDialogAction
-                      onClick={() => void handleDelete()}
-                      className="bg-rose-600 text-white hover:bg-rose-700"
-                    >
-                      {t.deleteDatasetButton}
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            )}
-          </div>
-        </div>
+        <TeamDatasetsBulkBar
+          selectedCount={selectedIds.length}
+          totalCount={datasets.length}
+          canMove={canMove}
+          canDelete={canDelete}
+          destinationTeams={destinationTeams}
+          targetTeamId={targetTeamId}
+          isBusy={isBusy}
+          onClearSelection={() => setSelectedIds([])}
+          onTargetTeamChange={setTargetTeamId}
+          onMove={() => void handleMove()}
+          onDelete={() => void handleDelete()}
+        />
       )}
 
       {/* Dataset table */}

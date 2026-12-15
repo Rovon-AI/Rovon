@@ -1,26 +1,21 @@
 import {
-  BookOpen,
   ChevronDown,
   Cpu,
   Database,
   Home,
   Loader2,
-  LogOut,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
-  Settings,
   Users,
   X,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useEffect, useState, type ReactNode } from "react";
 import { useAppSession } from "@/components/AppSessionProvider";
-import { ThemeModeControl } from "@/components/ThemeModeControl";
-import { UnimplementedBadge } from "@/components/UnimplementedBadge";
-import { UserAvatar } from "@/components/UserAvatar";
+import { WorkspaceAccountPopover } from "@/components/workspace/WorkspaceAccountPopover";
+import { WorkspaceSidebar, type WorkspaceNavItem } from "@/components/workspace/WorkspaceSidebar";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useLocale } from "@/lib/i18n";
 import { setHomeTutorialDismissed } from "@/lib/workspacePreferences";
 
@@ -97,15 +92,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const teamHref = selectedTeamId ? `/teams/${selectedTeamId}` : "/teams";
   const canEdit = activeTeam ? activeTeam.my_permissions.can_edit : true;
 
-  const navItems: ReadonlyArray<{
-    id: string;
-    href?: string;
-    label: string;
-    icon: typeof Database;
-    isActive: boolean;
-    disabled?: boolean;
-    unimplemented?: boolean;
-  }> = [
+  const navItems: ReadonlyArray<WorkspaceNavItem> = [
     {
       id: "home",
       href: "/home",
@@ -241,219 +228,25 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
         <div className="flex shrink-0 items-center gap-2.5">
           {/* Circular avatar-only account trigger */}
-          <Popover>
-            <PopoverTrigger
-              render={
-                <button
-                  type="button"
-                  title={`${authSession.user.display_name} (@${authSession.user.username})`}
-                  aria-label={`${messages.account.menuTitle}: ${authSession.user.display_name} (@${authSession.user.username})`}
-                  className="relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full p-0 outline-none transition-colors duration-100 hover:ring-2 hover:ring-neutral-300 focus-visible:ring-2 focus-visible:ring-[#0a4c95] dark:hover:ring-neutral-600 dark:focus-visible:ring-blue-500"
-                />
-              }
-            >
-              <UserAvatar
-                displayName={authSession.user.display_name}
-                username={authSession.user.username}
-                avatarUrl={authSession.user.avatar_url}
-                size="md"
-              />
-            </PopoverTrigger>
-            <PopoverContent
-              align="end"
-              sideOffset={6}
-              className="w-64 rounded-md border-neutral-200 p-3.5 shadow-md dark:border-neutral-800 dark:bg-neutral-900"
-            >
-              <div className="space-y-3">
-                <div className="flex items-start gap-2.5 border-b border-neutral-200 pb-3 dark:border-neutral-800">
-                  <UserAvatar
-                    displayName={authSession.user.display_name}
-                    username={authSession.user.username}
-                    avatarUrl={authSession.user.avatar_url}
-                    size="md"
-                  />
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                        {authSession.user.display_name}
-                      </span>
-                      {authSession.user.is_dev_account && (
-                        <span className="shrink-0 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200">
-                          {messages.account.devModeBadge}
-                        </span>
-                      )}
-                    </div>
-                    <div className="truncate font-mono text-xs text-neutral-500 dark:text-neutral-400">
-                      @{authSession.user.username}
-                    </div>
-                    {authSession.user.email && (
-                      <div className="truncate text-xs text-neutral-600 dark:text-neutral-300">
-                        {authSession.user.email}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-                    {messages.common.themeLabel}
-                  </div>
-                  <ThemeModeControl className="w-full" />
-                </div>
-
-                <div className="flex flex-col gap-1 border-t border-neutral-200 pt-2 dark:border-neutral-800">
-                  <Link
-                    to="/settings"
-                    className="flex h-9 w-full items-center gap-2.5 rounded px-2.5 text-left text-sm font-medium text-neutral-800 transition-colors duration-100 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
-                  >
-                    <Settings className="h-4 w-4 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
-                    <span>{messages.nav.settings}</span>
-                  </Link>
-
-                  <button
-                    type="button"
-                    onClick={handleShowTutorial}
-                    className="flex h-9 w-full items-center gap-2.5 rounded px-2.5 text-left text-sm font-medium text-neutral-800 transition-colors duration-100 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
-                  >
-                    <BookOpen className="h-4 w-4 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
-                    <span>{messages.nav.showTutorial}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isLoggingOut}
-                    onClick={() => void logout()}
-                    className="flex h-9 w-full items-center gap-2.5 rounded px-2.5 text-left text-sm font-medium text-rose-700 transition-colors duration-100 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
-                  >
-                    <LogOut className="h-4 w-4" strokeWidth={1.75} />
-                    <span>
-                      {isLoggingOut ? messages.account.loggingOut : messages.account.logout}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </PopoverContent>
-          </Popover>
+          <WorkspaceAccountPopover
+            authSession={authSession}
+            isLoggingOut={isLoggingOut}
+            onShowTutorial={handleShowTutorial}
+            onLogout={() => void logout()}
+          />
         </div>
       </header>
 
       {/* Main body: Collapsible left workspace sidebar + page viewport */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <aside
-          className={`${
-            mobileNavOpen ? "absolute inset-y-0 left-0 z-30 flex w-[264px] shadow-md" : "hidden"
-          } shrink-0 flex-col border-r border-neutral-200 bg-neutral-50 transition-[width] duration-150 md:static md:flex md:shadow-none dark:border-neutral-800 dark:bg-neutral-900 ${
-            sidebarCollapsed ? "md:w-[64px]" : "md:w-[260px]"
-          }`}
-        >
-          {!sidebarCollapsed && (
-            <div className="px-4 pt-5 pb-2 text-[11px] font-bold tracking-widest text-neutral-500 uppercase dark:text-neutral-400">
-              {messages.nav.workspaceLabel}
-            </div>
-          )}
-
-          <nav
-            aria-label="Workspace navigation"
-            className={`flex flex-1 flex-col gap-1 ${
-              sidebarCollapsed ? "px-2 py-3" : "px-3 py-1.5"
-            }`}
-          >
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              if (item.disabled || !item.href) {
-                return (
-                  <div
-                    key={item.id}
-                    title={
-                      sidebarCollapsed
-                        ? `${item.label} (${messages.common.unimplemented})`
-                        : undefined
-                    }
-                    aria-disabled="true"
-                    className={`flex h-11 cursor-not-allowed items-center rounded text-[15px] font-medium text-neutral-400 dark:text-neutral-600 ${
-                      sidebarCollapsed ? "justify-center px-0" : "justify-between px-3.5"
-                    }`}
-                  >
-                    <span className="flex min-w-0 items-center gap-3">
-                      <Icon className="h-[18px] w-[18px] shrink-0 text-neutral-300 dark:text-neutral-600" strokeWidth={1.75} />
-                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                    </span>
-                    {!sidebarCollapsed && item.unimplemented && <UnimplementedBadge compact />}
-                  </div>
-                );
-              }
-
-              return (
-                <Link
-                  key={item.id}
-                  to={item.href}
-                  title={sidebarCollapsed ? item.label : undefined}
-                  onClick={() => setMobileNavOpen(false)}
-                  className={`relative flex h-11 items-center rounded text-[15px] transition-colors duration-100 ${
-                    sidebarCollapsed ? "justify-center px-0" : "justify-between px-3.5"
-                  } ${
-                    item.isActive
-                      ? "bg-white font-semibold text-neutral-950 ring-1 ring-neutral-200 dark:bg-neutral-800 dark:text-neutral-50 dark:ring-neutral-700"
-                      : "font-medium text-neutral-600 hover:bg-neutral-200/60 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-800/70 dark:hover:text-neutral-100"
-                  }`}
-                >
-                  {item.isActive && (
-                    <span
-                      className="absolute inset-y-2 left-0 w-[3px] rounded-r bg-[#0a4c95] dark:bg-blue-500"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="flex min-w-0 items-center gap-3">
-                    <Icon
-                      className={`h-[18px] w-[18px] shrink-0 ${
-                        item.isActive
-                          ? "text-[#0a4c95] dark:text-blue-400"
-                          : "text-neutral-500 dark:text-neutral-400"
-                      }`}
-                      strokeWidth={1.75}
-                    />
-                    {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                  </span>
-                </Link>
-              );
-            })}
-          </nav>
-
-          {activeTeam && !sidebarCollapsed && (
-            <div className="border-t border-neutral-200 px-4 py-4 dark:border-neutral-800">
-              <div className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-100">
-                {activeTeam.name}
-              </div>
-              <div className="mt-1 flex items-center gap-2 font-mono text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
-                <span className="font-semibold text-neutral-800 dark:text-neutral-200">{activeTeam.my_role}</span>
-                <span className="text-neutral-300 dark:text-neutral-700">·</span>
-                <span>{activeTeam.dataset_count} ds</span>
-                <span className="text-neutral-300 dark:text-neutral-700">·</span>
-                <span>{activeTeam.member_count} mem</span>
-              </div>
-            </div>
-          )}
-
-          <div className="hidden border-t border-neutral-200 p-2.5 md:block dark:border-neutral-800">
-            <button
-              type="button"
-              onClick={toggleSidebarCollapsed}
-              title={sidebarCollapsed ? "Expand workspace sidebar" : "Collapse workspace sidebar"}
-              className={`flex h-9 w-full items-center rounded text-[13px] font-medium text-neutral-600 transition-colors duration-100 hover:bg-neutral-200/70 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100 ${
-                sidebarCollapsed ? "justify-center px-0" : "gap-2.5 px-2.5"
-              }`}
-            >
-              {sidebarCollapsed ? (
-                <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} />
-              ) : (
-                <>
-                  <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
-                  <span>{messages.workspace.collapseSidebar}</span>
-                </>
-              )}
-            </button>
-          </div>
-        </aside>
+        <WorkspaceSidebar
+          navItems={navItems}
+          activeTeam={activeTeam}
+          sidebarCollapsed={sidebarCollapsed}
+          mobileNavOpen={mobileNavOpen}
+          onCloseMobileNav={() => setMobileNavOpen(false)}
+          onToggleCollapse={toggleSidebarCollapsed}
+        />
 
         {mobileNavOpen && (
           <button

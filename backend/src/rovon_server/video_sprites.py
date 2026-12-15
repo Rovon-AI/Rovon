@@ -5,12 +5,9 @@ from __future__ import annotations
 import hashlib
 import io
 import math
-import os
-import tempfile
 import threading
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,6 +15,7 @@ from typing import Any
 import av
 from PIL import Image, ImageOps, features
 
+from .cache_file_utils import write_block_atomically
 from .database import get_cache_dir
 
 SPRITE_BLOCK_SIZE = 100
@@ -253,36 +251,6 @@ def _render_sprite_sheet_bytes(
     return buf.getvalue()
 
 
-def _write_sprite_atomically(
-    block_dir: Path,
-    block_index: int,
-    target_path: Path,
-    ext: str,
-    payload: bytes,
-) -> None:
-    """Persist sprite bytes via atomic rename and prune superseded fingerprints for the block."""
-    block_dir.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        dir=str(block_dir),
-        prefix=f".tmp_block_{block_index:05d}_",
-        suffix=f".{ext}",
-    )
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(payload)
-        os.replace(tmp_path, target_path)
-    except BaseException:
-        with suppress(OSError):
-            tmp_path.unlink()
-        raise
-
-    for stale in block_dir.glob(f"block_{block_index:05d}_*"):
-        if stale != target_path:
-            with suppress(OSError):
-                stale.unlink()
-
-
 def get_sprite_cache_namespace(dataset_id: str, camera_key: str) -> str:
     """Return the deterministic disk cache namespace directory name for a camera's sprites."""
     return hashlib.sha256(f"{dataset_id}\0{camera_key}".encode()).hexdigest()[:24]
@@ -337,7 +305,7 @@ def get_or_build_sprite_sheet(
             )
 
         payload = _render_sprite_sheet_bytes(slot_specs, rows, ext)
-        _write_sprite_atomically(block_dir, block_index, target_path, ext, payload)
+        write_block_atomically(block_dir, block_index, target_path, payload, suffix=f".{ext}")
         return SpriteSheetResult(
             content=payload,
             media_type=media_type,

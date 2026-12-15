@@ -1,0 +1,290 @@
+"""Authentication configuration, password/token cryptography, cookie handling, and CSRF protection."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import os
+import secrets
+from dataclasses import dataclass
+from datetime import timedelta
+from urllib.parse import urlparse
+
+from fastapi import HTTPException, Request, Response, status
+
+from .database import User, UserSession
+from .models import (
+    PASSWORD_MAX_LENGTH,
+    PASSWORD_MIN_LENGTH,
+    USERNAME_MAX_LENGTH,
+    USERNAME_MIN_LENGTH,
+    AuthConfigResponse,
+)
+
+SESSION_COOKIE_NAME = "rovon_session"
+DEV_NON_LOGINABLE_HASH = "!dev-account-no-password-login!"
+RESERVED_USERNAMES = frozenset({"dev", "guest", "system", "root", "admin", "anonymous"})
+
+SCRYPT_N = 16384
+SCRYPT_R = 8
+SCRYPT_P = 1
+SCRYPT_DKLEN = 32
+SCRYPT_MAXMEM = 33_554_432
+SALT_BYTES = 16
+
+DEFAULT_SESSION_TTL_HOURS = 168
+DEFAULT_DEV_SESSION_TTL_HOURS = 24
+LAST_SEEN_UPDATE_INTERVAL = timedelta(minutes=5)
+UNSAFE_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+DEFAULT_ALLOWED_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+)
+
+
+class AuthConflictError(ValueError):
+    """Raised when registering an already existing username or conflicting account state."""
+
+
+class AuthValidationError(ValueError):
+    """Raised when an auth input violates business rules such as reserved usernames."""
+
+
+class AuthCredentialsError(PermissionError):
+    """Raised when login credentials are invalid or the account cannot sign in."""
+
+
+class AuthDisabledError(PermissionError):
+    """Raised when a requested auth flow (e.g. registration or dev mode) is disabled."""
+
+
+class AuthForbiddenError(PermissionError):
+    """Raised when an authenticated user is not permitted to perform an auth action."""
+
+
+@dataclass(frozen=True)
+class AuthenticatedContext:
+    """Authenticated user and active session attached to the current request."""
+
+    user: User
+    session: UserSession
+
+
+def _parse_bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    normalized = raw.strip().lower()
+    if normalized in ("1", "true", "yes", "on"):
+        return True
+    if normalized in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def _parse_int_env(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        parsed = int(raw.strip())
+    except ValueError:
+        return default
+    return max(minimum, min(maximum, parsed))
+
+
+def is_dev_auth_mode_enabled() -> bool:
+    """Return True only when ``ROVON_DEV_AUTH_MODE`` is explicitly enabled."""
+    return _parse_bool_env("ROVON_DEV_AUTH_MODE", False)
+
+
+def is_registration_enabled() -> bool:
+    """Return whether public account registration is enabled."""
+    return _parse_bool_env("ROVON_ALLOW_REGISTRATION", True)
+
+
+def get_session_ttl_hours(auth_mode: str) -> int:
+    """Return session lifetime in hours for password or dev auth mode."""
+    if auth_mode == "dev":
+        return _parse_int_env("ROVON_DEV_SESSION_TTL_HOURS", DEFAULT_DEV_SESSION_TTL_HOURS, 1, 168)
+    return _parse_int_env("ROVON_SESSION_TTL_HOURS", DEFAULT_SESSION_TTL_HOURS, 1, 720)
+
+
+def get_auth_config() -> AuthConfigResponse:
+    """Build the public auth configuration payload for the login UI."""
+    return AuthConfigResponse(
+        dev_mode_enabled=is_dev_auth_mode_enabled(),
+        registration_enabled=is_registration_enabled(),
+        password_min_length=PASSWORD_MIN_LENGTH,
+        password_max_length=PASSWORD_MAX_LENGTH,
+        username_min_length=USERNAME_MIN_LENGTH,
+        username_max_length=USERNAME_MAX_LENGTH,
+    )
+
+
+def should_set_secure_cookie(request: Request) -> bool:
+    """Determine whether the session cookie should carry the ``Secure`` attribute."""
+    raw = os.getenv("ROVON_COOKIE_SECURE", "auto").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+
+    forwarded_proto = request.headers.get("x-forwarded-proto", "")
+    if forwarded_proto:
+        first_proto = forwarded_proto.split(",")[0].strip().lower()
+        if first_proto == "https":
+            return True
+    return request.url.scheme.lower() == "https"
+
+
+def _get_allowed_origins() -> set[str]:
+    raw = os.getenv("ROVON_CORS_ORIGINS", "")
+    if not raw.strip():
+        return set(DEFAULT_ALLOWED_ORIGINS)
+    return {origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()}
+
+
+def hash_password(password: str) -> str:
+    """Hash a validated password with per-user random salt using stdlib ``hashlib.scrypt``."""
+    salt = os.urandom(SALT_BYTES)
+    derived = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=SCRYPT_N,
+        r=SCRYPT_R,
+        p=SCRYPT_P,
+        maxmem=SCRYPT_MAXMEM,
+        dklen=SCRYPT_DKLEN,
+    )
+    salt_b64 = base64.b64encode(salt).decode("ascii")
+    dk_b64 = base64.b64encode(derived).decode("ascii")
+    return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt_b64}${dk_b64}"
+
+
+_DUMMY_PASSWORD_HASH = hash_password("DummyPass12345")
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Verify a password against a stored scrypt hash in constant time."""
+    if not stored_hash or not stored_hash.startswith("scrypt$"):
+        _run_dummy_verify(password)
+        return False
+
+    parts = stored_hash.split("$")
+    if len(parts) != 6:
+        _run_dummy_verify(password)
+        return False
+
+    try:
+        n_val = int(parts[1])
+        r_val = int(parts[2])
+        p_val = int(parts[3])
+        salt = base64.b64decode(parts[4].encode("ascii"), validate=True)
+        expected_dk = base64.b64decode(parts[5].encode("ascii"), validate=True)
+        if n_val <= 1 or r_val <= 0 or p_val <= 0 or not salt or not expected_dk:
+            _run_dummy_verify(password)
+            return False
+        candidate_dk = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=salt,
+            n=n_val,
+            r=r_val,
+            p=p_val,
+            maxmem=SCRYPT_MAXMEM,
+            dklen=len(expected_dk),
+        )
+    except (ValueError, MemoryError):
+        _run_dummy_verify(password)
+        return False
+
+    return hmac.compare_digest(candidate_dk, expected_dk)
+
+
+def _run_dummy_verify(password: str) -> None:
+    """Execute a dummy scrypt computation to keep invalid-account response timing uniform."""
+    parts = _DUMMY_PASSWORD_HASH.split("$")
+    salt = base64.b64decode(parts[4].encode("ascii"))
+    expected_dk = base64.b64decode(parts[5].encode("ascii"))
+    candidate = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=SCRYPT_N,
+        r=SCRYPT_R,
+        p=SCRYPT_P,
+        maxmem=SCRYPT_MAXMEM,
+        dklen=len(expected_dk),
+    )
+    hmac.compare_digest(candidate, expected_dk)
+
+
+def generate_session_token() -> str:
+    """Generate a high-entropy URL-safe opaque session token."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_session_token(raw_token: str) -> str:
+    """Hash a raw session token using SHA-256 for server-side lookup."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def set_session_cookie(
+    response: Response,
+    request: Request,
+    raw_token: str,
+    max_age_seconds: int,
+) -> None:
+    """Attach the host-only ``HttpOnly`` session cookie to an HTTP response."""
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=raw_token,
+        max_age=max_age_seconds,
+        path="/",
+        secure=should_set_secure_cookie(request),
+        httponly=True,
+        samesite="lax",
+    )
+
+
+def clear_session_cookie(response: Response, request: Request) -> None:
+    """Delete the session cookie from the browser."""
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        path="/",
+        secure=should_set_secure_cookie(request),
+        httponly=True,
+        samesite="lax",
+    )
+
+
+def verify_same_origin_request(request: Request) -> None:
+    """Defense-in-depth CSRF check for state-changing requests using cookies."""
+    if request.method.upper() not in UNSAFE_HTTP_METHODS:
+        return
+
+    allowed_origins = _get_allowed_origins()
+    origin_raw = request.headers.get("origin", "").strip()
+    origin_norm = origin_raw.rstrip("/")
+    sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+
+    if sec_fetch_site == "cross-site" and origin_norm not in allowed_origins:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cross-site request blocked.",
+        )
+
+    if origin_norm and sec_fetch_site != "same-origin":
+        if origin_norm in allowed_origins:
+            return
+        parsed = urlparse(origin_norm)
+        origin_host = parsed.netloc.lower()
+        forwarded_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip().lower()
+        host_header = request.headers.get("host", "").strip().lower()
+        request_hosts = {h for h in (forwarded_host, host_header) if h}
+        if not origin_host or origin_host not in request_hosts:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Request origin is not allowed.",
+            )

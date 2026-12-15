@@ -431,6 +431,59 @@ class TestDatasetImportEndpoints(PostgreSQLTransactionTestCase):
             )
         self._assert_no_staging_leftovers()
 
+    def test_import_rejects_corrupt_zip_and_invalid_local_path_and_cleans_staging(self) -> None:
+        # 1) Corrupt ZIP upload must return 400 and leave no staging directories behind.
+        headers, body = _encode_multipart_upload(b"not-a-valid-zip-archive", "corrupt.zip")
+        st_corrupt, _, _ = asyncio.run(
+            asgi_request(
+                "POST",
+                "/api/datasets/import",
+                headers={**self.auth_headers, **headers},
+                body=body,
+            )
+        )
+        self.assertEqual(st_corrupt, 400)
+        self._assert_no_staging_leftovers()
+
+        # 2) Non-existent local import path must return 400 cleanly.
+        missing_path = self.external_dir / "does_not_exist"
+        st_missing, _, _ = self.request(
+            "POST",
+            "/api/datasets/import-local",
+            json_body={
+                "source_path": str(missing_path),
+                "mode": "link",
+                "dataset_name": "missing_local",
+            },
+        )
+        self.assertEqual(st_missing, 400)
+        self._assert_no_staging_leftovers()
+
+        # 3) Duplicate dataset name on local import returns 409 Conflict.
+        src_ds = self.external_dir / "dup_src"
+        _create_sample_dataset_dir(src_ds, total_frames=4)
+        st_first, _, _ = self.request(
+            "POST",
+            "/api/datasets/import-local",
+            json_body={
+                "source_path": str(src_ds),
+                "mode": "copy",
+                "dataset_name": "dup_local_ds",
+            },
+        )
+        self.assertEqual(st_first, 200)
+        st_dup, _, _ = self.request(
+            "POST",
+            "/api/datasets/import-local",
+            json_body={
+                "source_path": str(src_ds),
+                "mode": "copy",
+                "dataset_name": "dup_local_ds",
+            },
+        )
+        self.assertEqual(st_dup, 409)
+        self._assert_no_staging_leftovers()
+
 
 if __name__ == "__main__":
     unittest.main()

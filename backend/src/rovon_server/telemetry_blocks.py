@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import struct
-import tempfile
 import threading
 from collections import defaultdict
 from collections.abc import Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,6 +16,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from .cache_file_utils import write_block_atomically
 from .database import get_cache_dir
 
 TELEMETRY_BLOCK_SIZE = 100
@@ -376,35 +374,6 @@ def _parse_block_header(payload: bytes) -> tuple[int, int, int, int] | None:
     return int(slot_count), int(samples_per_slot), int(state_dim), int(action_dim)
 
 
-def _write_block_atomically(
-    block_dir: Path,
-    block_index: int,
-    target_path: Path,
-    payload: bytes,
-) -> None:
-    """Persist binary block via atomic rename and prune superseded fingerprints for the block."""
-    block_dir.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        dir=str(block_dir),
-        prefix=f".tmp_block_{block_index:05d}_",
-        suffix=".tlb",
-    )
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(payload)
-        os.replace(tmp_path, target_path)
-    except BaseException:
-        with suppress(OSError):
-            tmp_path.unlink()
-        raise
-
-    for stale in block_dir.glob(f"block_{block_index:05d}_*"):
-        if stale != target_path:
-            with suppress(OSError):
-                stale.unlink()
-
-
 def get_telemetry_cache_namespace(dataset_id: str) -> str:
     """Return the deterministic disk cache namespace directory name for a dataset's TLB1 blocks."""
     return hashlib.sha256(dataset_id.encode("utf-8")).hexdigest()[:24]
@@ -465,7 +434,7 @@ def get_or_build_telemetry_block(
             action_names,
             fps,
         )
-        _write_block_atomically(block_dir, block_index, target_path, payload)
+        write_block_atomically(block_dir, block_index, target_path, payload, suffix=".tlb")
         return TelemetryBlockResult(
             content=payload,
             slot_count=slot_count,

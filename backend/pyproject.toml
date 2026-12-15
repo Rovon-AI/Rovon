@@ -77,5 +77,14 @@ extend-immutable-calls = [
 
 [dependency-groups]
 dev = [
+    "coverage>=7.6.0",
     "ruff>=0.17.7",
 ]
+
+[tool.coverage.run]
+source = ["src/rovon_server"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false

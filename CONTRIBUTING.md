@@ -42,12 +42,14 @@ Keep both English (`docs/`) and Japanese (`docs/ja/`) documentation synchronized
 ## Running Tests & Checks
 
 ```bash
-# Backend Lint & Live PostgreSQL SAVEPOINT Integration Tests
+# Backend Lint, Live PostgreSQL SAVEPOINT Integration Tests & Coverage (report-only)
 cd backend && uv run ruff check src tests
 cd backend && uv run python -m unittest discover -s tests
+cd backend && uv run coverage run -m unittest discover -s tests && uv run coverage report
 
-# Frontend Lint, Type Check, Vitest Unit Tests & Production Build
+# Frontend Lint, Type Check, Vitest Unit Tests, Coverage (report-only) & Production Build
 cd frontend && npm run lint && npx tsc --noEmit && npm run test && npm run build
+cd frontend && npm run test:coverage
 
 # Frontend Playwright Mock E2E (install Chromium once via `npx playwright install chromium`)
 cd frontend && npm run test:e2e
