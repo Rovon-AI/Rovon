@@ -172,7 +172,7 @@ function EpisodeRowInner({
               </span>
             )}
             <span
-              className={`shrink-0 font-mono text-xs tabular-nums group-hover:hidden group-focus-within:hidden ${
+              className={`shrink-0 font-mono text-xs tabular-nums ${
                 isSelected
                   ? "text-blue-700 dark:text-blue-300"
                   : "text-slate-400 dark:text-neutral-500"
@@ -180,10 +180,11 @@ function EpisodeRowInner({
             >
               {episode.duration_s.toFixed(1)}s
             </span>
+            <span aria-hidden="true" className="h-6 w-6 shrink-0" />
           </span>
         </span>
         <span
-          className={`mt-1 block truncate text-xs ${
+          className={`mt-1 block truncate pr-2.5 font-sans text-xs ${
             episode.is_deleted
               ? "text-slate-400 line-through dark:text-neutral-500"
               : isSelected
@@ -195,11 +196,12 @@ function EpisodeRowInner({
         </span>
       </button>
       {canEdit && !episode.is_deleted && !lockHolder && (
-        <span className="absolute right-1 top-1/2 z-10 hidden -translate-y-1/2 group-hover:flex group-focus-within:flex">
+        <span className="invisible absolute top-0 right-3 z-10 h-6 w-6 opacity-0 transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
           <EpisodeDeleteButton
             episodeIndex={episode.episode_index}
             confirmBeforeDelete={confirmBeforeDelete}
             disabled={isMutating}
+            compact
             onDelete={() => onDeleteEpisode(episode.id)}
           />
         </span>

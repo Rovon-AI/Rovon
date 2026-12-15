@@ -91,6 +91,7 @@ test("moves to the next active episode after deleting the selected episode", asy
 
   const firstEpisode = page.locator("aside button").filter({ hasText: "#00" }).first();
   await firstEpisode.click();
+  await expect(firstEpisode.getByText(/^\d+\.\ds$/)).toBeVisible();
   const firstEpisodeBox = await firstEpisode.boundingBox();
   const sidebarDeleteButton = page.getByRole("button", { name: "Delete episode 0" }).first();
   const sidebarDeleteBox = await sidebarDeleteButton.boundingBox();
@@ -98,9 +99,8 @@ test("moves to the next active episode after deleting the selected episode", asy
     throw new Error("Expected the episode row and its delete button to have visible bounds");
   }
   expect(sidebarDeleteBox.y).toBeGreaterThanOrEqual(firstEpisodeBox.y);
-  expect(sidebarDeleteBox.y + sidebarDeleteBox.height).toBeLessThanOrEqual(
-    firstEpisodeBox.y + firstEpisodeBox.height,
-  );
+  expect(sidebarDeleteBox.width).toBeLessThanOrEqual(24.5);
+  expect(sidebarDeleteBox.y + sidebarDeleteBox.height).toBeLessThanOrEqual(firstEpisodeBox.y + 24);
 
   await page.getByRole("button", { name: "Delete episode 0" }).last().click();
   await page.getByRole("button", { name: "Mark as Deleted" }).click();

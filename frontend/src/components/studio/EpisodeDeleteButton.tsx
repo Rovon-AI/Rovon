@@ -16,27 +16,28 @@ interface EpisodeDeleteButtonProps {
   episodeIndex: number;
   confirmBeforeDelete: boolean;
   disabled: boolean;
+  compact?: boolean;
   onDelete: () => void;
 }
-
-const buttonClassName =
-  "h-7 w-7 rounded text-slate-600 hover:bg-rose-50 hover:text-rose-600 focus-visible:text-rose-600 dark:text-neutral-400 dark:hover:bg-rose-950/50 dark:hover:text-rose-400";
 
 export function EpisodeDeleteButton({
   episodeIndex,
   confirmBeforeDelete,
   disabled,
+  compact = false,
   onDelete,
 }: EpisodeDeleteButtonProps) {
   const button = (
     <Button
       variant="ghost"
-      size="icon-sm"
+      size={compact ? "icon-xs" : "icon-sm"}
       disabled={disabled}
       onClick={confirmBeforeDelete ? undefined : onDelete}
       title="Delete episode (Delete)"
       aria-label={`Delete episode ${episodeIndex}`}
-      className={buttonClassName}
+      className={`rounded text-slate-600 hover:bg-rose-50 hover:text-rose-600 focus-visible:text-rose-600 dark:text-neutral-400 dark:hover:bg-rose-950/50 dark:hover:text-rose-400 ${
+        compact ? "h-6 w-6" : "h-7 w-7"
+      }`}
     >
       <Trash2 className="h-3.5 w-3.5" />
     </Button>
