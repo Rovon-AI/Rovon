@@ -630,6 +630,44 @@ class TestConcurrentEditing(PostgreSQLTransactionTestCase):
         self.assertIn('"actor_id":"actor-bob"', decoded)
         self.assertEqual(dataset_event_hub.subscriber_count(self.dataset_id), 0)
 
+    def test_sse_events_presence_type_and_access_changed_branch(self) -> None:
+        async def _consume_presence_after_access_check() -> tuple[int, bytes]:
+            task = asyncio.create_task(
+                asgi_request(
+                    "GET",
+                    f"/api/datasets/{self.dataset_id}/events?max_events=1",
+                    headers=self.auth_headers,
+                )
+            )
+            for _ in range(50):
+                if dataset_event_hub.subscriber_count(self.dataset_id) >= 1:
+                    break
+                await asyncio.sleep(0.01)
+
+            self.assertEqual(dataset_event_hub.subscriber_count(self.dataset_id), 1)
+            # access_changed while still authorized is skipped without closing stream.
+            dataset_event_hub.publish_local(
+                {
+                    "type": "access_changed",
+                    "dataset_id": self.dataset_id,
+                }
+            )
+            dataset_event_hub.publish_local(
+                {
+                    "type": "presence_changed",
+                    "dataset_id": self.dataset_id,
+                    "actor_id": ACTOR_BOB,
+                }
+            )
+            status, _, body = await asyncio.wait_for(task, timeout=3.0)
+            return status, body
+
+        status, raw_body = asyncio.run(_consume_presence_after_access_check())
+        self.assertEqual(status, 200)
+        decoded = raw_body.decode("utf-8")
+        self.assertIn("event: presence_changed", decoded)
+        self.assertEqual(dataset_event_hub.subscriber_count(self.dataset_id), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

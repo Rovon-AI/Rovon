@@ -9,6 +9,7 @@
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "test:e2e:fullstack": "playwright test -c playwright.fullstack.config.ts"
@@ -32,8 +33,8 @@
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
-    "typescript7": "npm:typescript@^7.0.2",
     "@vitejs/plugin-react": "^5.0.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.0.0",
     "eslint-plugin-react-refresh": "^0.4.20",
@@ -41,6 +42,7 @@
     "tailwindcss": "^4.1.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.32.0",
+    "typescript7": "npm:typescript@^7.0.2",
     "vite": "^8.4.2",
     "vitest": "^5.1.2"
   }

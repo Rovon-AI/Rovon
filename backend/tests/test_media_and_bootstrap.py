@@ -320,6 +320,26 @@ class TestMediaAndBootstrap(PostgreSQLTransactionTestCase):
             404,
         )
 
+    def test_corrupt_telemetry_cache_is_rebuilt_cleanly(self) -> None:
+        st_tb, _, body_tb = self.request(
+            "GET", f"/api/datasets/{self.dataset_id}/telemetry/blocks/0"
+        )
+        self.assertEqual(st_tb, 200)
+        self.assertEqual(body_tb[:4], b"TLB1")
+
+        cached_files = list((self.cache_dir / "telemetry").rglob("block_00000_*.tlb"))
+        self.assertEqual(len(cached_files), 1)
+        cache_file = cached_files[0]
+
+        # Corrupt the cached .tlb file on disk and verify the endpoint rebuilds it.
+        cache_file.write_bytes(b"CORRUPT")
+        st_rebuilt, _, body_rebuilt = self.request(
+            "GET", f"/api/datasets/{self.dataset_id}/telemetry/blocks/0"
+        )
+        self.assertEqual(st_rebuilt, 200)
+        self.assertEqual(body_rebuilt[:4], b"TLB1")
+        self.assertEqual(cache_file.read_bytes(), body_rebuilt)
+
 
 if __name__ == "__main__":
     unittest.main()

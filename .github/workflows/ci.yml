@@ -49,11 +49,13 @@ jobs:
         working-directory: backend
         run: uv run ruff check src tests
 
-      - name: Run PostgreSQL SAVEPOINT integration tests
+      - name: Run PostgreSQL SAVEPOINT integration tests with coverage
         working-directory: backend
         env:
           DATABASE_URL: postgresql+psycopg://rovon:rovon@127.0.0.1:5432/rovon
-        run: uv run python -m unittest discover -s tests -v
+        run: |
+          uv run coverage run -m unittest discover -s tests -v
+          uv run coverage report | tee -a "$GITHUB_STEP_SUMMARY"
 
   frontend-checks:
     name: Frontend Lint, Typecheck, Unit Tests & Build
@@ -81,8 +83,9 @@ jobs:
       - name: TypeScript typecheck
         run: npx tsc --noEmit
 
-      - name: Run Vitest unit tests
-        run: npm run test
+      - name: Run Vitest unit tests with coverage
+        run: |
+          npm run test:coverage | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build Vite production bundle
         run: npm run build

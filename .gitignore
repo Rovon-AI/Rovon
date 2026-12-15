@@ -18,6 +18,8 @@ backend/src/rovon_server/_frontend_dist/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+backend/.coverage
+backend/htmlcov/
 
 # Node / Vite
 frontend/node_modules/
@@ -26,6 +28,7 @@ frontend/.next/
 frontend/out/
 frontend/playwright-report/
 frontend/test-results/
+frontend/coverage/
 *.tsbuildinfo
 npm-debug.log*
 

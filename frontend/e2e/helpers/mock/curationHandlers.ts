@@ -256,6 +256,50 @@ export async function handleDatasetAndCurationRoutes(
     return true;
   }
 
+  const epTrimResetMatch = /^\/api\/episodes\/([^/]+)\/trim\/reset$/.exec(pathname);
+  if (epTrimResetMatch && method === "POST") {
+    const epId = decodeURIComponent(epTrimResetMatch[1]);
+    const loc = state.findEpisodeLocation(epId);
+    if (!loc) {
+      await fulfillJson(route, { detail: "Episode not found." }, 404);
+      return true;
+    }
+    loc.state.undoStack.push({ episodes: cloneEpisodes(loc.state.episodes), label: "Reset trim" });
+    let cursor = 0;
+    const resetClips = loc.episode.clips.map((c) => {
+      const total = c.source_total_frames;
+      const updated = {
+        ...c,
+        start_frame: 0,
+        end_frame: Math.max(0, total - 1),
+        frame_count: total,
+        timeline_start_frame: cursor,
+        timeline_end_frame: cursor + Math.max(0, total - 1),
+      };
+      cursor += total;
+      return updated;
+    });
+    loc.state.episodes[loc.index] = {
+      ...loc.episode,
+      version: (loc.episode.version ?? 1) + 1,
+      length: cursor,
+      duration_s: cursor / loc.episode.fps,
+      is_trimmed: false,
+      clips: resetClips,
+    };
+    const history = buildHistory(loc.state);
+    const detail = { ...loc.state.episodes[loc.index], history };
+    await fulfillJson(route, {
+      dataset_id: loc.datasetId,
+      action_label: "Reset trim",
+      affected_episode_ids: [detail.id],
+      selected_episode_id: detail.id,
+      history,
+      episode_detail: detail,
+    });
+    return true;
+  }
+
   const epSplitMatch = /^\/api\/episodes\/([^/]+)\/split$/.exec(pathname);
   if (epSplitMatch && method === "POST") {
     const epId = decodeURIComponent(epSplitMatch[1]);
