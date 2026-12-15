@@ -15,7 +15,6 @@ export function SettingsPlaybackSection() {
     setDefaultPlaybackRate,
     setFrameSkipStep,
     setShowDeleted,
-    setConfirmBeforeDelete,
     setShowPresenceViewers,
     setShowConflictModal,
   } = useRovonSettings();
@@ -140,21 +139,6 @@ export function SettingsPlaybackSection() {
               </p>
             </div>
             <Switch checked={settings.showDeleted} onCheckedChange={setShowDeleted} />
-          </label>
-
-          <label className="flex cursor-pointer items-center justify-between gap-4 px-5 py-4 hover:bg-neutral-50 dark:hover:bg-neutral-800/60">
-            <div>
-              <div className="text-sm font-semibold text-neutral-950 dark:text-neutral-100">
-                {p.confirmDeleteTitle}
-              </div>
-              <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
-                {p.confirmDeleteDesc}
-              </p>
-            </div>
-            <Switch
-              checked={settings.confirmBeforeDelete}
-              onCheckedChange={setConfirmBeforeDelete}
-            />
           </label>
 
           <label className="flex cursor-pointer items-center justify-between gap-4 px-5 py-4 hover:bg-neutral-50 dark:hover:bg-neutral-800/60">

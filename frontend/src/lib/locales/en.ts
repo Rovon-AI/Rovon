@@ -577,9 +577,6 @@ export const EN_MESSAGES: AppMessages = {
       curationTitle: "Curation",
       showDeletedTitle: "Show soft-deleted episodes by default",
       showDeletedDesc: "Hide soft-deleted episodes in the sidebar to focus on active episodes.",
-      confirmDeleteTitle: "Show confirmation dialog before deleting",
-      confirmDeleteDesc:
-        "Turn off for rapid one-key soft-deletion while curating large datasets (Undo still available).",
       showPresenceViewersTitle: "Show viewers in presence",
       showPresenceViewersDesc:
         "Display read-only Viewer members alongside editors in Studio and Dataset active lists.",
@@ -711,9 +708,6 @@ export const EN_MESSAGES: AppMessages = {
     autoPlayDescription: "Automatically start playback when selecting a different episode.",
     showDeletedLabel: "Show deleted episodes",
     showDeletedDescription: "Include soft-deleted episodes in the studio episode sidebar.",
-    confirmDeleteLabel: "Confirm before delete",
-    confirmDeleteDescription:
-      "Prompt with a confirmation dialog before soft-deleting an episode.",
     playbackRateLabel: "Default playback speed",
     playbackRateDescription: "Initial playback rate used when opening Curation Studio.",
     languageLabel: "Interface language",

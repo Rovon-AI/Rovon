@@ -1,8 +1,7 @@
-import { Lock, Users } from "lucide-react";
+import { Ellipsis, Lock, Users } from "lucide-react";
 import { memo } from "react";
 import { UserAvatar } from "@/components/UserAvatar";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   Popover,
   PopoverContent,
@@ -11,11 +10,13 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
-import { formatMessage, useLocale } from "@/lib/i18n";
+import { sortParticipants } from "@/lib/collaboration";
+import { useLocale } from "@/lib/i18n";
 import type { PresenceParticipant } from "@/types/rovon";
 
 interface CollaboratorsPopoverProps {
   participants: PresenceParticipant[];
+  selfUserId: string;
   selfScopedActorId: string | null;
   episodeAutoLock: boolean;
   showViewers: boolean;
@@ -25,6 +26,7 @@ interface CollaboratorsPopoverProps {
 
 function CollaboratorsPopoverInner({
   participants,
+  selfUserId,
   selfScopedActorId,
   episodeAutoLock,
   showViewers,
@@ -38,57 +40,85 @@ function CollaboratorsPopoverInner({
     (participant) => !selfScopedActorId || participant.actor_id !== selfScopedActorId,
   );
   const displayRoster = participants.length > 0 ? participants : [];
-  const avatarStack = otherParticipants.slice(0, 3);
-  const extraOtherCount = Math.max(0, otherParticipants.length - avatarStack.length);
+  const uniqueRemoteParticipants = new Map<string, PresenceParticipant>();
+  for (const participant of sortParticipants(
+    otherParticipants.filter((entry) => entry.user_id !== selfUserId),
+  )) {
+    if (!uniqueRemoteParticipants.has(participant.user_id)) {
+      uniqueRemoteParticipants.set(participant.user_id, participant);
+    }
+  }
+  const avatarParticipants = [...uniqueRemoteParticipants.values()];
+  const avatarStack = avatarParticipants.slice(0, 3);
 
   return (
     <Popover>
       <PopoverTrigger
         render={
-          <Button
+          <button
             type="button"
-            variant="outline"
-            size="sm"
             aria-label={c.popoverTitle}
             title={c.popoverTitle}
-            className="h-7 gap-1.5 rounded-md border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+            className="flex h-8 shrink-0 items-center justify-center rounded-full p-0 outline-none focus-visible:ring-2 focus-visible:ring-[#0a4c95] dark:focus-visible:ring-blue-500"
           />
         }
       >
         {avatarStack.length > 0 ? (
           <span className="flex items-center -space-x-1.5">
-            {avatarStack.map((participant) => (
-              <span
-                key={participant.actor_id}
-                className={`inline-flex rounded-full ring-2 ${
-                  participant.has_lock
-                    ? "ring-amber-500 dark:ring-amber-400"
-                    : participant.mode === "editing"
-                      ? "ring-blue-600 dark:ring-blue-400"
-                      : "ring-white dark:ring-neutral-900"
-                }`}
-              >
-                <UserAvatar
-                  displayName={participant.display_name}
-                  username={participant.username}
-                  avatarUrl={participant.avatar_url}
-                  size="xs"
-                  className="h-5 w-5 text-[10px]"
-                />
-              </span>
-            ))}
-            {extraOtherCount > 0 && (
-              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-zinc-200 bg-zinc-100 px-1 font-mono text-[10px] font-semibold text-zinc-700 tabular-nums dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
-                +{extraOtherCount}
-              </span>
-            )}
+            {avatarStack.map((participant, index) => {
+              const avatarVisibility =
+                index === 0
+                  ? "inline-flex"
+                  : index === 1
+                    ? "hidden sm:inline-flex"
+                    : "hidden lg:inline-flex";
+              const overflowVisibility =
+                index === 0
+                  ? "sm:hidden"
+                  : index === 1
+                    ? "hidden sm:flex lg:hidden"
+                    : "hidden lg:flex";
+              const hasOverflowAtBreakpoint =
+                index === 0
+                  ? avatarParticipants.length > 1
+                  : index === 1
+                    ? avatarParticipants.length > 2
+                    : avatarParticipants.length > 3;
+
+              return (
+                <span
+                  key={participant.actor_id}
+                  title={participant.display_name}
+                  className={`relative rounded-full ring-2 ${avatarVisibility} ${
+                    participant.has_lock
+                      ? "ring-amber-500 dark:ring-amber-400"
+                      : participant.mode === "editing"
+                        ? "ring-blue-600 dark:ring-blue-400"
+                        : "ring-white dark:ring-neutral-900"
+                  }`}
+                >
+                  <UserAvatar
+                    displayName={participant.display_name}
+                    username={participant.username}
+                    avatarUrl={participant.avatar_url}
+                    size="xs"
+                    className="h-6 w-6 text-[10px]"
+                  />
+                  {hasOverflowAtBreakpoint && (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute inset-0 z-10 items-center justify-center rounded-full bg-neutral-900/75 text-white ring-2 ring-white dark:bg-neutral-950/80 dark:ring-neutral-900 ${overflowVisibility}`}
+                    >
+                      <Ellipsis className="h-4 w-4" strokeWidth={2} />
+                    </span>
+                  )}
+                </span>
+              );
+            })}
           </span>
         ) : (
           <Users className="h-3.5 w-3.5 text-zinc-500 dark:text-neutral-400" strokeWidth={1.75} />
         )}
-        <span className="hidden font-mono text-[11px] tabular-nums sm:inline">
-          {formatMessage(c.activeCountLabel, { count: participants.length })}
-        </span>
       </PopoverTrigger>
 
       <PopoverContent

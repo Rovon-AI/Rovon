@@ -28,7 +28,6 @@ describe("settings", () => {
     const parsed = parseStoredSettings(
       JSON.stringify({
         showDeleted: false,
-        confirmBeforeDelete: "yes", // invalid type -> fallback true
         autoPlay: false,
         defaultPlaybackRate: 1.5,
         frameSkipStep: 30,
@@ -39,7 +38,6 @@ describe("settings", () => {
 
     expect(parsed).toEqual({
       showDeleted: false,
-      confirmBeforeDelete: DEFAULT_ROVON_SETTINGS.confirmBeforeDelete,
       autoPlay: false,
       defaultPlaybackRate: 1.5,
       frameSkipStep: 30,

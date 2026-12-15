@@ -542,8 +542,6 @@ export interface AppMessages {
       curationTitle: string;
       showDeletedTitle: string;
       showDeletedDesc: string;
-      confirmDeleteTitle: string;
-      confirmDeleteDesc: string;
       showPresenceViewersTitle: string;
       showPresenceViewersDesc: string;
       showConflictModalTitle: string;
@@ -663,8 +661,6 @@ export interface AppMessages {
     autoPlayDescription: string;
     showDeletedLabel: string;
     showDeletedDescription: string;
-    confirmDeleteLabel: string;
-    confirmDeleteDescription: string;
     playbackRateLabel: string;
     playbackRateDescription: string;
     languageLabel: string;

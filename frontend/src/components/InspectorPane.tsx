@@ -4,7 +4,6 @@ import { CollaborationBanners } from "@/components/inspector/CollaborationBanner
 import { EditTab } from "@/components/inspector/EditTab";
 import { OverviewTab } from "@/components/inspector/OverviewTab";
 import { Button } from "@/components/ui/button";
-import { EpisodeDeleteButton } from "@/components/studio/EpisodeDeleteButton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getClipsSignature } from "@/lib/clipPlayback";
 import type { PlaybackStore } from "@/lib/playbackStore";
@@ -20,7 +19,6 @@ interface InspectorPaneProps {
   isMutating: boolean;
   canEdit?: boolean;
   hasBaseEditPermission?: boolean;
-  confirmBeforeDelete: boolean;
   lockedByOther?: PresenceParticipant | null;
   otherEditorsOnEpisode?: PresenceParticipant[];
   isIdleReleased?: boolean;
@@ -34,7 +32,6 @@ interface InspectorPaneProps {
   onResumeEditing?: () => void;
   onForceReleaseLock?: (episodeId: string) => void;
   onApplyRemoteUpdate?: () => void;
-  onDeleteEpisode: (episodeId: string) => void;
   onRestoreEpisode: (episodeId: string) => void;
   onTrimEpisode: (episodeId: string, startFrame: number, endFrame: number) => void;
   onResetTrim: (episodeId: string) => void;
@@ -54,7 +51,6 @@ function InspectorPaneInner({
   isMutating,
   canEdit = true,
   hasBaseEditPermission = true,
-  confirmBeforeDelete,
   lockedByOther = null,
   otherEditorsOnEpisode = [],
   isIdleReleased = false,
@@ -68,7 +64,6 @@ function InspectorPaneInner({
   onResumeEditing,
   onForceReleaseLock,
   onApplyRemoteUpdate,
-  onDeleteEpisode,
   onRestoreEpisode,
   onTrimEpisode,
   onResetTrim,
@@ -82,7 +77,6 @@ function InspectorPaneInner({
   const [activeTab, setActiveTab] = useState<InspectorTab>("overview");
   const clipsSignature = episode ? getClipsSignature(episode.clips) : "";
   const liveEpisodeIndex = selectedSummary?.episode_index ?? episode?.episode_index ?? 0;
-  const isDeleted = selectedSummary?.is_deleted ?? episode?.is_deleted ?? false;
 
   return (
     <aside
@@ -113,14 +107,6 @@ function InspectorPaneInner({
             <TabsTrigger value="overview">Overview</TabsTrigger>
             <TabsTrigger value="edit">Edit</TabsTrigger>
           </TabsList>
-          {episode && !isDeleted && canEdit && !lockedByOther && (
-            <EpisodeDeleteButton
-              episodeIndex={liveEpisodeIndex}
-              confirmBeforeDelete={confirmBeforeDelete}
-              disabled={isMutating}
-              onDelete={() => onDeleteEpisode(episode.id)}
-            />
-          )}
         </div>
 
         {isLoading ? (
