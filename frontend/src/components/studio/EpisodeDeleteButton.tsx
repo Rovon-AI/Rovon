@@ -30,16 +30,14 @@ export function EpisodeDeleteButton({
   const button = (
     <Button
       variant="ghost"
-      size={compact ? "icon-xs" : "icon-sm"}
+      size="icon-sm"
       disabled={disabled}
       onClick={confirmBeforeDelete ? undefined : onDelete}
       title="Delete episode (Delete)"
       aria-label={`Delete episode ${episodeIndex}`}
-      className={`rounded text-slate-600 hover:bg-rose-50 hover:text-rose-600 focus-visible:text-rose-600 dark:text-neutral-400 dark:hover:bg-rose-950/50 dark:hover:text-rose-400 ${
-        compact ? "h-6 w-6" : "h-7 w-7"
-      }`}
+      className="inline-flex items-center justify-center rounded text-slate-600 hover:bg-rose-50 hover:text-rose-600 focus-visible:text-rose-600 dark:text-neutral-400 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
     >
-      <Trash2 className={compact ? "h-5 w-5" : "h-3.5 w-3.5"} />
+      <Trash2 className={compact ? "h-4 w-4" : "h-3.5 w-3.5"} />
     </Button>
   );
 

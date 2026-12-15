@@ -92,15 +92,24 @@ test("moves to the next active episode after deleting the selected episode", asy
   const firstEpisode = page.locator("aside button").filter({ hasText: "#00" }).first();
   await firstEpisode.click();
   await expect(firstEpisode.getByText(/^\d+\.\ds$/)).toBeVisible();
-  const firstEpisodeBox = await firstEpisode.boundingBox();
-  const sidebarDeleteButton = page.getByRole("button", { name: "Delete episode 0" }).first();
+  const firstEpisodeRow = firstEpisode.locator("xpath=..");
+  const firstEpisodeBox = await firstEpisodeRow.boundingBox();
+  const sidebarDeleteButton = firstEpisodeRow.getByRole("button", {
+    name: "Delete episode 0",
+  });
   const sidebarDeleteBox = await sidebarDeleteButton.boundingBox();
   if (!firstEpisodeBox || !sidebarDeleteBox) {
     throw new Error("Expected the episode row and its delete button to have visible bounds");
   }
-  expect(sidebarDeleteBox.y).toBeGreaterThanOrEqual(firstEpisodeBox.y);
-  expect(sidebarDeleteBox.width).toBeLessThanOrEqual(24.5);
-  expect(sidebarDeleteBox.y + sidebarDeleteBox.height).toBeLessThanOrEqual(firstEpisodeBox.y + 24);
+  expect(sidebarDeleteBox.width).toBeLessThanOrEqual(28.5);
+  expect(sidebarDeleteBox.height).toBeLessThanOrEqual(28.5);
+  expect(
+    Math.abs(
+      sidebarDeleteBox.y +
+        sidebarDeleteBox.height / 2 -
+        (firstEpisodeBox.y + firstEpisodeBox.height / 2),
+    ),
+  ).toBeLessThanOrEqual(1);
 
   await page.getByRole("button", { name: "Delete episode 0" }).last().click();
   await page.getByRole("button", { name: "Mark as Deleted" }).click();

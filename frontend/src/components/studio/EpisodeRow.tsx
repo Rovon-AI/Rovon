@@ -100,7 +100,7 @@ function EpisodeRowInner({
           event.stopPropagation();
           onSelectEpisode(episode.id);
         }}
-        className={`flex h-full min-w-0 flex-1 cursor-pointer select-none flex-col justify-center py-2 pr-3 ${
+        className={`flex h-full min-w-0 flex-1 cursor-pointer select-none flex-col justify-center py-2 ${
           canEdit ? "pl-1" : "pl-3"
         } text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500`}
       >
@@ -180,11 +180,10 @@ function EpisodeRowInner({
             >
               {episode.duration_s.toFixed(1)}s
             </span>
-            <span aria-hidden="true" className="w-6 shrink-0" />
           </span>
         </span>
         <span
-          className={`mt-1 block truncate pr-2.5 font-sans text-xs ${
+          className={`mt-1 block truncate font-sans text-xs ${
             episode.is_deleted
               ? "text-slate-400 line-through dark:text-neutral-500"
               : isSelected
@@ -195,9 +194,9 @@ function EpisodeRowInner({
           {episode.task_summary}
         </span>
       </button>
-      <div className="flex h-full w-6 shrink-0 flex-col">
+      <div className="flex h-full w-8 shrink-0 items-center justify-center">
         {canEdit && !episode.is_deleted && !lockHolder && (
-          <span className="invisible block h-6 w-6 opacity-0 transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+          <span className="invisible opacity-0 transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
             <EpisodeDeleteButton
               episodeIndex={episode.episode_index}
               confirmBeforeDelete={confirmBeforeDelete}
