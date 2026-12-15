@@ -66,8 +66,7 @@ function EpisodeRowInner({
 
   return (
     <div
-      onClick={() => onSelectEpisode(episode.id)}
-      className={`group flex h-[56px] cursor-pointer select-none items-stretch border-b border-l-2 border-b-zinc-100 transition-colors duration-100 dark:border-b-neutral-800/80 ${rowStyle}`}
+      className={`group relative flex h-[56px] select-none items-stretch border-b border-l-2 border-b-zinc-100 transition-colors duration-100 dark:border-b-neutral-800/80 ${rowStyle}`}
     >
       {canEdit && (
         <div
@@ -172,19 +171,6 @@ function EpisodeRowInner({
                 )}
               </span>
             )}
-            {canEdit && !episode.is_deleted && !lockHolder && (
-              <span
-                onClick={(event) => event.stopPropagation()}
-                className="hidden group-hover:inline-flex group-focus-within:inline-flex"
-              >
-                <EpisodeDeleteButton
-                  episodeIndex={episode.episode_index}
-                  confirmBeforeDelete={confirmBeforeDelete}
-                  disabled={isMutating}
-                  onDelete={() => onDeleteEpisode(episode.id)}
-                />
-              </span>
-            )}
             <span
               className={`shrink-0 font-mono text-xs tabular-nums group-hover:hidden group-focus-within:hidden ${
                 isSelected
@@ -208,6 +194,16 @@ function EpisodeRowInner({
           {episode.task_summary}
         </span>
       </button>
+      {canEdit && !episode.is_deleted && !lockHolder && (
+        <span className="absolute right-1 top-1/2 z-10 hidden -translate-y-1/2 group-hover:flex group-focus-within:flex">
+          <EpisodeDeleteButton
+            episodeIndex={episode.episode_index}
+            confirmBeforeDelete={confirmBeforeDelete}
+            disabled={isMutating}
+            onDelete={() => onDeleteEpisode(episode.id)}
+          />
+        </span>
+      )}
     </div>
   );
 }

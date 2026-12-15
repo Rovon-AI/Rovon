@@ -20,7 +20,7 @@ interface EpisodeDeleteButtonProps {
 }
 
 const buttonClassName =
-  "h-7 w-7 rounded text-slate-400 hover:bg-rose-50 hover:text-rose-600 focus-visible:text-rose-600 dark:text-neutral-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400";
+  "h-7 w-7 rounded text-slate-600 hover:bg-rose-50 hover:text-rose-600 focus-visible:text-rose-600 dark:text-neutral-400 dark:hover:bg-rose-950/50 dark:hover:text-rose-400";
 
 export function EpisodeDeleteButton({
   episodeIndex,
