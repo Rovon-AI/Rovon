@@ -415,6 +415,13 @@ class MergeEpisodesRequest(BaseModel):
     expected_versions: dict[str, int] | None = None
 
 
+class BulkDeleteEpisodesRequest(BaseModel):
+    """List of 1+ curated episode IDs to mark as deleted in a single operation."""
+
+    episode_ids: list[str] = Field(min_length=1)
+    expected_versions: dict[str, int] | None = None
+
+
 class ReorderClipsRequest(BaseModel):
     """Permutation of current clip indices ``[0..N-1]``."""
 

@@ -139,7 +139,7 @@ export function useConflictResolution({
     const affectedIds =
       "episodeId" in action && action.episodeId
         ? [action.episodeId]
-        : action.kind === "merge"
+        : action.kind === "merge" || action.kind === "bulk_delete"
           ? action.episodeIds
           : [];
     setIsResolvingConflict(true);

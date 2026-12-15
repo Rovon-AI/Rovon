@@ -1,8 +1,20 @@
-import { Download, GitMerge, Loader2, Search, Upload, X } from "lucide-react";
+import { Download, GitMerge, Loader2, Search, Trash2, Upload, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EpisodeRow } from "@/components/studio/EpisodeRow";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { formatMessage, useLocale } from "@/lib/i18n";
 import { computeScrollTargetForIndex, computeVirtualWindow } from "@/lib/virtualList";
 import type { EpisodeSummary, PresenceParticipant } from "@/types/rovon";
 
@@ -41,6 +53,7 @@ interface EpisodeSidebarProps {
   onToggleMergeId: (episodeId: string) => void;
   onClearMergeSelection: () => void;
   onMergeSelected: () => void;
+  onBulkDeleteSelected: () => void;
   onOpenImport: () => void;
   onExportZip: () => void;
   onLoadMore: () => void;
@@ -83,12 +96,15 @@ function EpisodeSidebarInner({
   onToggleMergeId,
   onClearMergeSelection,
   onMergeSelected,
+  onBulkDeleteSelected,
   onOpenImport,
   onExportZip,
   onLoadMore,
   onClose,
   className = "",
 }: EpisodeSidebarProps) {
+  const { messages } = useLocale();
+  const bulkActions = messages.studio.bulkActions;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const [scrollTop, setScrollTop] = useState<number>(0);
@@ -354,31 +370,84 @@ function EpisodeSidebarInner({
         </div>
       )}
 
-      {/* Compact Merge bar when 2+ episodes are checked */}
-      {canEdit && selectedMergeIds.length >= 2 && (
-        <div className="flex select-none items-center gap-1.5 border-t border-slate-200 bg-slate-50 p-2.5 dark:border-neutral-800 dark:bg-neutral-950">
-          <Button
-            size="sm"
-            disabled={isMutating}
-            onClick={onMergeSelected}
-            className="h-8 flex-1 bg-blue-600 text-xs font-medium text-white hover:bg-blue-700 dark:hover:bg-blue-500"
-          >
-            <GitMerge className="h-3.5 w-3.5" />
-            <span>Merge Selected ({selectedMergeIds.length})</span>
-          </Button>
+      {/* Compact bulk action bar when 1+ episodes are checked */}
+      {canEdit && selectedMergeIds.length >= 1 && (() => {
+        const deleteButton = (
           <Button
             variant="outline"
-            size="icon"
+            size="sm"
             disabled={isMutating}
-            onClick={onClearMergeSelection}
-            title="Clear selection"
-            aria-label="Clear merge selection"
-            className="h-8 w-8 border-slate-200 bg-white text-slate-500 hover:bg-slate-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800"
+            onClick={confirmBeforeDelete ? undefined : onBulkDeleteSelected}
+            className="h-8 flex-1 border-rose-200 bg-rose-50 px-2 text-xs font-medium text-rose-700 hover:bg-rose-100 hover:text-rose-800 dark:border-rose-900/80 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950"
           >
-            <X className="h-3.5 w-3.5" />
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>
+              {formatMessage(bulkActions.deleteSelected, {
+                count: selectedMergeIds.length,
+              })}
+            </span>
           </Button>
-        </div>
-      )}
+        );
+        return (
+          <div className="flex select-none items-center gap-1.5 border-t border-slate-200 bg-slate-50 p-2.5 dark:border-neutral-800 dark:bg-neutral-950">
+            {confirmBeforeDelete ? (
+              <AlertDialog>
+                <AlertDialogTrigger render={deleteButton} />
+                <AlertDialogContent className="rounded-md border border-slate-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+                  <AlertDialogHeader>
+                    <AlertDialogTitle className="text-sm font-semibold text-slate-900 dark:text-neutral-50">
+                      {formatMessage(bulkActions.bulkDeleteConfirmTitle, {
+                        count: selectedMergeIds.length,
+                      })}
+                    </AlertDialogTitle>
+                    <AlertDialogDescription className="text-xs leading-relaxed text-slate-500 dark:text-neutral-400">
+                      {bulkActions.bulkDeleteConfirmDesc}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter className="border-t border-slate-100 bg-slate-50 dark:border-neutral-800 dark:bg-neutral-950">
+                    <AlertDialogCancel className="border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800">
+                      {bulkActions.cancel}
+                    </AlertDialogCancel>
+                    <AlertDialogAction
+                      onClick={onBulkDeleteSelected}
+                      className="bg-rose-600 text-xs text-white hover:bg-rose-700"
+                    >
+                      {bulkActions.bulkDeleteConfirmAction}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            ) : (
+              deleteButton
+            )}
+
+            <Button
+              size="sm"
+              disabled={isMutating || selectedMergeIds.length < 2}
+              onClick={onMergeSelected}
+              className="h-8 flex-1 bg-blue-600 px-2 text-xs font-medium text-white hover:bg-blue-700 dark:hover:bg-blue-500"
+            >
+              <GitMerge className="h-3.5 w-3.5" />
+              <span>
+                {formatMessage(bulkActions.mergeSelected, {
+                  count: selectedMergeIds.length,
+                })}
+              </span>
+            </Button>
+            <Button
+              variant="outline"
+              size="icon"
+              disabled={isMutating}
+              onClick={onClearMergeSelection}
+              title={bulkActions.clearSelection}
+              aria-label={bulkActions.clearSelection}
+              className="h-8 w-8 shrink-0 border-slate-200 bg-white text-slate-500 hover:bg-slate-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800"
+            >
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        );
+      })()}
     </aside>
   );
 }

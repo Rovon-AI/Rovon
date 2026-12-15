@@ -8,7 +8,7 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from .database import CuratedEpisode, Dataset, session_scope
@@ -18,11 +18,13 @@ from .editor_common import (
     _assert_expected_version,
     _get_curated_episode_for_update,
     _insert_episode_after,
+    _lock_dataset_episodes,
     _resolve_editor_user_id,
     _serialize_curated_row,
     compute_total_frames,
     normalize_actor_id,
-    parse_curated_id,
+    normalize_expected_versions,
+    parse_unique_curated_ids,
 )
 from .history_manager import _record_operation
 from .models import EditMutationResult
@@ -42,22 +44,10 @@ def merge_episodes(
     if len(episode_ids) < 2:
         raise EditValidationError("Select at least 2 episodes to merge.")
 
-    unique_check: list[uuid.UUID] = []
-    seen_uuids: set[uuid.UUID] = set()
-    for raw_id in episode_ids:
-        parsed = parse_curated_id(raw_id)
-        if parsed in seen_uuids:
-            raise EditValidationError("Duplicate episode IDs cannot be merged.")
-        seen_uuids.add(parsed)
-        unique_check.append(parsed)
-
-    normalized_expected: dict[str, int] | None = None
-    if expected_versions is not None:
-        normalized_expected = {}
-        for raw_key, ver in expected_versions.items():
-            if int(ver) < 1:
-                raise EditValidationError("Expected version must be >= 1.")
-            normalized_expected[str(parse_curated_id(raw_key))] = int(ver)
+    unique_check = parse_unique_curated_ids(
+        episode_ids, duplicate_message="Duplicate episode IDs cannot be merged."
+    )
+    normalized_expected = normalize_expected_versions(expected_versions)
 
     actor = normalize_actor_id(actor_id)
     resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
@@ -65,21 +55,7 @@ def merge_episodes(
         if db.get(Dataset, dataset_id) is None:
             raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
 
-        # Lock only target rows in deterministic UUID order to prevent multi-actor deadlocks.
-        rows = list(
-            db.scalars(
-                select(CuratedEpisode)
-                .where(
-                    CuratedEpisode.dataset_id == dataset_id,
-                    CuratedEpisode.id.in_(unique_check),
-                )
-                .order_by(CuratedEpisode.id.asc())
-                .with_for_update()
-            ).all()
-        )
-        rows_by_id = {row.id: row for row in rows}
-        if len(rows_by_id) != len(unique_check):
-            raise EditNotFoundError("One or more episodes were not found in this dataset.")
+        rows_by_id = _lock_dataset_episodes(db, dataset_id, unique_check)
 
         assert_episodes_not_locked_by_other(
             db,

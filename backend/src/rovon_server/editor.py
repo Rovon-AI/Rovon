@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .database import Episode, session_scope
+from .database import Dataset, Episode, session_scope
 from .editor_clips import merge_episodes, reorder_episode_clips, unmerge_clip
 from .editor_common import (
     MAX_ACTOR_ID_LENGTH,
@@ -21,12 +22,15 @@ from .editor_common import (
     _assert_expected_version,
     _get_curated_episode_for_update,
     _insert_episode_after,
+    _lock_dataset_episodes,
     _resolve_editor_user_id,
     _serialize_curated_row,
     compute_episode_ordinal_index,
     compute_total_frames,
     normalize_actor_id,
+    normalize_expected_versions,
     parse_curated_id,
+    parse_unique_curated_ids,
     slice_clips,
 )
 from .history_manager import (
@@ -47,6 +51,7 @@ __all__ = [
     "MAX_ACTOR_ID_LENGTH",
     "MAX_HISTORY_GENERATIONS",
     "MIN_CLIP_FRAMES",
+    "bulk_delete_episodes",
     "compute_episode_ordinal_index",
     "compute_total_frames",
     "get_history_state",
@@ -411,5 +416,82 @@ def set_curated_episode_deleted(
             episode_index=ordinal_index,
             version=int(ce.version),
             is_deleted=bool(ce.is_deleted),
+            history=history,
+        )
+
+
+def bulk_delete_episodes(
+    dataset_id: str,
+    episode_ids: Sequence[str],
+    expected_versions: Mapping[str, int] | None = None,
+    actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
+    session: Session | None = None,
+) -> EditMutationResult:
+    """Logically delete 1+ curated episodes in a single operation reversible by one Undo."""
+    if not episode_ids:
+        raise EditValidationError("Select at least 1 episode to delete.")
+
+    unique_uuids = parse_unique_curated_ids(
+        episode_ids, duplicate_message="Duplicate episode IDs cannot be deleted."
+    )
+    normalized_expected = normalize_expected_versions(expected_versions)
+
+    actor = normalize_actor_id(actor_id)
+    resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
+    with session_scope(session) as db:
+        if db.get(Dataset, dataset_id) is None:
+            raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
+
+        rows_by_id = _lock_dataset_episodes(db, dataset_id, unique_uuids)
+        assert_episodes_not_locked_by_other(
+            db,
+            dataset_id=dataset_id,
+            episode_ids=unique_uuids,
+            actor_id=actor,
+        )
+
+        ordered_targets = [rows_by_id[ep_uuid] for ep_uuid in unique_uuids]
+        if normalized_expected is not None:
+            for target in ordered_targets:
+                _assert_expected_version(target, normalized_expected.get(str(target.id)))
+
+        before_rows = [_serialize_curated_row(target) for target in ordered_targets]
+        now_dt = datetime.now(UTC)
+        for target in ordered_targets:
+            target.is_deleted = True
+            target.version = int(target.version) + 1
+            target.updated_by = resolved_editor_id
+            target.updated_at = now_dt
+        db.flush()
+
+        after_rows = [_serialize_curated_row(target) for target in ordered_targets]
+        affected_ids = [str(ep_uuid) for ep_uuid in unique_uuids]
+        count = len(ordered_targets)
+        action_label = "Delete 1 Episode" if count == 1 else f"Delete {count} Episodes"
+        history = _record_operation(
+            db,
+            dataset_id=dataset_id,
+            actor_id=actor,
+            op_type="bulk_delete",
+            action_label=action_label,
+            affected_episode_ids=affected_ids,
+            before_rows=before_rows,
+            after_rows=after_rows,
+        )
+        emit_dataset_event_in_tx(
+            db,
+            dataset_id=dataset_id,
+            actor_id=actor,
+            op_type="bulk_delete",
+            action_label=action_label,
+            affected_episode_ids=affected_ids,
+            requires_window_sync=False,
+        )
+        return EditMutationResult(
+            dataset_id=dataset_id,
+            action_label=action_label,
+            affected_episode_ids=affected_ids,
+            selected_episode_id=None,
             history=history,
         )

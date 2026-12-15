@@ -89,6 +89,7 @@ function EpisodeRowInner({
               disabled={mergeDisabled}
               aria-label={`Select episode ${episode.episode_index} for merge`}
               onCheckedChange={() => onToggleMergeId(episode.id)}
+              className="border-slate-400/80 group-hover:border-slate-500 dark:border-neutral-500 dark:group-hover:border-neutral-400"
             />
           </label>
         </div>

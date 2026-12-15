@@ -44,7 +44,7 @@ test("performs soft delete/restore, trim, split, merge, and undo inside Curation
   await mergeCheckbox0.click();
   await mergeCheckbox1.click();
 
-  await page.getByRole("button", { name: "Merge Selected (2)" }).click();
+  await page.getByRole("button", { name: /^(Merge \(2\)|結合 \(2\))$/ }).click();
   await expect(page.getByText("Merged ×2").first()).toBeVisible();
 
   await undoBtn.click();
@@ -141,4 +141,52 @@ test("updates episode task instruction and resets trim inside Curation Studio", 
 
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(page.getByText("Trimmed")).toHaveCount(0);
+});
+
+test("bulk deletes checked episodes with auto-advance and restores all with a single undo", async ({
+  page,
+}) => {
+  await installMockRovonApi(page, { initialUser: "alice01" });
+
+  await page.goto("/datasets/ds-so101");
+  await expect(page.getByText("Pick up the red cube").first()).toBeVisible();
+
+  // Split episode #00 into #00 and #01, then split #01 into #01 and #02 so we have 3 episodes.
+  await page.getByRole("button", { name: "Toggle right panel" }).click();
+  await page.getByRole("tab", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Split", exact: true }).click();
+  await page.getByRole("button", { name: "Next frame" }).click();
+  await page.getByRole("button", { name: /Split at Frame #1 \(S\)/ }).click();
+  const ep1Btn = page.locator("aside button").filter({ hasText: "#01" }).first();
+  await expect(ep1Btn).toBeVisible();
+  await ep1Btn.click();
+  await page.getByRole("button", { name: "Next frame" }).click();
+  await page.getByRole("button", { name: /Split at Frame #1 \(S\)/ }).click();
+  await expect(page.locator("aside button").filter({ hasText: "#02" }).first()).toBeVisible();
+
+  // Select #00 and check #00 and #01.
+  await page.locator("aside button").filter({ hasText: "#00" }).first().click();
+  const checkbox0 = page.getByLabel("Select episode 0 for merge");
+  const checkbox1 = page.getByLabel("Select episode 1 for merge");
+  await checkbox0.click();
+
+  // With 1 checked: Delete (1) is enabled, Merge (1) is visible but disabled.
+  await expect(page.getByRole("button", { name: /^(Delete \(1\)|削除 \(1\))$/ })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /^(Merge \(1\)|結合 \(1\))$/ })).toBeDisabled();
+
+  await checkbox1.click();
+  await expect(page.getByRole("button", { name: /^(Delete \(2\)|削除 \(2\))$/ })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /^(Merge \(2\)|結合 \(2\))$/ })).toBeEnabled();
+
+  // Click Delete (2) and confirm in AlertDialog.
+  await page.getByRole("button", { name: /^(Delete \(2\)|削除 \(2\))$/ }).click();
+  await page.getByRole("button", { name: /^(Mark as Deleted|削除済みにする)$/ }).click();
+
+  // Both #00 and #01 are marked deleted, and selection auto-advances to #02.
+  await expect(page.getByText("Episode #2", { exact: true })).toBeVisible();
+  await expect(page.locator("aside").getByText("Deleted", { exact: true })).toHaveCount(2);
+
+  // Single Undo restores both #00 and #01 at once.
+  await page.getByRole("button", { name: "Undo edit" }).click();
+  await expect(page.locator("aside").getByText("Deleted", { exact: true })).toHaveCount(0);
 });
