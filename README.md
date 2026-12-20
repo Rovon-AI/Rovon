@@ -86,8 +86,9 @@ Open **`http://localhost:8000`** in your browser. Database tables and migrations
 ### Preparing Your Dataset
 
 - **Standard path (bring your own data)**: Place an existing **LeRobot v3.0+** dataset directory under `./data/datasets/` (in Docker Compose, `./data/datasets` is mounted to `/app/data/datasets`), or upload a `.zip` archive from the Web UI.
+- **No robot data handy? Try the demo datasets**: Download [`rovon_arm_demo.zip`](https://github.com/Rovon-AI/rovon/releases/download/v0.2.0-beta.1/rovon_arm_demo.zip) (1.8 MB, 5 episodes, 2 cameras) or [`rovon_mobile_demo.zip`](https://github.com/Rovon-AI/rovon/releases/download/v0.2.0-beta.1/rovon_mobile_demo.zip) (3.1 MB, 5 episodes, 3 cameras) from the GitHub Release, then import it via **Import Dataset → ZIP upload** in the Web UI. No `uv` or generator script needed — this works with the Docker Compose setup as-is. *(Original 2D animations synchronized to `observation.state` / `action`, for a first look at playback and collaborative editing. Rovon itself is built for your team's real LeRobot v3.0+ datasets.)*
 - **Hugging Face Hub direct import**: Not yet supported in beta — download the dataset locally first, then import it via local path or ZIP.
-- **Optional demo dataset (`uv` only)**: If you have `uv` installed on the host, you can run `uv run --project backend python scripts/generate_dummy_dataset.py` to generate two original 2D-animated demo datasets (`rovon_arm_demo/` and `rovon_mobile_demo/`) under `./data/datasets/`. *(Note: `scripts/` is not baked into the runtime Docker image, so Docker-only hosts should bring their own LeRobot v3.0+ dataset instead.)*
+- **Optional demo dataset generator (`uv` only)**: If you have `uv` installed on the host, you can also run `uv run --project backend python scripts/generate_dummy_dataset.py` to generate the same two demo datasets (`rovon_arm_demo/` and `rovon_mobile_demo/`) under `./data/datasets/`.
 
 <details>
 <summary>Docker options: stopping, port conflicts, external drives, and non-root UID/GID (click to expand)</summary>

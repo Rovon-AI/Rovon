@@ -86,8 +86,9 @@ rovon
 ### データセットの準備
 
 - **標準手順（自分のデータを使う）**: 既存の **LeRobot v3.0+** データセットディレクトリを `./data/datasets/` に配置する（Docker Compose では `/app/data/datasets` にマウント済み）か、Web UI から `.zip` をアップロードしてください。
+- **ロボットデータが手元に無い場合（デモデータセット）**: GitHub Release から [`rovon_arm_demo.zip`](https://github.com/Rovon-AI/rovon/releases/download/v0.2.0-beta.1/rovon_arm_demo.zip)（1.8MB、5エピソード、2カメラ）または [`rovon_mobile_demo.zip`](https://github.com/Rovon-AI/rovon/releases/download/v0.2.0-beta.1/rovon_mobile_demo.zip)（3.1MB、5エピソード、3カメラ）をダウンロードし、Web UI の **Import Dataset → ZIP upload** から取り込んでください。`uv` や生成スクリプトは不要で、Docker Compose の構成のまま試せます。（*`observation.state` / `action` に同期したオリジナルの2Dアニメーションで、再生と共同編集の第一印象を確認するためのものです。Rovon 本体はチームの実 LeRobot v3.0+ データセット向けです。*）
 - **Hugging Face Hub 直接インポート**: β版では未対応です。ローカルにダウンロードしてから、ローカルパス指定または ZIP アップロードで取り込んでください。
-- **デモデータ生成（任意・`uv` 利用者向け）**: ホスト側に `uv` がある場合は、`uv run --project backend python scripts/generate_dummy_dataset.py` で 2D アニメーション付きのオリジナルデモ 2 種（`rovon_arm_demo/`・`rovon_mobile_demo/`）を `./data/datasets/` に生成できます。（*※ 実行用 Docker イメージ内に `scripts/` は含まれていないため、Docker のみの環境では自分の LeRobot v3.0+ データセットを用意してください。*）
+- **デモデータ生成（任意・`uv` 利用者向け）**: ホスト側に `uv` がある場合は、`uv run --project backend python scripts/generate_dummy_dataset.py` で同じデモ 2 種（`rovon_arm_demo/`・`rovon_mobile_demo/`）を `./data/datasets/` に生成することもできます。
 
 <details>
 <summary>Docker の詳細設定（停止・初期化・ポート競合・外部ドライブ・非 root UID/GID）（クリックして展開）</summary>
