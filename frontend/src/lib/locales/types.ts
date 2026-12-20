@@ -378,6 +378,11 @@ export interface AppMessages {
       trimEnd: string;
       splitEpisode: string;
       resetTrim: string;
+      addSubtaskBoundary: string;
+      subtaskBoundaryHandle: string;
+      subtaskLabelPlaceholder: string;
+      subtaskLabelAria: string;
+      subtaskUnlabeled: string;
       showTelemetry: string;
       hideTelemetry: string;
     };
@@ -563,6 +568,8 @@ export interface AppMessages {
       shortcutSwitchEpisode: string;
       shortcutTrim: string;
       shortcutSplit: string;
+      shortcutSubtaskBoundary: string;
+      shortcutSubtaskJump: string;
       shortcutDelete: string;
       shortcutUndo: string;
       shortcutRedo: string;

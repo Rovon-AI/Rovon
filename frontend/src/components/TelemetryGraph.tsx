@@ -30,6 +30,11 @@ import type { EpisodeTelemetryResponse } from "@/types/rovon";
 const TELEMETRY_CACHE_CAPACITY = 64;
 const telemetryCache = new LruCache<string, EpisodeTelemetryResponse>(TELEMETRY_CACHE_CAPACITY);
 
+export interface TelemetryPlotInsets {
+  left: number;
+  right: number;
+}
+
 interface TelemetryGraphProps {
   episodeId: string;
   clipsSignature: string;
@@ -38,6 +43,7 @@ interface TelemetryGraphProps {
   playbackStore: PlaybackStore;
   telemetryBlockStore?: TelemetryBlockStore;
   visible: boolean;
+  onPlotInsetsChange?: (insets: TelemetryPlotInsets | null) => void;
 }
 
 function TelemetryGraphInner({
@@ -48,7 +54,11 @@ function TelemetryGraphInner({
   playbackStore,
   telemetryBlockStore,
   visible,
+  onPlotInsetsChange,
 }: TelemetryGraphProps) {
+  const onPlotInsetsChangeRef = useRef(onPlotInsetsChange);
+  onPlotInsetsChangeRef.current = onPlotInsetsChange;
+  const lastEmittedInsetsRef = useRef<string>("");
   const resolvedTheme = useResolvedTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const plotRef = useRef<uPlot | null>(null);
@@ -122,6 +132,27 @@ function TelemetryGraphInner({
     );
   }, []);
 
+  const emitPlotInsets = useCallback((plot: uPlot | null) => {
+    const cb = onPlotInsetsChangeRef.current;
+    if (!cb) return;
+    if (!plot || !plot.bbox || plot.bbox.width <= 0 || plot.width <= 0) {
+      if (lastEmittedInsetsRef.current !== "null") {
+        lastEmittedInsetsRef.current = "null";
+        cb(null);
+      }
+      return;
+    }
+    const pxRatio = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const left = Math.max(0, Math.round(plot.bbox.left / pxRatio));
+    const plotWidth = Math.max(0, plot.bbox.width / pxRatio);
+    const right = Math.max(0, Math.round(plot.width - left - plotWidth));
+    const key = `${left}:${right}`;
+    if (lastEmittedInsetsRef.current !== key) {
+      lastEmittedInsetsRef.current = key;
+      cb({ left, right });
+    }
+  }, []);
+
   const destroyPlot = useCallback(() => {
     resizeObserverRef.current?.disconnect();
     resizeObserverRef.current = null;
@@ -132,7 +163,8 @@ function TelemetryGraphInner({
       plotRef.current = null;
     }
     mountedSeriesKeyRef.current = "";
-  }, []);
+    emitPlotInsets(null);
+  }, [emitPlotInsets]);
 
   useEffect(() => {
     if (!episodeId || !cacheKey) {
@@ -314,6 +346,7 @@ function TelemetryGraphInner({
       plotRef.current = plot;
       mountedSeriesKeyRef.current = mountKey;
       pointerCleanupRef.current = attachPlotPointerScrub(plot, playbackStore);
+      emitPlotInsets(plot);
 
       const resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0];
@@ -322,6 +355,7 @@ function TelemetryGraphInner({
         const nextHeight = Math.max(76, Math.floor(entry.contentRect.height));
         if (nextWidth > 40) {
           plotRef.current.setSize({ width: nextWidth, height: nextHeight });
+          emitPlotInsets(plotRef.current);
         }
       });
       resizeObserver.observe(container);
@@ -332,7 +366,7 @@ function TelemetryGraphInner({
     return () => {
       cancelled = true;
     };
-  }, [visible, activeTelemetry, plottedAxes, playbackStore, destroyPlot, resolvedTheme]);
+  }, [visible, activeTelemetry, plottedAxes, playbackStore, destroyPlot, resolvedTheme, emitPlotInsets]);
 
   useEffect(() => {
     if (visible) syncReadoutDom(playbackStore.getCurrentFrame());

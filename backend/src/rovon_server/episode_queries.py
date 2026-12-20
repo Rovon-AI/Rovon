@@ -503,6 +503,7 @@ def get_episode_detail(
             else None
         )
         raw_clips = list(ce.clips)
+        raw_subtasks = list(ce.subtasks) if ce.subtasks else []
 
     if include_preview:
         try:
@@ -563,6 +564,7 @@ def get_episode_detail(
         is_deleted=ce_is_deleted,
         clips=resolved_clips,
         clip_boundaries=clip_boundaries,
+        subtasks=raw_subtasks,
         is_trimmed=is_trimmed,
         is_merged=len(resolved_clips) > 1,
         cameras=first_cameras,

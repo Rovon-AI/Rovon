@@ -39,7 +39,7 @@ export function TimelineRateAndTelemetry({
   const telemetryLabel = showTelemetryGraph ? tl.hideTelemetry : tl.showTelemetry;
 
   return (
-    <div className="order-2 flex items-center justify-end gap-1.5 md:order-3 md:justify-self-end">
+    <div className="order-2 flex shrink-0 items-center justify-end gap-1.5 md:order-4 md:justify-self-end">
       <Tooltip>
         <TooltipTrigger render={<span className="inline-flex" />}>
           <Button

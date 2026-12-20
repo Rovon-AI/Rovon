@@ -256,6 +256,7 @@ def ensure_schema_migrations(engine: Engine) -> None:
             for sub_col in (
                 "task_updated_version",
                 "clips_updated_version",
+                "subtasks_updated_version",
                 "deleted_updated_version",
                 "structure_updated_version",
             ):
@@ -265,6 +266,12 @@ def ensure_schema_migrations(engine: Engine) -> None:
                             f"ALTER TABLE curated_episodes ADD COLUMN {sub_col} INTEGER NOT NULL DEFAULT 0"
                         )
                     )
+            if "subtasks" not in columns:
+                conn.execute(
+                    text(
+                        "ALTER TABLE curated_episodes ADD COLUMN subtasks JSONB NOT NULL DEFAULT '[]'::jsonb"
+                    )
+                )
             if "updated_by" not in columns:
                 conn.execute(
                     text(

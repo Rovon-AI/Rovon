@@ -20,6 +20,7 @@ from .export_types import (
     NUMERIC_STAT_DTYPES,
     STATS_REL_PATH,
     STATS_STREAM_BATCH_SIZE,
+    SUBTASKS_REL_PATH,
     BoundedLruDict,
     ExportEpisode,
     ExportProgressCallback,
@@ -55,6 +56,48 @@ def write_curated_tasks_parquet(
         index=pd.Index(ordered_tasks, name="task"),
     ).to_parquet(dst_tasks_path)
     return task_to_idx
+
+
+def write_curated_subtasks_parquet(
+    dst_root: Path,
+    curated_rows: list[ExportEpisode],
+) -> int:
+    """Write ``meta/subtasks.parquet`` with episode/subtask indices and half-open frame bounds.
+
+    Returns the total number of exported subtask rows. Existing ``data/*.parquet`` schemas
+    remain untouched for LeRobot v3.0+ compatibility. Only written when at least one
+    episode defines subtasks.
+    """
+    rows: list[dict[str, Any]] = []
+    for ep_idx, ce in enumerate(curated_rows):
+        if not ce.subtasks:
+            continue
+        for sub_idx, sub in enumerate(ce.subtasks):
+            rows.append(
+                {
+                    "episode_index": ep_idx,
+                    "subtask_index": sub_idx,
+                    "start_frame": int(sub["start_frame"]),
+                    "end_frame": int(sub["end_frame"]),
+                    "label": str(sub.get("label", "")),
+                }
+            )
+    if not rows:
+        return 0
+
+    dst_subtasks_path = dst_root / SUBTASKS_REL_PATH
+    dst_subtasks_path.parent.mkdir(parents=True, exist_ok=True)
+    table = pa.table(
+        {
+            "episode_index": pa.array([r["episode_index"] for r in rows], type=pa.int64()),
+            "subtask_index": pa.array([r["subtask_index"] for r in rows], type=pa.int64()),
+            "start_frame": pa.array([r["start_frame"] for r in rows], type=pa.int64()),
+            "end_frame": pa.array([r["end_frame"] for r in rows], type=pa.int64()),
+            "label": pa.array([r["label"] for r in rows], type=pa.string()),
+        }
+    )
+    pq.write_table(table, dst_subtasks_path)
+    return len(rows)
 
 
 def _replace_column_preserving_type(

@@ -11,6 +11,7 @@ import {
   trimEpisode,
   undoEdit,
   unmergeClip,
+  updateEpisodeSubtasks,
   updateEpisodeTask,
 } from "@/lib/api";
 import type { PendingConflictAction } from "@/lib/collaboration";
@@ -20,6 +21,7 @@ import type {
   EditMutationResult,
   EpisodeDetail,
   EpisodeSummary,
+  SubtaskItem,
 } from "@/types/rovon";
 
 interface UseStudioMutationsParams {
@@ -251,6 +253,46 @@ export function useStudioMutations({
             episodeIndex:
               allEpisodesRef.current.find((ep) => ep.id === episodeId)?.episode_index ?? null,
             taskText,
+          },
+          [episodeId],
+        );
+      } finally {
+        setIsMutatingEpisode(false);
+      }
+    },
+    [
+      allEpisodesRef,
+      applyInPlaceEditResult,
+      handleEditFailure,
+      isMutatingEpisode,
+      playbackStore,
+      requireKnownEpisodeVersion,
+      setErrorMessage,
+      setIsMutatingEpisode,
+    ],
+  );
+
+  const handleUpdateSubtasks = useCallback(
+    async (episodeId: string, subtasks: SubtaskItem[]) => {
+      if (isMutatingEpisode) return;
+      const expectedVersion = requireKnownEpisodeVersion(episodeId);
+      if (expectedVersion === null) return;
+      const frameBeforeEdit = playbackStore.getLiveFrame();
+      setIsMutatingEpisode(true);
+      setErrorMessage("");
+      try {
+        const result = await updateEpisodeSubtasks(episodeId, subtasks, expectedVersion);
+        await applyInPlaceEditResult(result, { preservePlayback: true, frameBeforeEdit });
+      } catch (err) {
+        await handleEditFailure(
+          err,
+          "Failed to update subtasks",
+          {
+            kind: "subtasks",
+            episodeId,
+            episodeIndex:
+              allEpisodesRef.current.find((ep) => ep.id === episodeId)?.episode_index ?? null,
+            subtasks,
           },
           [episodeId],
         );
@@ -629,6 +671,7 @@ export function useStudioMutations({
     handleResetTrim,
     handleResetTrimCurrent,
     handleUpdateTask,
+    handleUpdateSubtasks,
     handleSplitEpisode,
     handleSplitAtLiveFrame,
     handleReorderClips,

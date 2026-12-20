@@ -21,6 +21,8 @@ const KEYBOARD_SHORTCUT_ITEMS: ReadonlyArray<{ keys: string; action: string }> =
   { keys: "↑ / ↓", action: "Previous / Next episode" },
   { keys: "I / O", action: "Trim In / Out at current frame" },
   { keys: "S", action: "Split episode at current frame" },
+  { keys: "B", action: "Add subtask boundary at current frame" },
+  { keys: "[ / ]", action: "Jump to previous / next subtask boundary" },
   { keys: "Del / ⌫", action: "Mark episode deleted" },
   { keys: "Ctrl / ⌘ + Z", action: "Undo curation edit" },
   { keys: "Ctrl + Y / ⌘⇧Z", action: "Redo curation edit" },

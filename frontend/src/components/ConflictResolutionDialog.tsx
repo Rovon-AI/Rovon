@@ -62,6 +62,8 @@ export function ConflictResolutionDialog({
     switch (field) {
       case "task":
         return c.conflictFieldTask;
+      case "subtasks":
+        return "Subtasks";
       case "frames":
         return c.conflictFieldFrames;
       case "status":

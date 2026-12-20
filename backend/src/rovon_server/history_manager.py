@@ -29,6 +29,7 @@ from .editor_common import (
 )
 from .models import EditHistoryState, EditMutationResult
 from .realtime import emit_dataset_event_in_tx
+from .subtasks import normalize_subtasks_unchecked
 
 
 def _acquire_actor_history_lock(db: Session, dataset_id: str, actor_id: str) -> None:
@@ -155,6 +156,7 @@ def _record_operation(
 
 _SINGLE_FIELD_OP_SCOPE: dict[str, str] = {
     "edit_task": "task",
+    "edit_subtasks": "subtasks",
     "trim": "clips",
     "reset_trim": "clips",
     "reorder_clips": "clips",
@@ -236,6 +238,13 @@ def _apply_row_diff(
                     reason="history_conflict",
                 )
             auto_merged = True
+        elif single_field == "subtasks":
+            if normalize_subtasks_unchecked(current_serialized.get("subtasks")) != normalize_subtasks_unchecked(expected.get("subtasks")):
+                raise EditConflictError(
+                    f"Cannot {action_verb}: subtasks were modified by another edit.",
+                    reason="history_conflict",
+                )
+            auto_merged = True
         else:
             if _normalize_clips(current_serialized["clips"]) != _normalize_clips(expected["clips"]):
                 raise EditConflictError(
@@ -249,10 +258,17 @@ def _apply_row_diff(
             current.version = int(current.version) + 1
             current.task_updated_version = int(current.version)
             changed_fields = ["task"]
+        elif single_field == "subtasks":
+            subtasks_copy = deepcopy(normalize_subtasks_unchecked(target.get("subtasks")))
+            current.subtasks = subtasks_copy
+            current.version = int(current.version) + 1
+            current.subtasks_updated_version = int(current.version)
+            changed_fields = ["subtasks"]
         else:
             clips_copy = deepcopy(target["clips"])
             current.clips = clips_copy
             current.frame_count = compute_total_frames(clips_copy)
+            current.subtasks = deepcopy(normalize_subtasks_unchecked(target.get("subtasks")))
             current.version = int(current.version) + 1
             current.clips_updated_version = int(current.version)
             changed_fields = ["clips"]
@@ -332,6 +348,7 @@ def _apply_row_diff(
         current.sort_key = target["sort_key"]
         current.task_text = target["task_text"]
         current.clips = clips_copy
+        current.subtasks = deepcopy(normalize_subtasks_unchecked(target.get("subtasks")))
         current.frame_count = compute_total_frames(clips_copy)
         current.version = int(current.version) + 1
         if is_deleted_op:
@@ -354,6 +371,7 @@ def _apply_row_diff(
             frame_count=compute_total_frames(clips_copy),
             task_text=target["task_text"],
             clips=clips_copy,
+            subtasks=deepcopy(normalize_subtasks_unchecked(target.get("subtasks"))),
             is_deleted=bool(target["is_deleted"]),
             updated_by=editor_user_id,
             updated_at=now_dt,
