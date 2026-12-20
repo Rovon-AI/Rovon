@@ -1,26 +1,41 @@
 <p align="center">
-  <img src="./docs/images/rovon-logo.png" alt="Rovon" width="560" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/rovon-logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/images/rovon-logo.png" />
+    <img src="./docs/images/rovon-logo.png" alt="Rovon" width="560" />
+  </picture>
 </p>
 
 # Rovon
 
 English | [日本語](./README.ja.md)
 
+[![PyPI](https://img.shields.io/pypi/v/rovon?include_prereleases)](https://pypi.org/project/rovon/)
+[![GitHub Release](https://img.shields.io/github/v/release/Rovon-AI/rovon?include_prereleases)](https://github.com/Rovon-AI/rovon/releases)
+[![CI](https://github.com/Rovon-AI/rovon/actions/workflows/ci.yml/badge.svg)](https://github.com/Rovon-AI/rovon/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 ![LeRobot v3.0+](https://img.shields.io/badge/LeRobot-v3.0%2B-orange)
 ![Python 3.11–3.13](https://img.shields.io/badge/Python-3.11%E2%80%933.13-blue)
-![Node.js 22+](https://img.shields.io/badge/Node.js-22%2B-green)
 ![Status: Beta](https://img.shields.io/badge/Status-Beta-yellow)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/bNm4q7dyn)
 [![X](https://img.shields.io/badge/X-@Rovon__ai-000000?logo=x&logoColor=white)](https://x.com/Rovon_ai)
 
 > **Curate LeRobot datasets as a team** — split episodes across people, see who's working on what, and never silently overwrite each other. *(beta)*
 
-Rovon (`Rovon-AI/rovon`) is currently in **beta** (including PyPI package `0.2.0b1` / GitHub pre-release tags such as `v0.1.0-beta.1`). It reads and writes **LeRobot v3.0+** Parquet, MP4, and JSON files directly without depending on `lerobot` or `torch`, keeping original dataset files untouched while storing edits non-destructively. When curation is done, export a frame-exact LeRobot v3.0+ ZIP archive ready for training.
+Rovon (`Rovon-AI/rovon`) is currently in **beta** (see [GitHub Releases](https://github.com/Rovon-AI/rovon/releases) and [PyPI](https://pypi.org/project/rovon/) for the latest version). It reads and writes **LeRobot v3.0+** Parquet, MP4, and JSON files directly without depending on `lerobot` or `torch`, keeping original dataset files untouched while storing edits non-destructively. When curation is done, export a frame-exact LeRobot v3.0+ ZIP archive ready for training.
+
+<p align="center">
+  <img src="./docs/images/rovon-screenshot.png" alt="Rovon collaborative dataset curation interface showing two users editing the same episode side by side" width="960" />
+</p>
+
+<details>
+<summary>Watch animated demo (8.4 MB GIF — click to expand)</summary>
 
 <p align="center">
   <img src="./docs/images/rovon-demo.gif" alt="Rovon collaborative dataset curation demo showing live sync, presence, and conflict detection" width="960" />
 </p>
+
+</details>
 
 ---
 
@@ -30,9 +45,19 @@ Rovon (`Rovon-AI/rovon`) is currently in **beta** (including PyPI package `0.2.0
 - **Collision-safe** — Independent edits auto-merge; conflicts open a modal so changes are never silently overwritten.
 - **Frame-exact export** — Export non-destructive Trim / Split / Merge / Soft Delete edits as frame-exact LeRobot v3.0+ ZIP archives.
 
+| Capability | Typical read-only dataset visualizer | Rovon |
+| :--- | :--- | :--- |
+| Multi-camera & telemetry inspection | Yes | Yes |
+| Non-destructive Trim / Split / Merge / task edit | Usually read-only | Yes (original files stay untouched) |
+| Frame-exact training-ready export | No | Yes (LeRobot v3.0+ ZIP) |
+| Multi-user presence & live sync | No | Yes (SSE + optimistic locking) |
+| Team workspaces & RBAC | No | Yes (`Personal` & shared teams) |
+
 ---
 
 ## Quick Start
+
+### Option A: Docker Compose (Recommended)
 
 > **Prerequisite**: [Docker](https://docs.docker.com/get-docker/) with Docker Compose v2 installed.
 
@@ -44,9 +69,25 @@ docker compose up -d
 
 Open **`http://localhost:8000`** in your browser to reach the login / registration screen (first build takes ~3–5 minutes; database tables and migrations are applied automatically on startup).
 
-> **Sample data (optional)**: If you have `uv` installed on the host, run `uv run --project backend python scripts/generate_dummy_dataset.py` to generate two original 2D-animated demo datasets (`rovon_arm_demo/` and `rovon_mobile_demo/`) directly under `./data/datasets/` (mounted into the container). Then import them from the Web UI's **Import Dataset → Local path** dialog (`/app/data/datasets/rovon_arm_demo`). *(Note: `scripts/` is not baked into the runtime Docker image, so a Docker-only host without `uv` cannot run the generator inside the container.)*
-
 > **⚠️ Security**: `compose.yaml` ships with a local-only default database password (`POSTGRES_PASSWORD=rovon_dev_password`) — **always change it in shared or production environments.**
+
+### Option B: Install from PyPI (`pip`)
+
+> **Prerequisites**: Python 3.11–3.13 and a running **PostgreSQL** server (e.g., PostgreSQL 16).
+
+```bash
+pip install --pre rovon
+export DATABASE_URL="postgresql+psycopg://rovon:your_password@localhost:5432/rovon"
+rovon
+```
+
+Open **`http://localhost:8000`** in your browser. Database tables and migrations run automatically on startup. *(The `pip` package includes the pre-built web UI, so Node.js is not required.)*
+
+### Preparing Your Dataset
+
+- **Standard path (bring your own data)**: Place an existing **LeRobot v3.0+** dataset directory under `./data/datasets/` (in Docker Compose, `./data/datasets` is mounted to `/app/data/datasets`), or upload a `.zip` archive from the Web UI.
+- **Hugging Face Hub direct import**: Not yet supported in beta — download the dataset locally first, then import it via local path or ZIP.
+- **Optional demo dataset (`uv` only)**: If you have `uv` installed on the host, you can run `uv run --project backend python scripts/generate_dummy_dataset.py` to generate two original 2D-animated demo datasets (`rovon_arm_demo/` and `rovon_mobile_demo/`) under `./data/datasets/`. *(Note: `scripts/` is not baked into the runtime Docker image, so Docker-only hosts should bring their own LeRobot v3.0+ dataset instead.)*
 
 <details>
 <summary>Docker options: stopping, port conflicts, external drives, and non-root UID/GID (click to expand)</summary>
@@ -74,6 +115,22 @@ Open **`http://localhost:8000`** in your browser to reach the login / registrati
   Re-run `docker compose up -d` to apply (if existing directories already contain root-owned files, fix ownership with `sudo chown -R $(id -u):$(id -g) ./data/datasets ./data/.rovon_cache`).
 
 </details>
+
+---
+
+## First Steps (After Launch)
+
+1. **Register and sign in**: Open `http://localhost:8000` and create an account.
+   - *Username*: at least 3 characters (some reserved names such as `admin` or `root` are rejected).
+   - *Password*: 5–20 ASCII alphanumeric characters (`[A-Za-z0-9]{5,20}`).
+   - *First account permissions*: There is no automatic global superuser. To assign an owner to the built-in shared `Default` team, set `ROVON_INITIAL_OWNER_USERNAME=<username>` in `.env`.
+2. **Choose or create a team**: Use your `Personal` workspace for solo curation, or open **Teams** to create a shared team and add collaborators by username (`editor` or `admin` can edit; `viewer` is read-only).
+3. **Import a LeRobot v3.0+ dataset**: Click **Import Dataset** and choose either:
+   - **Local path**: e.g., `/app/data/datasets/<your_dataset>` in Docker Compose (or the local path when running via `pip`).
+   - **ZIP upload**: upload a zipped LeRobot v3.0+ dataset directly from your browser.
+   - Original files are never modified; edits are stored separately in PostgreSQL.
+4. **Inspect and curate**: Play back synchronized camera feeds, drag on `observation.state` / `action` waveforms to seek, Trim (`I` / `O`), Split (`S`), Merge episodes, edit task instructions, soft-delete, or Undo / Redo.
+5. **Export**: Export your curated dataset as a re-indexed, training-ready LeRobot v3.0+ ZIP archive.
 
 ---
 
@@ -111,9 +168,9 @@ Rovon listens on `0.0.0.0:8000` by default and serves both the web UI and API fr
 ## Features
 
 ### Multimodal Inspection Studio
-- **60fps Synchronized Playback**: Play back multi-camera video (`0.5x`–`2x` speed, frame stepping) smoothly in the browser without UI stutter.
+- **Smooth Synchronized Playback**: Play back multi-camera video (`0.5x`–`2x` speed, frame stepping) smoothly in the browser without UI stutter *(actual frame rate depends on video codec, resolution, and client hardware)*.
 - **Flexible Camera Workspace**: Arrange cameras with horizontal/vertical splits, drag-and-drop reordering, resizable dividers, Focus (pin one camera large with others as draggable PiP), Solo view (`Esc`), and one-click `Reset layout`.
-- **Telemetry & Fast Episode Browsing**: Inspect `observation.state` / `action` waveforms with click-and-drag seeking, and flip through 10,000–100,000 episodes quickly with arrow keys.
+- **Telemetry & Large Episode Browsing**: Inspect `observation.state` / `action` waveforms with click-and-drag seeking, and navigate large episode lists quickly with a virtualized sidebar and arrow keys *(formal scale benchmarks are not yet published)*.
 
 ### Non-Destructive Timeline Curation & Export
 - **Source Files Stay Untouched**: Curated edits are stored separately from the original dataset on disk, so re-scanning datasets preserves existing edits.
@@ -137,6 +194,121 @@ Rovon listens on `0.0.0.0:8000` by default and serves both the web UI and API fr
 - `Delete` / `Backspace`: Soft-delete selected episode
 - `Ctrl+Z` / `Cmd+Z`: Undo
 - `Ctrl+Y` / `Cmd+Shift+Z`: Redo
+
+---
+
+## System Requirements & Supported Datasets
+
+### Runtime Requirements
+
+- **OS**: Linux (recommended for Docker servers), macOS, or Windows (via Docker Desktop / WSL2 or local Python + PostgreSQL).
+- **Browser**: Recent Chromium-based browser (Chrome / Edge), Firefox, or Safari.
+- **Memory & Disk**: Plan for sufficient RAM and free disk space for your dataset size, temporary export staging, and sprite/telemetry caches (`./data/.rovon_cache`). *(Formal minimum benchmarks are not yet published.)*
+
+### Supported Dataset Format (LeRobot v3.0+)
+
+Rovon validates imported datasets against the public **LeRobot v3.0+** layout:
+
+- `meta/info.json` — must include `codebase_version` starting with `v3.`, a positive `fps`, and a non-empty `features` object.
+- `meta/episodes/*/*.parquet` — episode metadata Parquet shards containing required episode columns.
+- `data/...` Parquet shards and `videos/...` MP4 shards referenced by `meta/info.json`.
+
+**Compatibility notes**:
+- **Video codecs**: Use browser-playable MP4 encodings (e.g., H.264 / `avc1`) for smooth in-browser playback. Other codecs may fail to decode in some browsers even when server-side export works.
+- **LeRobot v2.x**: Not supported.
+- **Hugging Face Hub direct import**: Not yet supported in beta.
+
+---
+
+## Beta Limitations & Roadmap
+
+### Current Beta Limitations
+
+- **Breaking changes possible**: Because Rovon is in beta, API endpoints, database schema, and cache layouts may change before `1.0`. Back up your database and datasets before upgrading.
+- **Auto-merge scope**: Safe 3-way auto-merge applies **only** to independent edits to `task` and `clips` on the same episode. Soft-delete (`is_deleted`) and structural changes (Split / Merge) always return `409 Conflict` and prompt manual resolution.
+- **No direct HF Hub integration yet**: Datasets must be imported from a local path or ZIP archive, and exported as a ZIP archive.
+- **No built-in hosted demo**: Self-host locally via Docker Compose or `pip`.
+
+### Roadmap (Planned)
+
+- Hugging Face Hub direct import & export
+- Hosted sample demo environment
+- Published performance benchmarks for large multi-camera datasets
+- Additional dataset inspection & curation tooling
+
+---
+
+<details>
+<summary>Troubleshooting & FAQ (click to expand)</summary>
+
+- **Check service status and logs (Docker Compose)**:
+  ```bash
+  docker compose ps
+  docker compose logs -f app db
+  ```
+- **Docker build fails or times out**: Ensure Docker Compose v2 is installed and sufficient disk space is available. Re-run `docker compose build --no-cache` if a cached layer is corrupted.
+- **Database connection errors (`DATABASE_URL`)**: Verify PostgreSQL is running and reachable. Always use the `postgresql+psycopg://` scheme and URL-encode special characters in passwords (`%`, `@`, `:`, `/`, `?`, `#`, `&`, `+`).
+- **Linux bind-mount permission errors**: Check `id -u` / `id -g`, set matching `ROVON_UID` / `ROVON_GID` in `.env`, and fix any existing root-owned directories with `sudo chown -R $(id -u):$(id -g) ./data/datasets ./data/.rovon_cache`.
+- **Windows / macOS Docker Desktop notes**: Ensure the dataset directory is shared in Docker Desktop settings. Bind-mounting very large datasets across the host/VM boundary can be slower than using a native Linux host.
+- **Registration fails**: Usernames must be at least 3 characters (reserved names such as `admin`, `root`, `dev`, `guest`, `system`, `anonymous` are rejected). Passwords must be **5–20 ASCII alphanumeric characters** (`[A-Za-z0-9]{5,20}`).
+- **First account has no special admin role**: Rovon scopes permissions per team. If you want a specific user to own the shared `Default` team, set `ROVON_INITIAL_OWNER_USERNAME=<username>` in `.env` before starting the server.
+
+</details>
+
+<details>
+<summary>Upgrade & Backup (click to expand)</summary>
+
+> **Warning**: Rovon is in **beta**. APIs, database schema, and cache formats may change between releases — always take a backup before upgrading.
+
+### Upgrade
+
+- **Docker Compose**:
+  ```bash
+  git pull
+  docker compose up -d --build
+  ```
+- **PyPI (`pip`)**:
+  ```bash
+  pip install --pre --upgrade rovon
+  ```
+  Restart `rovon` afterwards; idempotent database migrations run automatically on startup.
+
+### Backup & Restore
+
+- **Back up PostgreSQL** (Docker Compose `rovon_pgdata` volume):
+  ```bash
+  docker compose exec -T db pg_dump -U rovon rovon > rovon_backup.sql
+  ```
+  *(Replace `rovon` with your configured `POSTGRES_USER` / `POSTGRES_DB` if changed.)*
+- **Back up datasets**: Copy your datasets directory (`./data/datasets` or your custom `ROVON_DATASETS_HOST_DIR`). `./data/.rovon_cache` holds regenerable caches and does not need to be backed up.
+- **Restore PostgreSQL**:
+  ```bash
+  cat rovon_backup.sql | docker compose exec -T db psql -U rovon -d rovon
+  ```
+
+</details>
+
+---
+
+## Security & Vulnerability Reporting
+
+Rovon ships with convenient local defaults that you should review before exposing an instance to a shared network or the internet:
+
+- **Default database password**: Change `POSTGRES_PASSWORD=rovon_dev_password` in `.env` when using `compose.yaml`.
+- **Self-registration**: Enabled by default (`ROVON_ALLOW_REGISTRATION=true`). Set `ROVON_ALLOW_REGISTRATION=false` once team accounts are created.
+- **OpenAPI / Swagger UI**: Enabled by default (`ROVON_ENABLE_DOCS=true`). Set `ROVON_ENABLE_DOCS=false` on internet-facing deployments.
+- **HTTPS / VPN**: Place Rovon behind a TLS-terminating reverse proxy (Nginx / Caddy) or VPN (Tailscale / WireGuard) rather than exposing plain HTTP.
+
+Please report security vulnerabilities privately via GitHub Security Advisories — see **[SECURITY.md](./SECURITY.md)** for details.
+
+---
+
+## Support & Feedback
+
+Feedback, bug reports, and feature ideas are welcome!
+
+- **Bug reports & feature requests**: Open an issue on [GitHub Issues](https://github.com/Rovon-AI/rovon/issues). Including your Rovon version, installation method (Docker / `pip` / source), OS, and relevant `docker compose logs` helps us triage faster.
+- **Community chat & updates**: Join [Discord](https://discord.gg/bNm4q7dyn) or follow [@Rovon_ai on X](https://x.com/Rovon_ai).
 
 ---
 
@@ -268,6 +440,7 @@ bash scripts/run_fullstack_e2e.sh
 Rovon/
 ├── README.md                 # English documentation
 ├── README.ja.md              # Japanese documentation
+├── SECURITY.md               # Security policy & vulnerability reporting
 ├── CONTRIBUTING.md           # Contribution & architecture guide
 ├── LICENSE                   # Apache License 2.0
 ├── .env.example              # Environment variable template

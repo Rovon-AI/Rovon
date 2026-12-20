@@ -1,26 +1,41 @@
 <p align="center">
-  <img src="./docs/images/rovon-logo.png" alt="Rovon" width="560" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/rovon-logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/images/rovon-logo.png" />
+    <img src="./docs/images/rovon-logo.png" alt="Rovon" width="560" />
+  </picture>
 </p>
 
 # Rovon
 
 [English](./README.md) | 日本語
 
+[![PyPI](https://img.shields.io/pypi/v/rovon?include_prereleases)](https://pypi.org/project/rovon/)
+[![GitHub Release](https://img.shields.io/github/v/release/Rovon-AI/rovon?include_prereleases)](https://github.com/Rovon-AI/rovon/releases)
+[![CI](https://github.com/Rovon-AI/rovon/actions/workflows/ci.yml/badge.svg)](https://github.com/Rovon-AI/rovon/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 ![LeRobot v3.0+](https://img.shields.io/badge/LeRobot-v3.0%2B-orange)
 ![Python 3.11–3.13](https://img.shields.io/badge/Python-3.11%E2%80%933.13-blue)
-![Node.js 22+](https://img.shields.io/badge/Node.js-22%2B-green)
 ![Status: Beta](https://img.shields.io/badge/Status-Beta-yellow)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/bNm4q7dyn)
 [![X](https://img.shields.io/badge/X-@Rovon__ai-000000?logo=x&logoColor=white)](https://x.com/Rovon_ai)
 
 > **チームで LeRobot データセットを仕上げる** — エピソードを分担し、誰がどこを触っているか見ながら、互いの上書きを防いで編集できます。*（β版）*
 
-Rovon（`Rovon-AI/rovon`）は現在 **β版** として公開しています（PyPI パッケージ `0.2.0b1` / GitHub プレリリースタグ `v0.1.0-beta.1` 等）。**LeRobot v3.0+** の Parquet / MP4 / JSON を直接読み書きするため `lerobot` や `torch` に依存せず、元ファイルは変えずに編集結果を非破壊で管理します。編集完了後は、フレームずれのない LeRobot v3.0+ ZIP としてエクスポートできます。
+Rovon（`Rovon-AI/rovon`）は現在 **β版** として公開しています（最新バージョンは [GitHub Releases](https://github.com/Rovon-AI/rovon/releases) および [PyPI](https://pypi.org/project/rovon/) を参照）。**LeRobot v3.0+** の Parquet / MP4 / JSON を直接読み書きするため `lerobot` や `torch` に依存せず、元ファイルは変えずに編集結果を非破壊で管理します。編集完了後は、フレームずれのない LeRobot v3.0+ ZIP としてエクスポートできます。
+
+<p align="center">
+  <img src="./docs/images/rovon-screenshot.png" alt="Rovon 共同キュレーション画面（2 人のユーザーが同じエピソードを並んで編集）" width="960" />
+</p>
+
+<details>
+<summary>アニメーションデモを見る（8.4 MB GIF・クリックで展開）</summary>
 
 <p align="center">
   <img src="./docs/images/rovon-demo.gif" alt="Rovon 共同キュレーションデモ（ライブ同期・プレゼンス表示・競合検知）" width="960" />
 </p>
+
+</details>
 
 ---
 
@@ -30,9 +45,19 @@ Rovon（`Rovon-AI/rovon`）は現在 **β版** として公開しています（
 - **Collision-safe（衝突防止）** — 独立した編集は自動マージされ、競合時はモーダルで検知して黙って上書きしません。
 - **Frame-exact export（フレーム厳密出力）** — 非破壊の Trim / Split / Merge / 論理削除から、フレーム正確な LeRobot v3.0+ ZIP を書き出せます。
 
+| 機能 | 一般的な読み取り専用ビューア | Rovon |
+| :--- | :--- | :--- |
+| マルチカメラ & 波形確認 | 対応 | 対応 |
+| 非破壊 Trim / Split / Merge / タスク編集 | 通常は閲覧のみ | 対応（原盤ファイルは未変更） |
+| 学習用のフレーム厳密エクスポート | 非対応 | 対応（LeRobot v3.0+ ZIP） |
+| 複数人プレゼンス & ライブ同期 | 非対応 | 対応（SSE + 楽観的ロック） |
+| チームワークスペース & RBAC | 非対応 | 対応（`Personal` / 共有チーム） |
+
 ---
 
 ## クイックスタート
+
+### 方法 A: Docker Compose（推奨）
 
 > **前提**: [Docker](https://docs.docker.com/get-docker/)（Docker Compose v2 対応）がインストールされていること。
 
@@ -44,9 +69,25 @@ docker compose up -d
 
 ブラウザで **`http://localhost:8000`** を開くとログイン / アカウント登録画面が表示されます（初回ビルドは約 3〜5 分、DB テーブル作成とマイグレーションは起動時に自動実行されます）。
 
-> **サンプルデータ（任意）**: ホスト側に `uv` がある場合は、`uv run --project backend python scripts/generate_dummy_dataset.py` を実行すると、`./data/datasets/`（コンテナへマウント済み）に 2D アニメーション付きのオリジナルデモ 2 種（`rovon_arm_demo/`・`rovon_mobile_demo/`）を生成できます。生成後は Web UI の **Import Dataset → Local path** から `/app/data/datasets/rovon_arm_demo` を指定して取り込めます。（※ 実行用 Docker イメージ内に `scripts/` は含まれていないため、Docker のみの環境ではコンテナ内から生成スクリプトを実行できません。）
-
 > **⚠️ セキュリティ**: `compose.yaml` の開発用デフォルトパスワード（`POSTGRES_PASSWORD=rovon_dev_password`）はローカル試用専用です。**共有・本番環境では必ず変更**してください。
+
+### 方法 B: PyPI からインストール（`pip`）
+
+> **前提**: Python 3.11–3.13 と起動済みの **PostgreSQL**（例: PostgreSQL 16）があること。
+
+```bash
+pip install --pre rovon
+export DATABASE_URL="postgresql+psycopg://rovon:your_password@localhost:5432/rovon"
+rovon
+```
+
+ブラウザで **`http://localhost:8000`** を開きます。DB テーブル作成とマイグレーションは起動時に自動実行されます。（*`pip` パッケージにはビルド済み Web UI が含まれるため、Node.js は不要です。*）
+
+### データセットの準備
+
+- **標準手順（自分のデータを使う）**: 既存の **LeRobot v3.0+** データセットディレクトリを `./data/datasets/` に配置する（Docker Compose では `/app/data/datasets` にマウント済み）か、Web UI から `.zip` をアップロードしてください。
+- **Hugging Face Hub 直接インポート**: β版では未対応です。ローカルにダウンロードしてから、ローカルパス指定または ZIP アップロードで取り込んでください。
+- **デモデータ生成（任意・`uv` 利用者向け）**: ホスト側に `uv` がある場合は、`uv run --project backend python scripts/generate_dummy_dataset.py` で 2D アニメーション付きのオリジナルデモ 2 種（`rovon_arm_demo/`・`rovon_mobile_demo/`）を `./data/datasets/` に生成できます。（*※ 実行用 Docker イメージ内に `scripts/` は含まれていないため、Docker のみの環境では自分の LeRobot v3.0+ データセットを用意してください。*）
 
 <details>
 <summary>Docker の詳細設定（停止・初期化・ポート競合・外部ドライブ・非 root UID/GID）（クリックして展開）</summary>
@@ -74,6 +115,22 @@ docker compose up -d
   設定後は `docker compose up -d` で反映されます（既存ディレクトリに root 所有ファイルがある場合は `sudo chown -R $(id -u):$(id -g) ./data/datasets ./data/.rovon_cache` 等で修正してください）。
 
 </details>
+
+---
+
+## 起動後の最初の一歩
+
+1. **アカウント登録・ログイン**: `http://localhost:8000` を開き、アカウントを作成します。
+   - *ユーザー名*: 3 文字以上（`admin` や `root` などの予約語は使用不可）。
+   - *パスワード*: 半角英数字 **5〜20 文字**（`[A-Za-z0-9]{5,20}`）。
+   - *最初のアカウントの権限*: グローバル管理者権限は自動付与されません。共有 `Default` チームにオーナーを指定したい場合は `.env` に `ROVON_INITIAL_OWNER_USERNAME=<ユーザー名>` を設定してください。
+2. **チームを選択または作成**: 個人作業は `Personal` ワークスペースを使い、複数人作業は **Teams** 画面で共有チームを作成してユーザー名指定でメンバーを追加します（編集可は `editor` / `admin`、`viewer` は閲覧専用）。
+3. **LeRobot v3.0+ データセットをインポート**: **Import Dataset** から以下のいずれかで取り込みます：
+   - **Local path**: Docker Compose の場合は `/app/data/datasets/<データセット名>` 等（`pip` 実行時はローカルのパス）。
+   - **ZIP upload**: ブラウザから LeRobot v3.0+ 形式の `.zip` を直接アップロード。
+   - 原盤ファイルは一切変更されず、編集結果は PostgreSQL に分離保存されます。
+4. **再生・編集（キュレーション）**: 同期カメラ再生、`observation.state` / `action` 波形のクリック＆ドラッグシーク、Trim（`I` / `O`）、Split（`S`）、Merge、タスク文言編集、論理削除、Undo / Redo を利用できます。
+5. **エクスポート**: キュレーション済みの結果を、学習にそのまま使える再採番済み LeRobot v3.0+ ZIP として出力します。
 
 ---
 
@@ -111,9 +168,9 @@ Rovon はデフォルトで `0.0.0.0:8000` で待ち受け、Web UI と API を�
 ## 機能詳細
 
 ### 高速マルチモーダル再生
-- **60fps 同期再生**: 複数カメラの映像を `0.5x`〜`2x` 倍速・コマ送り対応で、ブラウザ上で途切れなく同期再生します。
+- **滑らかな同期再生**: 複数カメラの映像を `0.5x`〜`2x` 倍速・コマ送り対応で、ブラウザ上で同期再生します（*実測フレームレートは動画コーデック・解像度・クライアント端末環境に依存します*）。
 - **自由なカメラレイアウト**: 水平・垂直の複合分割、ドラッグ＆ドロップでの並び替え、境界リサイズ、Focus（1 カメラを大きく映し、他をドラッグ可能な PiP で重ねる）、Solo 表示（`Esc`）、ワンクリックの `Reset layout` に対応しています。
-- **波形連動＆高速スクラブ**: `observation.state` / `action` の波形グラフをクリック／ドラッグでシークでき、1 万〜10 万エピソード規模でも矢印キー長押しで素早く切り替えられます。
+- **波形連動＆大規模一覧ブラウジング**: `observation.state` / `action` の波形グラフをクリック／ドラッグでシークでき、仮想化リストと矢印キーで大規模なエピソード一覧も素早く切り替えられます（*上限規模の公式ベンチマークは未公開*）。
 
 ### 非破壊タイムライン編集 & 出力
 - **原盤データに触れない運用**: 編集状態は原盤データセットと分離して管理されるため、ディスク上のデータセットを再スキャンしても編集内容は失われません。
@@ -137,6 +194,121 @@ Rovon はデフォルトで `0.0.0.0:8000` で待ち受け、Web UI と API を�
 - `Delete` / `Backspace`: 選択中エピソードを論理削除
 - `Ctrl+Z` / `Cmd+Z`: Undo
 - `Ctrl+Y` / `Cmd+Shift+Z`: Redo
+
+---
+
+## 動作要件・対応データセット
+
+### 動作要件
+
+- **OS**: Linux（Docker サーバー運用で推奨）、macOS、Windows（Docker Desktop / WSL2、またはローカル Python + PostgreSQL）。
+- **ブラウザ**: 最新の Chromium 系（Chrome / Edge）、Firefox、Safari。
+- **メモリ / ディスク**: データセット容量に加え、エクスポート時の一時領域とキャッシュ（`./data/.rovon_cache`）を収容できる空き容量を確保してください。（*公式の最小ベンチマーク値は未公開*）
+
+### 対応データセット形式（LeRobot v3.0+）
+
+Rovon は公開された **LeRobot v3.0+** 構造でインポート検証を行います：
+
+- `meta/info.json` — `codebase_version` が `v3.` で始まり、正の `fps` および空でない `features` を持つこと。
+- `meta/episodes/*/*.parquet` — 必須列を備えたエピソードメタデータの Parquet シャード。
+- `meta/info.json` が参照する `data/...` Parquet シャードおよび `videos/...` MP4 シャード。
+
+**互換性に関する注意**:
+- **動画コーデック**: ブラウザ再生には汎用 MP4 コーデック（例: H.264 / `avc1`）を推奨します。ブラウザが非対応のコーデックでは再生できない場合があります。
+- **LeRobot v2.x**: 非対応です。
+- **Hugging Face Hub 直接インポート**: β版では未対応です。
+
+---
+
+## β版の制限事項・ロードマップ
+
+### 現在の制限事項
+
+- **破壊的変更の可能性**: β版のため、`1.0` までに API・DB スキーマ・キャッシュ形式が変わる可能性があります。アップグレード前に必ずバックアップを取ってください。
+- **自動マージの範囲**: 安全な 3-Way 自動マージの対象は、同一エピソードに対する独立した `task` と `clips` の編集のみです。論理削除（`is_deleted`）および構造変更（Split / Merge）は常に `409 Conflict` となり手動解決モーダルが開きます。
+- **HF Hub 連携は未対応**: インポートはローカルパスまたは ZIP、エクスポートは ZIP のみ対応しています。
+- **ホスト型デモなし**: Docker Compose または `pip` でローカル／自社サーバーに起動して利用します。
+
+### ロードマップ（予定）
+
+- Hugging Face Hub 直接インポート・エクスポート
+- ホスト型サンプルデモ環境
+- 大規模マルチカメラデータセットの性能ベンチマーク公開
+- データセット検査・キュレーション支援機能の拡充
+
+---
+
+<details>
+<summary>トラブルシューティング / FAQ（クリックして展開）</summary>
+
+- **起動状態・ログの確認（Docker Compose）**:
+  ```bash
+  docker compose ps
+  docker compose logs -f app db
+  ```
+- **Docker ビルド失敗・タイムアウト**: Docker Compose v2 が入っていることとディスク空き容量を確認してください。キャッシュ破損が疑われる場合は `docker compose build --no-cache` を実行します。
+- **DB 接続エラー（`DATABASE_URL`）**: PostgreSQL が起動・疎通可能か確認してください。スキームは必ず `postgresql+psycopg://` とし、パスワード内の予約文字（`%`, `@`, `:`, `/`, `?`, `#`, `&`, `+` 等）は URL エンコードしてください。
+- **Linux バインドマウントの権限エラー**: `id -u` / `id -g` で UID / GID を確認し、`.env` の `ROVON_UID` / `ROVON_GID` に設定してください。既存の root 所有ディレクトリは `sudo chown -R $(id -u):$(id -g) ./data/datasets ./data/.rovon_cache` で修正します。
+- **Windows / macOS Docker Desktop の注意**: Docker Desktop のファイル共有設定に対象ディレクトリを含めてください。大規模データセットをホスト／VM 間でバインドマウントする場合、Linux ネイティブ環境より I/O が遅くなることがあります。
+- **アカウント登録できない**: ユーザー名は 3 文字以上（`admin`, `root`, `dev`, `guest`, `system`, `anonymous` 等の予約語は不可）。パスワードは**半角英数字 5〜20 文字**（`[A-Za-z0-9]{5,20}`）です。
+- **最初のアカウントに特別な権限がない**: Rovon の権限はチーム単位で管理されます。共有 `Default` チームのオーナーを指定したい場合は、起動前に `.env` へ `ROVON_INITIAL_OWNER_USERNAME=<ユーザー名>` を設定してください。
+
+</details>
+
+<details>
+<summary>アップグレード・バックアップ（クリックして展開）</summary>
+
+> **警告**: Rovon は **β版** です。リリース間で API・DB スキーマ・キャッシュ形式が変わる可能性があるため、アップグレード前に必ずバックアップを取得してください。
+
+### アップグレード
+
+- **Docker Compose**:
+  ```bash
+  git pull
+  docker compose up -d --build
+  ```
+- **PyPI（`pip`）**:
+  ```bash
+  pip install --pre --upgrade rovon
+  ```
+  更新後に `rovon` を再起動すると、冪等な DB マイグレーションが起動時に自動実行されます。
+
+### バックアップ・リストア
+
+- **PostgreSQL のバックアップ**（Docker Compose `rovon_pgdata` ボリューム）:
+  ```bash
+  docker compose exec -T db pg_dump -U rovon rovon > rovon_backup.sql
+  ```
+  （*`POSTGRES_USER` / `POSTGRES_DB` を変更している場合は適宜置き換えてください。*）
+- **データセットのバックアップ**: `./data/datasets`（または `ROVON_DATASETS_HOST_DIR`）をコピーしてください。`./data/.rovon_cache` は再生成可能なキャッシュのためバックアップ不要です。
+- **PostgreSQL のリストア**:
+  ```bash
+  cat rovon_backup.sql | docker compose exec -T db psql -U rovon -d rovon
+  ```
+
+</details>
+
+---
+
+## セキュリティ・脆弱性報告
+
+Rovon はローカル試用向けの既定値で起動します。共有ネットワークやインターネットへ公開する前に以下を必ず見直してください：
+
+- **デフォルト DB パスワード**: `compose.yaml` 利用時は `.env` で `POSTGRES_PASSWORD=rovon_dev_password` を変更してください。
+- **新規登録の開放**: デフォルトでは有効（`ROVON_ALLOW_REGISTRATION=true`）です。メンバー作成後は `false` に設定することを推奨します。
+- **API ドキュメント公開**: デフォルトでは有効（`ROVON_ENABLE_DOCS=true`）です。外部公開環境では `false` に設定してください。
+- **HTTPS / VPN**: 平文 HTTP を直接公開せず、TLS リバースプロキシ（Nginx / Caddy 等）または VPN（Tailscale / WireGuard 等）経由で利用してください。
+
+脆弱性の報告は公開 Issue ではなく、GitHub Security Advisories の非公開窓口を使用してください。詳細は **[SECURITY.md](./SECURITY.md)** を参照してください。
+
+---
+
+## サポート・フィードバック
+
+フィードバックやバグ報告・機能要望を歓迎しています！
+
+- **バグ報告・機能要望**: [GitHub Issues](https://github.com/Rovon-AI/rovon/issues) から起票してください。Rovon のバージョン、導入方法（Docker / `pip` / ソース）、OS、`docker compose logs` の抜粋を添えていただくと調査がスムーズです。
+- **コミュニティ・最新情報**: [Discord](https://discord.gg/bNm4q7dyn) または [X（@Rovon_ai）](https://x.com/Rovon_ai) までお気軽にご連絡ください。
 
 ---
 
@@ -268,6 +440,7 @@ bash scripts/run_fullstack_e2e.sh
 Rovon/
 ├── README.md                 # 英語版ドキュメント
 ├── README.ja.md              # 日本語版ドキュメント
+├── SECURITY.md               # セキュリティポリシー・脆弱性報告窓口
 ├── CONTRIBUTING.md           # 開発・コントリビュートガイド
 ├── LICENSE                   # Apache License 2.0
 ├── .env.example              # 環境変数テンプレート
