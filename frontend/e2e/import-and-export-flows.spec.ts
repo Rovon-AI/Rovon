@@ -159,15 +159,21 @@ test("exports curated dataset ZIP via job polling and displays error banner on f
   const exportButton = page.getByRole("button", { name: "Export" });
   await expect(exportButton).toBeEnabled();
 
-  // Happy path: polls running -> completed -> triggers ZIP download
+  // Happy path: open unified Export modal, trigger ZIP export, wait for download
+  await exportButton.click();
+  const exportDialog = page.getByRole("dialog");
+  await expect(exportDialog).toBeVisible();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    exportButton.click(),
+    exportDialog.locator('form button[type="submit"]').click(),
   ]);
   expect(download.suggestedFilename()).toBe("so101_pick_cube_exported.zip");
+  await expect(exportDialog).toBeHidden();
   await expect(exportButton).toBeEnabled();
 
-  // Error path: failed export job surfaces error message in studio banner
+  // Error path: failed export job surfaces error message inside modal
   await exportButton.click();
-  await expect(page.getByText("Mock export failure")).toBeVisible();
+  await expect(exportDialog).toBeVisible();
+  await exportDialog.locator('form button[type="submit"]').click();
+  await expect(exportDialog.getByText("Mock export failure")).toBeVisible();
 });

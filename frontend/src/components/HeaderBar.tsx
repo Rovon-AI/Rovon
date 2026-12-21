@@ -9,6 +9,7 @@ import {
 import { memo } from "react";
 import { Link } from "react-router";
 import { CollaboratorsPopover } from "@/components/CollaboratorsPopover";
+import { HfRepoLinkBadge } from "@/components/datasets/HfRepoLinkBadge";
 import {
   ShortcutsPopover,
   StudioAccountPopover,
@@ -23,6 +24,8 @@ interface HeaderBarProps {
   teamId?: string;
   teamName?: string;
   datasetName: string;
+  hfRepoId?: string | null;
+  hfRevision?: string | null;
   canEdit: boolean;
   canImport: boolean;
   selectedEpisodeIndex: number | null;
@@ -63,6 +66,8 @@ function HeaderBarInner({
   teamId,
   teamName,
   datasetName,
+  hfRepoId,
+  hfRevision,
   canEdit,
   canImport,
   selectedEpisodeIndex,
@@ -172,6 +177,12 @@ function HeaderBarInner({
         >
           {datasetName}
         </span>
+
+        {hfRepoId && (
+          <span className="hidden sm:inline-flex">
+            <HfRepoLinkBadge repoId={hfRepoId} revision={hfRevision} compact />
+          </span>
+        )}
 
         {!canEdit && (
           <Badge

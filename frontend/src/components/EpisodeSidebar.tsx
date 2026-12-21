@@ -275,7 +275,7 @@ function EpisodeSidebarInner({
           title={
             exportableCount === 0
               ? "No active episodes to export"
-              : "Export curated active episodes as a clean LeRobot ZIP"
+              : "Export curated active episodes as ZIP or push to Hugging Face Hub"
           }
           className="h-8 rounded border-neutral-200 bg-white text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-800"
         >

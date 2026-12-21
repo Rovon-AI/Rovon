@@ -1,10 +1,12 @@
 import {
   AlertCircle,
+  CloudDownload,
   FolderOpen,
   Loader2,
   Upload,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ImportHuggingFaceTab } from "@/components/datasets/ImportHuggingFaceTab";
 import { ImportLocalTab } from "@/components/datasets/ImportLocalTab";
 import { ImportZipTab } from "@/components/datasets/ImportZipTab";
 import { Button } from "@/components/ui/button";
@@ -18,18 +20,24 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  fetchHfTokenStatus,
+  importDatasetFromHf,
   importDatasetZip,
   importLocalDataset,
   isAbortError,
   type UploadTaskHandle,
 } from "@/lib/api";
+import { isValidHfRepoId, normalizeHfRepoId } from "@/lib/huggingface";
+import { useLocale } from "@/lib/i18n";
 import type {
+  HfImportJobStatus,
+  HuggingFaceTokenStatus,
   ImportDatasetResult,
   ImportUploadProgress,
   LocalImportMode,
 } from "@/types/rovon";
 
-type ImportTab = "zip" | "local";
+type ImportTab = "zip" | "local" | "hf";
 
 const PROGRESS_MAX_PERCENT = 100;
 
@@ -60,10 +68,13 @@ export function ImportDatasetModal({
   onImportStart,
   onImported,
 }: ImportDatasetModalProps) {
+  const { messages } = useLocale();
+  const hfLabels = messages.huggingface;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragCounterRef = useRef<number>(0);
   const activeUploadRef = useRef<UploadTaskHandle<ImportDatasetResult> | null>(null);
   const localAbortRef = useRef<AbortController | null>(null);
+  const hfAbortRef = useRef<AbortController | null>(null);
 
   const [activeTab, setActiveTab] = useState<ImportTab>("zip");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -71,6 +82,12 @@ export function ImportDatasetModal({
   const [localSourcePath, setLocalSourcePath] = useState<string>("");
   const [localDatasetName, setLocalDatasetName] = useState<string>("");
   const [localMode, setLocalMode] = useState<LocalImportMode>("link");
+  const [hfRepoId, setHfRepoId] = useState<string>("");
+  const [hfRevision, setHfRevision] = useState<string>("");
+  const [hfDatasetName, setHfDatasetName] = useState<string>("");
+  const [hfTokenOverride, setHfTokenOverride] = useState<string>("");
+  const [hfTokenStatus, setHfTokenStatus] = useState<HuggingFaceTokenStatus | null>(null);
+  const [hfJobStatus, setHfJobStatus] = useState<HfImportJobStatus | null>(null);
 
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [isImporting, setIsImporting] = useState<boolean>(false);
@@ -88,6 +105,11 @@ export function ImportDatasetModal({
       localAbortRef.current = null;
       controller.abort();
     }
+    if (hfAbortRef.current) {
+      const controller = hfAbortRef.current;
+      hfAbortRef.current = null;
+      controller.abort();
+    }
   }, []);
 
   const resetForm = useCallback(() => {
@@ -98,6 +120,11 @@ export function ImportDatasetModal({
     setLocalSourcePath("");
     setLocalDatasetName("");
     setLocalMode("link");
+    setHfRepoId("");
+    setHfRevision("");
+    setHfDatasetName("");
+    setHfTokenOverride("");
+    setHfJobStatus(null);
     setUploadProgress(INITIAL_PROGRESS);
     setErrorMessage("");
     setIsImporting(false);
@@ -105,6 +132,15 @@ export function ImportDatasetModal({
       fileInputRef.current.value = "";
     }
   }, []);
+
+  useEffect(() => {
+    if (!open || activeTab !== "hf") {
+      return;
+    }
+    void fetchHfTokenStatus()
+      .then((status) => setHfTokenStatus(status))
+      .catch(() => setHfTokenStatus(null));
+  }, [open, activeTab]);
 
   useEffect(() => {
     return () => {
@@ -244,6 +280,48 @@ export function ImportDatasetModal({
       return;
     }
 
+    if (activeTab === "hf") {
+      const normalizedRepo = normalizeHfRepoId(hfRepoId);
+      if (!isValidHfRepoId(normalizedRepo)) {
+        setErrorMessage(hfLabels.invalidRepoIdError);
+        return;
+      }
+      onImportStart?.();
+      const controller = new AbortController();
+      hfAbortRef.current = controller;
+      setIsImporting(true);
+      setErrorMessage("");
+      setHfJobStatus(null);
+      try {
+        const result = await importDatasetFromHf(
+          {
+            repo_id: normalizedRepo,
+            revision: hfRevision.trim() || undefined,
+            dataset_name: hfDatasetName.trim() || undefined,
+            team_id: teamId,
+            token: hfTokenOverride.trim() || undefined,
+          },
+          {
+            signal: controller.signal,
+            onProgress: (nextJob) => setHfJobStatus(nextJob),
+          },
+        );
+        hfAbortRef.current = null;
+        resetForm();
+        onOpenChange(false);
+        onImported(result);
+      } catch (err) {
+        hfAbortRef.current = null;
+        if (!isAbortError(err)) {
+          setErrorMessage(
+            err instanceof Error ? err.message : "Hugging Face からのインポートに失敗しました。",
+          );
+          setIsImporting(false);
+        }
+      }
+      return;
+    }
+
     const trimmedSource = localSourcePath.trim();
     if (!trimmedSource) {
       setErrorMessage("取り込むローカルデータセットのフォルダパスを入力してください。");
@@ -316,12 +394,15 @@ export function ImportDatasetModal({
               setActiveTab(nextValue as ImportTab);
             }}
           >
-            <TabsList className="h-9 gap-4 px-1">
+            <TabsList className="h-9 gap-3 px-1">
               <TabsTrigger value="zip" disabled={isImporting}>
                 ZIPファイルをアップロード
               </TabsTrigger>
               <TabsTrigger value="local" disabled={isImporting}>
                 ローカルフォルダパス指定
+              </TabsTrigger>
+              <TabsTrigger value="hf" disabled={isImporting}>
+                {hfLabels.importTabLabel}
               </TabsTrigger>
             </TabsList>
 
@@ -355,6 +436,23 @@ export function ImportDatasetModal({
                 onLocalDatasetNameChange={setLocalDatasetName}
               />
             </TabsContent>
+
+            <TabsContent value="hf">
+              <ImportHuggingFaceTab
+                isImporting={isImporting}
+                repoId={hfRepoId}
+                revision={hfRevision}
+                datasetName={hfDatasetName}
+                tokenOverride={hfTokenOverride}
+                tokenStatus={hfTokenStatus}
+                jobStatus={hfJobStatus}
+                onRepoIdChange={setHfRepoId}
+                onRevisionChange={setHfRevision}
+                onDatasetNameChange={setHfDatasetName}
+                onTokenOverrideChange={setHfTokenOverride}
+                onCloseForSettings={handleCancelOrClose}
+              />
+            </TabsContent>
           </Tabs>
 
           {errorMessage && (
@@ -379,7 +477,11 @@ export function ImportDatasetModal({
               size="sm"
               disabled={
                 isImporting ||
-                (activeTab === "zip" ? !selectedFile : !localSourcePath.trim())
+                (activeTab === "zip"
+                  ? !selectedFile
+                  : activeTab === "local"
+                    ? !localSourcePath.trim()
+                    : !hfRepoId.trim())
               }
               className="bg-blue-600 text-xs text-white hover:bg-blue-700 dark:hover:bg-blue-500"
             >
@@ -393,10 +495,15 @@ export function ImportDatasetModal({
                   <Upload className="h-3.5 w-3.5" />
                   <span>ZIP をインポート</span>
                 </>
-              ) : (
+              ) : activeTab === "local" ? (
                 <>
                   <FolderOpen className="h-3.5 w-3.5" />
                   <span>フォルダを取り込む</span>
+                </>
+              ) : (
+                <>
+                  <CloudDownload className="h-3.5 w-3.5" />
+                  <span>{hfLabels.importSubmitButton}</span>
                 </>
               )}
             </Button>

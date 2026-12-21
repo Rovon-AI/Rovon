@@ -428,6 +428,8 @@ bash scripts/run_fullstack_e2e.sh
 | `ROVON_ALLOW_REGISTRATION` | `true` | Enables or disables self-service account creation on the login screen |
 | `ROVON_SESSION_TTL_HOURS` | `168` | Password session lifetime in hours (`1`–`720`) |
 | `ROVON_DEV_SESSION_TTL_HOURS` | `24` | Dev Mode session lifetime in hours (`1`–`168`) |
+| `ROVON_SECRET_KEY` | Auto-generated `<data_dir>/.rovon_secret_key` | Master secret used with per-record random salt + HKDF-SHA256 + AES-256-GCM (`user_id` AAD) to encrypt per-user Hugging Face tokens in PostgreSQL |
+| `HF_TOKEN` | unset | Optional server-wide fallback Hugging Face access token for Hub import/export when a user has not configured a personal token in Settings > Integrations |
 | `ROVON_COOKIE_SECURE` | `auto` | Sets cookie `Secure` flag (`auto` uses `true` on HTTPS / `X-Forwarded-Proto: https`, `false` on plain HTTP) |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | When `true`, automatically adds new users to the shared `Default` team with the read-only `viewer` role |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | Explicitly assigns the specified username (case-insensitive) as `owner` of the shared `Default` team when no owner is set |

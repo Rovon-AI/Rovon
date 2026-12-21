@@ -16,7 +16,10 @@ from urllib.parse import quote
 
 from sqlalchemy.orm import Session
 
-from .exporter import export_dataset_zip, validate_exportable_dataset
+from .database import Dataset, get_session
+from .exporter import export_dataset_directory, export_dataset_zip, validate_exportable_dataset
+from .hf_client import build_dataset_card_markdown, push_dataset_directory_to_hf
+from .hf_crypto import sanitize_hf_error
 from .models import ExportJobStatus
 
 logger = logging.getLogger(__name__)
@@ -34,6 +37,7 @@ class ExportJobNotReadyError(RuntimeError):
 class _ExportJobRecord:
     job_id: str
     dataset_id: str
+    target: str
     status: str
     stage: str
     progress_percent: int
@@ -47,6 +51,10 @@ class _ExportJobRecord:
     temp_dir: Path | None = None
     zip_path: Path | None = None
     download_filename: str | None = None
+    hf_repo_id: str | None = None
+    hf_repo_url: str | None = None
+    hf_commit_url: str | None = None
+    hf_pr_url: str | None = None
     error: str | None = None
 
 
@@ -58,6 +66,12 @@ def _compute_stage_progress(stage: str, processed: int, total: int) -> int:
         return 35 + int(ratio * 45)
     if stage == "writing_metadata":
         return 85
+    if stage == "writing_card":
+        return 88
+    if stage == "uploading_hf":
+        return 92
+    if stage == "tagging_hf":
+        return 98
     if stage == "packaging_zip":
         return 95
     if stage == "completed":
@@ -84,12 +98,13 @@ class ExportJobManager:
     def _to_status(self, rec: _ExportJobRecord) -> ExportJobStatus:
         download_url = (
             f"/api/datasets/{quote(rec.dataset_id, safe='')}/export/jobs/{rec.job_id}/download"
-            if rec.status == "completed" and rec.zip_path is not None
+            if rec.target == "zip" and rec.status == "completed" and rec.zip_path is not None
             else None
         )
         return ExportJobStatus(
             job_id=rec.job_id,
             dataset_id=rec.dataset_id,
+            target=rec.target,  # type: ignore[arg-type]
             status=rec.status,  # type: ignore[arg-type]
             stage=rec.stage,
             progress_percent=rec.progress_percent,
@@ -97,6 +112,10 @@ class ExportJobManager:
             total_episodes=rec.total_episodes,
             total_shards=rec.total_shards,
             download_url=download_url,
+            hf_repo_id=rec.hf_repo_id,
+            hf_repo_url=rec.hf_repo_url,
+            hf_commit_url=rec.hf_commit_url,
+            hf_pr_url=rec.hf_pr_url,
             error=rec.error,
             created_at=rec.created_at,
             updated_at=rec.updated_at,
@@ -186,6 +205,109 @@ class ExportJobManager:
                     rec_fail.error = str(exc)
                     rec_fail.updated_at = datetime.now(UTC).isoformat()
 
+    def _run_hf_job(
+        self,
+        job_id: str,
+        dataset_id: str,
+        *,
+        repo_id: str,
+        private: bool,
+        create_pr: bool,
+        commit_message: str | None,
+        episodes_per_shard: int | None,
+        token: str | None,
+    ) -> None:
+        with self._lock:
+            rec = self._jobs.get(job_id)
+            if rec is None:
+                return
+            rec.status = "running"
+            rec.stage = "writing_parquet"
+            rec.progress_percent = 5
+            rec.updated_at = datetime.now(UTC).isoformat()
+
+        def _on_progress(stage: str, processed: int, total: int, total_shards: int) -> None:
+            with self._lock:
+                rec_inner = self._jobs.get(job_id)
+                if rec_inner is None:
+                    return
+                rec_inner.stage = stage
+                rec_inner.processed_episodes = processed
+                rec_inner.total_episodes = total
+                rec_inner.total_shards = total_shards
+                rec_inner.progress_percent = _compute_stage_progress(stage, processed, total)
+                rec_inner.updated_at = datetime.now(UTC).isoformat()
+
+        temp_dir: Path | None = None
+        try:
+            built = export_dataset_directory(
+                dataset_id,
+                episodes_per_shard=episodes_per_shard,
+                on_progress=_on_progress,
+            )
+            temp_dir = built.temp_dir
+            codebase_version = str(built.info.get("codebase_version") or "v3.0")
+
+            _on_progress("writing_card", built.total_episodes, built.total_episodes, built.num_shards)
+            readme_content = build_dataset_card_markdown(
+                repo_id=repo_id,
+                info=built.info,
+                total_episodes=built.total_episodes,
+                total_frames=built.total_frames,
+                total_tasks=built.total_tasks,
+            )
+            (built.dataset_dir / "README.md").write_text(readme_content, encoding="utf-8")
+
+            _on_progress("uploading_hf", built.total_episodes, built.total_episodes, built.num_shards)
+            push_result = push_dataset_directory_to_hf(
+                dataset_dir=built.dataset_dir,
+                repo_id=repo_id,
+                private=private,
+                create_pr=create_pr,
+                commit_message=commit_message,
+                codebase_version=codebase_version,
+                token=token,
+            )
+
+            if not create_pr:
+                try:
+                    with get_session() as db:
+                        ds = db.get(Dataset, dataset_id)
+                        if ds is not None:
+                            ds.hf_repo_id = repo_id
+                            ds.hf_revision = codebase_version
+                except Exception:
+                    logger.warning(
+                        "HF push succeeded for dataset '%s' but failed to update hf_repo_id metadata",
+                        dataset_id,
+                        exc_info=True,
+                    )
+
+            with self._lock:
+                rec_done = self._jobs.get(job_id)
+                if rec_done is not None:
+                    rec_done.status = "completed"
+                    rec_done.stage = "completed"
+                    rec_done.progress_percent = 100
+                    rec_done.processed_episodes = built.total_episodes
+                    rec_done.hf_repo_url = push_result.repo_url
+                    rec_done.hf_commit_url = push_result.commit_url
+                    rec_done.hf_pr_url = push_result.pr_url
+                    rec_done.updated_at = datetime.now(UTC).isoformat()
+        except Exception as exc:
+            safe_error = sanitize_hf_error(str(exc), token)
+            logger.warning("Async HF export job %s for dataset '%s' failed: %s", job_id, dataset_id, safe_error)
+            with self._lock:
+                rec_fail = self._jobs.get(job_id)
+                if rec_fail is not None:
+                    rec_fail.status = "failed"
+                    rec_fail.stage = "failed"
+                    rec_fail.error = safe_error
+                    rec_fail.updated_at = datetime.now(UTC).isoformat()
+        finally:
+            if temp_dir is not None:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+
     def start_job(
         self,
         dataset_id: str,
@@ -202,6 +324,7 @@ class ExportJobManager:
         record = _ExportJobRecord(
             job_id=job_id,
             dataset_id=dataset_id,
+            target="zip",
             status="queued",
             stage="queued",
             progress_percent=0,
@@ -223,6 +346,62 @@ class ExportJobManager:
             shutil.rmtree(old_dir, ignore_errors=True)
 
         executor.submit(self._run_job, job_id, dataset_id, episodes_per_shard)
+        return status_snapshot
+
+    def start_hf_job(
+        self,
+        dataset_id: str,
+        *,
+        repo_id: str,
+        private: bool,
+        create_pr: bool,
+        commit_message: str | None = None,
+        episodes_per_shard: int | None = None,
+        token: str | None = None,
+        created_by_user_id: str | None = None,
+        session: Session | None = None,
+    ) -> ExportJobStatus:
+        """Validate exportability and enqueue a background Hugging Face Hub push job."""
+        active_count = validate_exportable_dataset(dataset_id, session=session)
+        now_iso = datetime.now(UTC).isoformat()
+        job_id = uuid.uuid4().hex
+
+        record = _ExportJobRecord(
+            job_id=job_id,
+            dataset_id=dataset_id,
+            target="huggingface",
+            status="queued",
+            stage="queued",
+            progress_percent=0,
+            processed_episodes=0,
+            total_episodes=active_count,
+            total_shards=0,
+            hf_repo_id=repo_id,
+            created_at=now_iso,
+            updated_at=now_iso,
+            created_monotonic=time.monotonic(),
+            created_by_user_id=created_by_user_id,
+        )
+        with self._lock:
+            dirs_to_remove = self._prune_old_jobs_locked()
+            self._jobs[job_id] = record
+            status_snapshot = self._to_status(record)
+            executor = self._get_executor()
+
+        for old_dir in dirs_to_remove:
+            shutil.rmtree(old_dir, ignore_errors=True)
+
+        executor.submit(
+            self._run_hf_job,
+            job_id,
+            dataset_id,
+            repo_id=repo_id,
+            private=private,
+            create_pr=create_pr,
+            commit_message=commit_message,
+            episodes_per_shard=episodes_per_shard,
+            token=token,
+        )
         return status_snapshot
 
     @staticmethod
