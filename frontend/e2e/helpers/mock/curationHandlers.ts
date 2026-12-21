@@ -72,6 +72,39 @@ export async function handleDatasetAndCurationRoutes(
     return true;
   }
 
+  const subtasksMatch = /^\/api\/episodes\/([^/]+)\/subtasks$/.exec(pathname);
+  if (subtasksMatch && method === "PUT") {
+    const epId = decodeURIComponent(subtasksMatch[1]);
+    const loc = state.findEpisodeLocation(epId);
+    if (!loc) {
+      await fulfillJson(route, { detail: "Episode not found." }, 404);
+      return true;
+    }
+    const body = request.postDataJSON() as {
+      subtasks: Array<{ id: string; start_frame: number; end_frame: number; label: string }>;
+      expected_version?: number;
+    };
+    const nextVersion = (loc.episode.version ?? 1) + 1;
+    const updated = {
+      ...loc.episode,
+      subtasks: body.subtasks,
+      version: nextVersion,
+      updated_at: new Date().toISOString(),
+    };
+    loc.state.episodes[loc.index] = updated;
+    const history = buildHistory(loc.state);
+    await fulfillJson(route, {
+      dataset_id: loc.datasetId,
+      action_label: "Edit Subtasks",
+      affected_episode_ids: [epId],
+      selected_episode_id: epId,
+      history,
+      updated_versions: { [epId]: nextVersion },
+      episode_detail: { ...updated, history },
+    });
+    return true;
+  }
+
   const taskMatch = /^\/api\/episodes\/([^/]+)\/task$/.exec(pathname);
   if (taskMatch && method === "PATCH") {
     const epId = decodeURIComponent(taskMatch[1]);

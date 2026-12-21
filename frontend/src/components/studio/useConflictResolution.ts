@@ -11,6 +11,7 @@ import {
   splitEpisode,
   trimEpisode,
   unmergeClip,
+  updateEpisodeSubtasks,
   updateEpisodeTask,
 } from "@/lib/api";
 import type { PendingConflictAction } from "@/lib/collaboration";
@@ -174,6 +175,15 @@ export function useConflictResolution({
       switch (action.kind) {
         case "task": {
           const result = await updateEpisodeTask(action.episodeId, action.taskText, latestVersion);
+          await applyInPlaceEditResult(result, { preservePlayback: true, frameBeforeEdit });
+          break;
+        }
+        case "subtasks": {
+          const result = await updateEpisodeSubtasks(
+            action.episodeId,
+            action.subtasks,
+            latestVersion,
+          );
           await applyInPlaceEditResult(result, { preservePlayback: true, frameBeforeEdit });
           break;
         }

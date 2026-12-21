@@ -42,6 +42,7 @@ from .history_manager import (
 )
 from .models import EditMutationResult, EpisodeStatusResult
 from .realtime import emit_dataset_event_in_tx
+from .subtasks import normalize_subtasks, slice_subtasks, split_subtasks
 
 __all__ = [
     "EditConflictError",
@@ -67,6 +68,7 @@ __all__ = [
     "trim_episode",
     "undo_edit",
     "unmerge_clip",
+    "update_episode_subtasks",
     "update_episode_task",
 ]
 
@@ -100,6 +102,7 @@ def trim_episode(
 
         ce.clips = new_clips
         ce.frame_count = compute_total_frames(new_clips)
+        ce.subtasks = slice_subtasks(ce.subtasks, start_frame, end_frame + 1)
         ce.version = int(ce.version) + 1
         ce.clips_updated_version = int(ce.version)
         ce.updated_by = resolved_editor_id
@@ -174,8 +177,11 @@ def reset_episode_trim(
                 }
             )
 
+        new_total = compute_total_frames(reset_clips)
+        if int(ce.frame_count) != new_total:
+            ce.subtasks = []
         ce.clips = reset_clips
-        ce.frame_count = compute_total_frames(reset_clips)
+        ce.frame_count = new_total
         ce.version = int(ce.version) + 1
         ce.clips_updated_version = int(ce.version)
         ce.updated_by = resolved_editor_id
@@ -277,6 +283,74 @@ def update_episode_task(
         )
 
 
+def update_episode_subtasks(
+    episode_id: str,
+    raw_subtasks: Sequence[Any],
+    expected_version: int,
+    actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
+    session: Session | None = None,
+) -> EditMutationResult:
+    """Replace contiguous half-open subtask segments on a curated episode."""
+    actor = normalize_actor_id(actor_id)
+    resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
+    with session_scope(session) as db:
+        ce = _get_curated_episode_for_update(db, episode_id)
+        auto_merged = resolve_optimistic_concurrency(ce, expected_version, "subtasks")
+        before_row = _serialize_curated_row(ce)
+
+        total_frames = compute_total_frames(ce.clips)
+        try:
+            normalized = normalize_subtasks(raw_subtasks, total_frames)
+        except ValueError as exc:
+            if auto_merged:
+                raise EditConflictError(
+                    f"Episode '{ce.id}' frame length changed concurrently and subtasks no longer fit.",
+                    reason="field_conflict",
+                ) from exc
+            raise EditValidationError(str(exc)) from exc
+
+        ce.subtasks = normalized
+        ce.version = int(ce.version) + 1
+        ce.subtasks_updated_version = int(ce.version)
+        ce.updated_by = resolved_editor_id
+        ce.updated_at = datetime.now(UTC)
+        db.flush()
+
+        after_row = _serialize_curated_row(ce)
+        action_label = "Edit Subtasks"
+        history = _record_operation(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor,
+            op_type="edit_subtasks",
+            action_label=action_label,
+            affected_episode_ids=[str(ce.id)],
+            before_rows=[before_row],
+            after_rows=[after_row],
+        )
+        emit_dataset_event_in_tx(
+            db,
+            dataset_id=ce.dataset_id,
+            actor_id=actor,
+            op_type="edit_subtasks",
+            action_label=action_label,
+            affected_episode_ids=[str(ce.id)],
+            requires_window_sync=False,
+            changed_fields=["subtasks"],
+        )
+        return EditMutationResult(
+            dataset_id=ce.dataset_id,
+            action_label=action_label,
+            affected_episode_ids=[str(ce.id)],
+            selected_episode_id=str(ce.id),
+            history=history,
+            auto_merged=auto_merged,
+            merged_fields=["subtasks"] if auto_merged else [],
+            updated_versions={str(ce.id): int(ce.version)},
+        )
+
+
 def split_episode(
     episode_id: str,
     split_at_frame: int,
@@ -300,10 +374,12 @@ def split_episode(
         before_row = _serialize_curated_row(ce)
         first_clips = slice_clips(ce.clips, 0, split_at_frame - 1)
         second_clips = slice_clips(ce.clips, split_at_frame, total_frames - 1)
+        first_subtasks, second_subtasks = split_subtasks(ce.subtasks, split_at_frame, total_frames)
         now_dt = datetime.now(UTC)
 
         ce.clips = first_clips
         ce.frame_count = compute_total_frames(first_clips)
+        ce.subtasks = first_subtasks
         ce.version = int(ce.version) + 1
         ce.structure_updated_version = int(ce.version)
         ce.updated_by = resolved_editor_id
@@ -316,6 +392,7 @@ def split_episode(
             anchor_sort_key=ce.sort_key,
             task_text=ce.task_text,
             clips=second_clips,
+            subtasks=second_subtasks,
             is_deleted=ce.is_deleted,
             updated_at=now_dt,
             updated_by=resolved_editor_id,

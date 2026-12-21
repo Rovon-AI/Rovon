@@ -342,6 +342,15 @@ class EpisodeTelemetryResponse(BaseModel):
     action_series: list[list[float | None]] = Field(default_factory=list)
 
 
+class SubtaskItem(BaseModel):
+    """Half-open ``[start_frame, end_frame)`` subtask segment within a curated episode."""
+
+    id: str = Field(min_length=1, max_length=64)
+    start_frame: int = Field(ge=0)
+    end_frame: int = Field(ge=1)
+    label: str = Field(default="", max_length=256)
+
+
 class CuratedEpisodeDetail(BaseModel):
     """Full curated episode payload: resolved clips, camera segments, Parquet preview & history."""
 
@@ -360,6 +369,7 @@ class CuratedEpisodeDetail(BaseModel):
     is_deleted: bool = False
     clips: list[ResolvedClipItem] = Field(default_factory=list)
     clip_boundaries: list[int] = Field(default_factory=list)
+    subtasks: list[SubtaskItem] = Field(default_factory=list)
     is_trimmed: bool = False
     is_merged: bool = False
     cameras: list[EpisodeVideoSegment] = Field(default_factory=list)
@@ -404,6 +414,13 @@ class UpdateTaskRequest(BaseModel):
     """Updated natural-language task instruction for a curated episode."""
 
     task_text: str
+    expected_version: int = Field(ge=1)
+
+
+class UpdateSubtasksRequest(BaseModel):
+    """Full replacement of contiguous half-open subtask segments for a curated episode."""
+
+    subtasks: list[SubtaskItem] = Field(default_factory=list)
     expected_version: int = Field(ge=1)
 
 

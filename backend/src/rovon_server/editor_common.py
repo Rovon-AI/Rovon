@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from .database import CuratedEpisode
 from .models import EditConflictReason
 from .order_key import key_between
+from .subtasks import normalize_subtasks_unchecked
 
 MAX_HISTORY_GENERATIONS = 30
 MIN_CLIP_FRAMES = 1
@@ -179,7 +180,7 @@ def require_expected_versions(
     return resolved
 
 
-OpConcurrencyScope = Literal["task", "clips", "deleted", "structure"]
+OpConcurrencyScope = Literal["task", "clips", "subtasks", "deleted", "structure"]
 
 
 def resolve_optimistic_concurrency(
@@ -249,6 +250,13 @@ def resolve_optimistic_concurrency(
             reason="field_conflict",
         )
 
+    if op_scope == "subtasks" and int(ce.subtasks_updated_version) > int(expected_version):
+        raise EditConflictError(
+            f"Episode '{ce.id}' subtasks were modified by another editor "
+            f"(expected version {expected_version}, current version {current_version}).",
+            reason="field_conflict",
+        )
+
     return True
 
 
@@ -294,6 +302,7 @@ def _serialize_curated_row(row: CuratedEpisode) -> dict[str, Any]:
         "sort_key": str(row.sort_key),
         "task_text": str(row.task_text),
         "clips": _normalize_clips(row.clips),
+        "subtasks": normalize_subtasks_unchecked(getattr(row, "subtasks", None)),
         "is_deleted": bool(row.is_deleted),
         "structure_updated_version": int(row.structure_updated_version),
     }
@@ -306,6 +315,7 @@ def _normalize_serialized_row(row: dict[str, Any]) -> dict[str, Any]:
         "sort_key": str(row["sort_key"]),
         "task_text": str(row["task_text"]),
         "clips": _normalize_clips(row["clips"]),
+        "subtasks": normalize_subtasks_unchecked(row.get("subtasks")),
         "is_deleted": bool(row["is_deleted"]),
     }
 
@@ -347,6 +357,7 @@ def _insert_episode_after(
     anchor_sort_key: str,
     task_text: str,
     clips: list[dict[str, Any]],
+    subtasks: list[dict[str, Any]] | None = None,
     is_deleted: bool,
     updated_at: datetime,
     updated_by: uuid.UUID | None = None,
@@ -372,6 +383,7 @@ def _insert_episode_after(
             frame_count=frame_count,
             task_text=task_text,
             clips=clips,
+            subtasks=list(subtasks) if subtasks else [],
             is_deleted=is_deleted,
             updated_by=updated_by,
             updated_at=updated_at,

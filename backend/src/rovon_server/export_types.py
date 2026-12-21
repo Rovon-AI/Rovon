@@ -14,6 +14,7 @@ EXPORT_MAX_PARALLEL_CAMERAS = 4
 DEFAULT_EXPORT_FPS = 30.0
 DEFAULT_EPISODES_PATH = "meta/episodes/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet"
 STATS_REL_PATH = Path("meta") / "stats.json"
+SUBTASKS_REL_PATH = Path("meta") / "subtasks.parquet"
 COMPRESSED_MEDIA_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".png", ".jpg", ".jpeg"}
 NUMERIC_STAT_DTYPES = {"float32", "float64", "int64", "int32", "int16", "int8", "uint8"}
 
@@ -42,6 +43,7 @@ class ExportEpisode:
 
     task_text: str
     clips: list[dict[str, Any]]
+    subtasks: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

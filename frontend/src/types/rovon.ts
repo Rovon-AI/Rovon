@@ -149,6 +149,13 @@ export interface ParquetColumnInfo {
   arrow_type: string;
 }
 
+export interface SubtaskItem {
+  id: string;
+  start_frame: number;
+  end_frame: number;
+  label: string;
+}
+
 export interface EpisodeDetail {
   id: string;
   dataset_id: string;
@@ -165,6 +172,7 @@ export interface EpisodeDetail {
   is_deleted: boolean;
   clips: ResolvedClip[];
   clip_boundaries: number[];
+  subtasks?: SubtaskItem[];
   is_trimmed: boolean;
   is_merged: boolean;
   cameras: EpisodeVideoSegment[];

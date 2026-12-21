@@ -333,6 +333,12 @@ class CuratedEpisode(Base):
         default=0,
         server_default="0",
     )
+    subtasks_updated_version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
     deleted_updated_version: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -353,6 +359,12 @@ class CuratedEpisode(Base):
     )
     task_text: Mapped[str] = mapped_column(Text, nullable=False)
     clips: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    subtasks: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
     is_deleted: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

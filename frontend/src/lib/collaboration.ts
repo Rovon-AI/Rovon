@@ -1,4 +1,9 @@
-import type { EditConflictReason, EpisodeDetail, PresenceParticipant } from "@/types/rovon";
+import type {
+  EditConflictReason,
+  EpisodeDetail,
+  PresenceParticipant,
+  SubtaskItem,
+} from "@/types/rovon";
 
 export const PRESENCE_DEBOUNCE_MS = 400;
 export const PRESENCE_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -107,6 +112,12 @@ export type PendingConflictAction =
       taskText: string;
     }
   | {
+      kind: "subtasks";
+      episodeId: string;
+      episodeIndex: number | null;
+      subtasks: SubtaskItem[];
+    }
+  | {
       kind: "split";
       episodeId: string;
       episodeIndex: number | null;
@@ -156,7 +167,7 @@ export type PendingConflictAction =
     };
 
 export interface ConflictDiffRow {
-  field: "task" | "frames" | "status" | "clips" | "operation";
+  field: "task" | "subtasks" | "frames" | "status" | "clips" | "operation";
   localValue: string;
   serverValue: string;
 }
@@ -287,6 +298,13 @@ export function buildConflictSummary(
         field: "task",
         localValue: action.taskText,
         serverValue: serverEpisode.task_summary,
+      });
+      break;
+    case "subtasks":
+      diffRows.push({
+        field: "subtasks",
+        localValue: `${action.subtasks.length} segments`,
+        serverValue: `${serverEpisode.subtasks?.length ?? 0} segments`,
       });
       break;
     case "trim":

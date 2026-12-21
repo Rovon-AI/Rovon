@@ -27,7 +27,7 @@ import { useStudioEvents, type SseConnectionState } from "@/components/studio/us
 import { useStudioMutations } from "@/components/studio/useStudioMutations";
 import { useStudioResultAppliers } from "@/components/studio/useStudioResultAppliers";
 import { useStudioShortcuts } from "@/components/studio/useStudioShortcuts";
-import { TelemetryGraph } from "@/components/TelemetryGraph";
+import { TelemetryGraph, type TelemetryPlotInsets } from "@/components/TelemetryGraph";
 import { TimelineControls } from "@/components/TimelineControls";
 import { exportDatasetZip, fetchEpisodeDetail, triggerScan } from "@/lib/api";
 import { DEFAULT_FPS, detailToEpisodeSummary, getClipsSignature } from "@/lib/clipPlayback";
@@ -36,6 +36,13 @@ import { LruCache } from "@/lib/lruCache";
 import { PlaybackStore } from "@/lib/playbackStore";
 import { useRovonSettings } from "@/lib/settings";
 import { SpritePreviewStore } from "@/lib/spritePreviewStore";
+import {
+  findNextSubtaskBoundary,
+  findPrevSubtaskBoundary,
+  getEffectiveSubtasks,
+  getSubtaskBoundaries,
+  splitSubtaskAtFrame,
+} from "@/lib/subtasks";
 import { TelemetryBlockStore } from "@/lib/telemetryBlockStore";
 import { useEpisodePresence } from "@/lib/useEpisodePresence";
 import { useIsDesktop } from "@/lib/useViewport";
@@ -47,6 +54,7 @@ import type {
   EpisodeDetail,
   EpisodeSummary,
   ImportDatasetResult,
+  SubtaskItem,
   TeamPermissions,
   TeamSummary,
 } from "@/types/rovon";
@@ -117,6 +125,7 @@ export function CurationStudio({
   const [showTelemetryGraph, setShowTelemetryGraph] = useState<boolean>(
     () => settings.defaultTelemetryExpanded,
   );
+  const [timelineInsets, setTimelineInsets] = useState<TelemetryPlotInsets | null>(null);
   const [showLeftPane, setShowLeftPane] = useState<boolean>(true);
   const [showRightPane, setShowRightPane] = useState<boolean>(false);
   const [mobileDrawer, setMobileDrawer] = useState<MobileDrawer>("none");
@@ -638,6 +647,44 @@ export function CurationStudio({
   }, [playbackStore]);
   const handleCloseDrawer = useCallback(() => setMobileDrawer("none"), []);
   const handleToggleTelemetryGraph = useCallback(() => setShowTelemetryGraph((prev) => !prev), []);
+  const handlePlotInsetsChange = useCallback((insets: TelemetryPlotInsets | null) => {
+    setTimelineInsets(insets);
+  }, []);
+  const handleUpdateSubtasksCurrent = useCallback(
+    (next: SubtaskItem[]) => {
+      const targetId = episodeDetailRef.current?.id;
+      if (!targetId) return;
+      void mutations.handleUpdateSubtasks(targetId, next);
+    },
+    [mutations],
+  );
+  const handleAddSubtaskBoundaryAtLiveFrame = useCallback(() => {
+    const detail = episodeDetailRef.current;
+    if (!detail || !canEditRef.current) return;
+    const liveFrame = playbackStore.getLiveFrame();
+    const next = splitSubtaskAtFrame(detail.subtasks, detail.length, liveFrame);
+    if (next) {
+      void mutations.handleUpdateSubtasks(detail.id, next);
+    }
+  }, [mutations, playbackStore]);
+  const handleJumpPrevSubtaskBoundary = useCallback(() => {
+    const detail = episodeDetailRef.current;
+    if (!detail) return;
+    const boundaries = getSubtaskBoundaries(getEffectiveSubtasks(detail.subtasks, detail.length));
+    const prev = findPrevSubtaskBoundary(boundaries, playbackStore.getLiveFrame());
+    if (prev !== null) {
+      playbackStore.seekToFrame(prev);
+    }
+  }, [playbackStore]);
+  const handleJumpNextSubtaskBoundary = useCallback(() => {
+    const detail = episodeDetailRef.current;
+    if (!detail) return;
+    const boundaries = getSubtaskBoundaries(getEffectiveSubtasks(detail.subtasks, detail.length));
+    const next = findNextSubtaskBoundary(boundaries, playbackStore.getLiveFrame());
+    if (next !== null) {
+      playbackStore.seekToFrame(next);
+    }
+  }, [playbackStore]);
   const handleToggleLeftPane = useCallback(() => setShowLeftPane((prev) => !prev), []);
   const handleToggleRightPane = useCallback(() => setShowRightPane((prev) => !prev), []);
   const handleToggleLeftDrawer = useCallback(
@@ -741,6 +788,9 @@ export function CurationStudio({
     onTrimIn: mutations.handleTrimStartAtLiveFrame,
     onTrimOut: mutations.handleTrimEndAtLiveFrame,
     onSplitCurrent: mutations.handleSplitAtLiveFrame,
+    onAddSubtaskBoundary: handleAddSubtaskBoundaryAtLiveFrame,
+    onJumpPrevSubtaskBoundary: handleJumpPrevSubtaskBoundary,
+    onJumpNextSubtaskBoundary: handleJumpNextSubtaskBoundary,
     onDeleteSelected: () => {
       const targetId = selectedEpisodeIdRef.current;
       const currentSummary = visibleEpisodesRef.current.find((ep) => ep.id === targetId);
@@ -883,6 +933,14 @@ export function CurationStudio({
 
         <main
           ref={mainStageRef}
+          style={
+            timelineInsets && showTelemetryGraph
+              ? ({
+                  "--rovon-timeline-inset-left": `${timelineInsets.left}px`,
+                  "--rovon-timeline-inset-right": `${timelineInsets.right}px`,
+                } as React.CSSProperties)
+              : undefined
+          }
           className="flex min-w-0 flex-1 flex-col overflow-hidden bg-neutral-50 dark:bg-neutral-950"
         >
           <CameraGrid
@@ -904,6 +962,7 @@ export function CurationStudio({
             playbackStore={playbackStore}
             telemetryBlockStore={telemetryBlockStore}
             visible={showTelemetryGraph}
+            onPlotInsetsChange={handlePlotInsetsChange}
           />
 
           <TimelineControls
@@ -914,6 +973,7 @@ export function CurationStudio({
             isMutating={isMutatingEpisode}
             canEdit={canEditCurrentEpisode}
             clipBoundaries={episodeDetail?.clip_boundaries ?? []}
+            subtasks={episodeDetail?.subtasks}
             isTrimmed={episodeDetail?.is_trimmed ?? false}
             showTelemetryGraph={showTelemetryGraph}
             onToggleTelemetryGraph={handleToggleTelemetryGraph}
@@ -921,6 +981,7 @@ export function CurationStudio({
             onTrimEnd={mutations.handleTrimEndAtLiveFrame}
             onSplit={mutations.handleSplitAtLiveFrame}
             onResetTrim={mutations.handleResetTrimCurrent}
+            onUpdateSubtasks={handleUpdateSubtasksCurrent}
           />
         </main>
 

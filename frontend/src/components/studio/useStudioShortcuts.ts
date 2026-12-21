@@ -28,6 +28,9 @@ export interface KeyboardShortcutHandlers {
   onTrimIn: () => void;
   onTrimOut: () => void;
   onSplitCurrent: () => void;
+  onAddSubtaskBoundary?: () => void;
+  onJumpPrevSubtaskBoundary?: () => void;
+  onJumpNextSubtaskBoundary?: () => void;
   onDeleteSelected: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -147,6 +150,18 @@ export function useStudioShortcuts(handlers: KeyboardShortcutHandlers): void {
         if (!h.canEdit) return;
         event.preventDefault();
         h.onSplitCurrent();
+      } else if (lowerKey === "b") {
+        if (!h.canEdit || !h.onAddSubtaskBoundary) return;
+        event.preventDefault();
+        h.onAddSubtaskBoundary();
+      } else if (event.key === "[") {
+        if (!h.onJumpPrevSubtaskBoundary) return;
+        event.preventDefault();
+        h.onJumpPrevSubtaskBoundary();
+      } else if (event.key === "]") {
+        if (!h.onJumpNextSubtaskBoundary) return;
+        event.preventDefault();
+        h.onJumpNextSubtaskBoundary();
       } else if (event.key === "Delete" || event.key === "Backspace") {
         if (!h.canEdit) return;
         event.preventDefault();

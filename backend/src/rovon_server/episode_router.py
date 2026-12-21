@@ -27,6 +27,7 @@ from .editor import (
     trim_episode,
     undo_edit,
     unmerge_clip,
+    update_episode_subtasks,
     update_episode_task,
 )
 from .models import (
@@ -46,6 +47,7 @@ from .models import (
     SplitEpisodeRequest,
     TrimEpisodeRequest,
     UnmergeClipRequest,
+    UpdateSubtasksRequest,
     UpdateTaskRequest,
 )
 from .router_common import _raise_edit_conflict_http_error, get_actor_id
@@ -428,6 +430,38 @@ def patch_update_episode_task(
             update_episode_task(
                 episode_id,
                 payload.task_text,
+                expected_version=payload.expected_version,
+                actor_id=actor_id,
+                editor_user_id=auth_ctx.user.id,
+                session=db,
+            ),
+            db,
+            actor_id,
+        )
+        db.commit()
+        return res
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EditConflictError as exc:
+        _raise_edit_conflict_http_error(exc)
+
+
+@router.put("/episodes/{episode_id}/subtasks", response_model=EditMutationResult)
+def put_update_episode_subtasks(
+    episode_id: str,
+    payload: UpdateSubtasksRequest,
+    auth_ctx: AuthorizedEpisodeContext = Depends(require_episode_permission("can_edit")),
+    actor_id: str = Depends(get_actor_id),
+    db: Session = Depends(get_db),
+) -> EditMutationResult:
+    """Replace contiguous half-open subtask segments for a curated episode."""
+    try:
+        res = _attach_episode_detail(
+            update_episode_subtasks(
+                episode_id,
+                payload.subtasks,
                 expected_version=payload.expected_version,
                 actor_id=actor_id,
                 editor_user_id=auth_ctx.user.id,

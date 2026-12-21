@@ -29,6 +29,8 @@ export function SettingsPlaybackSection() {
     { keys: "↑ / ↓", action: p.shortcutSwitchEpisode },
     { keys: "I / O", action: p.shortcutTrim },
     { keys: "S", action: p.shortcutSplit },
+    { keys: "B", action: p.shortcutSubtaskBoundary },
+    { keys: "[ / ]", action: p.shortcutSubtaskJump },
     { keys: "Del / ⌫", action: p.shortcutDelete },
     { keys: "Ctrl / ⌘ + Z", action: p.shortcutUndo },
     { keys: "Ctrl + Y / ⌘⇧Z", action: p.shortcutRedo },

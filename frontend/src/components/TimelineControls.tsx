@@ -1,6 +1,7 @@
 import {
   ArrowLeftToLine,
   ArrowRightToLine,
+  BookmarkPlus,
   Loader2,
   Pause,
   Play,
@@ -9,7 +10,8 @@ import {
   StepForward,
   Undo2,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { SubtaskLane } from "@/components/studio/SubtaskLane";
 import { TimelineRateAndTelemetry } from "@/components/studio/TimelineRateAndTelemetry";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,6 +23,13 @@ import {
 import { clampNumber, DEFAULT_FPS } from "@/lib/clipPlayback";
 import { useLocale } from "@/lib/i18n";
 import type { PlaybackStore } from "@/lib/playbackStore";
+import {
+  findSubtaskIndexAtFrame,
+  getEffectiveSubtasks,
+  splitSubtaskAtFrame,
+  updateSubtaskLabel,
+} from "@/lib/subtasks";
+import type { SubtaskItem } from "@/types/rovon";
 
 const TOOLTIP_DELAY_MS = 50;
 
@@ -32,6 +41,7 @@ interface TimelineControlsProps {
   isMutating?: boolean;
   canEdit?: boolean;
   clipBoundaries?: number[];
+  subtasks?: SubtaskItem[];
   isTrimmed?: boolean;
   showTelemetryGraph: boolean;
   onToggleTelemetryGraph: () => void;
@@ -39,6 +49,7 @@ interface TimelineControlsProps {
   onTrimEnd: () => void;
   onSplit: () => void;
   onResetTrim: () => void;
+  onUpdateSubtasks?: (next: SubtaskItem[]) => void;
 }
 
 function formatFrameLabel(frameIndex: number, totalFrames: number): string {
@@ -63,6 +74,7 @@ export const TimelineControls = memo(function TimelineControls({
   isMutating = false,
   canEdit = true,
   clipBoundaries = [],
+  subtasks,
   isTrimmed = false,
   showTelemetryGraph,
   onToggleTelemetryGraph,
@@ -70,6 +82,7 @@ export const TimelineControls = memo(function TimelineControls({
   onTrimEnd,
   onSplit,
   onResetTrim,
+  onUpdateSubtasks,
 }: TimelineControlsProps) {
   const status = useSyncExternalStore(
     playbackStore.subscribeStatus,
@@ -80,6 +93,7 @@ export const TimelineControls = memo(function TimelineControls({
 
   const scrubberRef = useRef<HTMLInputElement | null>(null);
   const controlsRowRef = useRef<HTMLDivElement | null>(null);
+  const labelInputRef = useRef<HTMLInputElement | null>(null);
   const [compactRate, setCompactRate] = useState(false);
   const frameLabelRef = useRef<HTMLSpanElement | null>(null);
   const secondsLabelRef = useRef<HTMLSpanElement | null>(null);
@@ -88,6 +102,21 @@ export const TimelineControls = memo(function TimelineControls({
   const trimStartBtnRef = useRef<HTMLButtonElement | null>(null);
   const trimEndBtnRef = useRef<HTMLButtonElement | null>(null);
   const splitBtnRef = useRef<HTMLButtonElement | null>(null);
+  const addBoundaryBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const effectiveSubtasks = useMemo(
+    () => getEffectiveSubtasks(subtasks, totalFrames),
+    [subtasks, totalFrames],
+  );
+  const effectiveSubtasksRef = useRef<SubtaskItem[]>(effectiveSubtasks);
+  effectiveSubtasksRef.current = effectiveSubtasks;
+
+  const [activeSegmentIndex, setActiveSegmentIndex] = useState<number>(() =>
+    findSubtaskIndexAtFrame(effectiveSubtasks, playbackStore.getCurrentFrame()),
+  );
+  const [labelDraft, setLabelDraft] = useState<string>("");
+  const isLabelFocusedRef = useRef<boolean>(false);
+  const labelDirtyRef = useRef<boolean>(false);
 
   const { messages } = useLocale();
   const tl = messages.studio.timeline;
@@ -95,6 +124,14 @@ export const TimelineControls = memo(function TimelineControls({
   const trackColor = isTrimmed ? "var(--rovon-brand-hover)" : "var(--rovon-brand)";
   const editLocked = disabled || isMutating || !canEdit;
   const canResetTrim = !editLocked && isTrimmed;
+
+  useEffect(() => {
+    const idx = findSubtaskIndexAtFrame(effectiveSubtasks, playbackStore.getCurrentFrame());
+    setActiveSegmentIndex(idx);
+    if (!isLabelFocusedRef.current && !labelDirtyRef.current) {
+      setLabelDraft(idx >= 0 ? (effectiveSubtasks[idx]?.label ?? "") : "");
+    }
+  }, [effectiveSubtasks, playbackStore]);
 
   const syncDomToFrame = useCallback(
     (frameIndex: number) => {
@@ -130,8 +167,23 @@ export const TimelineControls = memo(function TimelineControls({
         splitBtnRef.current.disabled =
           editLocked || clamped <= 0 || clamped >= maxFrame;
       }
+      if (addBoundaryBtnRef.current) {
+        const segs = effectiveSubtasksRef.current;
+        const onExistingBoundary = segs.some((s) => s.start_frame === clamped);
+        addBoundaryBtnRef.current.disabled =
+          editLocked || !onUpdateSubtasks || totalFrames < 2 || clamped <= 0 || clamped >= totalFrames || onExistingBoundary;
+      }
+
+      const nextIdx = findSubtaskIndexAtFrame(effectiveSubtasksRef.current, clamped);
+      setActiveSegmentIndex((prev) => {
+        if (prev === nextIdx) return prev;
+        if (!isLabelFocusedRef.current && !labelDirtyRef.current) {
+          setLabelDraft(nextIdx >= 0 ? (effectiveSubtasksRef.current[nextIdx]?.label ?? "") : "");
+        }
+        return nextIdx;
+      });
     },
-    [disabled, editLocked, fps, maxFrame, totalFrames, trackColor],
+    [disabled, editLocked, fps, maxFrame, onUpdateSubtasks, totalFrames, trackColor],
   );
 
   useEffect(() => {
@@ -145,7 +197,7 @@ export const TimelineControls = memo(function TimelineControls({
     const node = controlsRowRef.current;
     if (!node) return;
 
-    const updateCompactRate = () => setCompactRate(node.clientWidth < 760);
+    const updateCompactRate = () => setCompactRate(node.clientWidth < 860);
     updateCompactRate();
     if (typeof ResizeObserver === "undefined") {
       if (typeof window !== "undefined") {
@@ -160,46 +212,131 @@ export const TimelineControls = memo(function TimelineControls({
     return () => observer.disconnect();
   }, []);
 
+  const commitLabelDraft = useCallback(
+    (segmentIdx: number, draft: string) => {
+      labelDirtyRef.current = false;
+      if (!onUpdateSubtasks || editLocked || segmentIdx < 0) return;
+      const updated = updateSubtaskLabel(subtasks, totalFrames, segmentIdx, draft);
+      if (updated !== null) {
+        onUpdateSubtasks(updated);
+      }
+    },
+    [editLocked, onUpdateSubtasks, subtasks, totalFrames],
+  );
+
+  const handleAddBoundaryClick = useCallback(() => {
+    if (!onUpdateSubtasks || editLocked) return;
+    const frame = playbackStore.getLiveFrame();
+    const next = splitSubtaskAtFrame(subtasks, totalFrames, frame);
+    if (next) {
+      onUpdateSubtasks(next);
+    }
+  }, [editLocked, onUpdateSubtasks, playbackStore, subtasks, totalFrames]);
+
+  const handleLabelKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        labelDirtyRef.current = false;
+        const currentLabel =
+          activeSegmentIndex >= 0 ? (effectiveSubtasks[activeSegmentIndex]?.label ?? "") : "";
+        setLabelDraft(currentLabel);
+        event.currentTarget.blur();
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const segs = effectiveSubtasksRef.current;
+        const currentIdx = findSubtaskIndexAtFrame(segs, playbackStore.getLiveFrame());
+        commitLabelDraft(currentIdx, labelDraft);
+        const nextIdx = currentIdx + 1;
+        if (nextIdx < segs.length) {
+          const nextSeg = segs[nextIdx];
+          setActiveSegmentIndex(nextIdx);
+          setLabelDraft(nextSeg.label);
+          playbackStore.seekToFrame(nextSeg.start_frame);
+          // Keep focus in the label input for continuous keyboard-only labeling.
+          labelInputRef.current?.focus();
+        } else {
+          // On the last segment, save and blur so Space/playback shortcuts resume immediately.
+          event.currentTarget.blur();
+        }
+      }
+    },
+    [activeSegmentIndex, commitLabelDraft, effectiveSubtasks, labelDraft, playbackStore],
+  );
+
+  const handleCommitSubtasks = useCallback(
+    (next: SubtaskItem[]) => {
+      if (!onUpdateSubtasks || editLocked) return;
+      onUpdateSubtasks(next);
+    },
+    [editLocked, onUpdateSubtasks],
+  );
+
+  const showSubtaskLane = Boolean(onUpdateSubtasks) && totalFrames > 0;
+  const activeSegment = activeSegmentIndex >= 0 ? effectiveSubtasks[activeSegmentIndex] : null;
+  const timelineInsetStyle = {
+    paddingLeft: "var(--rovon-timeline-inset-left, 24px)",
+    paddingRight: "var(--rovon-timeline-inset-right, 24px)",
+  };
+
   return (
     <TooltipProvider delay={TOOLTIP_DELAY_MS}>
-      <div className="flex shrink-0 select-none flex-col justify-center gap-2 border-t border-neutral-200 bg-white px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 md:h-16 md:gap-1.5 md:px-6 md:py-0 dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="relative flex w-full items-center py-1 md:py-0">
-          <input
-            ref={scrubberRef}
-            type="range"
-            aria-label="Episode frame scrubber"
-            min={0}
-            max={maxFrame}
-            step={1}
-            defaultValue={0}
-            disabled={disabled || totalFrames <= 0}
-            onChange={(event) => playbackStore.seekToFrame(Number(event.target.value))}
-            style={{
-              background: `linear-gradient(to right, ${trackColor} 0%, var(--rovon-scrubber-track) 0%)`,
-            }}
-            className="rovon-scrubber w-full"
-          />
+      <div className="flex shrink-0 select-none flex-col justify-center gap-1.5 border-t border-neutral-200 bg-white pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-2 dark:border-neutral-800 dark:bg-neutral-900">
+        {showSubtaskLane && (
+          <div style={timelineInsetStyle} className="w-full">
+            <SubtaskLane
+              playbackStore={playbackStore}
+              segments={effectiveSubtasks}
+              totalFrames={totalFrames}
+              activeSegmentIndex={activeSegmentIndex}
+              disabled={disabled || isMutating}
+              canEdit={canEdit}
+              onCommitSubtasks={handleCommitSubtasks}
+            />
+          </div>
+        )}
 
-          {maxFrame > 0 &&
-            clipBoundaries
-              .filter((boundary) => boundary > 0 && boundary <= maxFrame)
-              .map((boundary) => (
-                <span
-                  key={boundary}
-                  aria-hidden="true"
-                  title={`Clip boundary at frame #${boundary}`}
-                  style={{ left: `${(boundary / maxFrame) * 100}%` }}
-                  className="pointer-events-none absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-500"
-                />
-              ))}
+        <div style={timelineInsetStyle} className="relative flex w-full items-center py-0.5 md:py-0">
+          <div className="relative flex w-full items-center">
+            <input
+              ref={scrubberRef}
+              type="range"
+              aria-label="Episode frame scrubber"
+              min={0}
+              max={maxFrame}
+              step={1}
+              defaultValue={0}
+              disabled={disabled || totalFrames <= 0}
+              onChange={(event) => playbackStore.seekToFrame(Number(event.target.value))}
+              style={{
+                background: `linear-gradient(to right, ${trackColor} 0%, var(--rovon-scrubber-track) 0%)`,
+              }}
+              className="rovon-scrubber w-full"
+            />
+
+            {maxFrame > 0 &&
+              clipBoundaries
+                .filter((boundary) => boundary > 0 && boundary <= maxFrame)
+                .map((boundary) => (
+                  <span
+                    key={boundary}
+                    aria-hidden="true"
+                    title={`Clip boundary at frame #${boundary}`}
+                    style={{ left: `${(boundary / maxFrame) * 100}%` }}
+                    className="pointer-events-none absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-500"
+                  />
+                ))}
+          </div>
         </div>
 
         <div
           ref={controlsRowRef}
-          className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-2 md:flex-nowrap md:gap-3"
+          className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-2 px-3 sm:px-4 md:flex-nowrap md:gap-3 md:px-6"
         >
-          {/* Left (desktop) / Row 2 (mobile): Playback transport + spaced curation edit icon toolbar */}
-          <div className="order-3 flex w-full items-center justify-between sm:justify-start md:order-1 md:min-w-0 md:flex-1">
+          {/* Left (desktop): Playback transport + curation edit icon toolbar */}
+          <div className="order-3 flex w-full items-center justify-between sm:justify-start md:order-1 md:w-auto md:shrink-0">
             <div className="flex items-center gap-1 sm:gap-1.5">
               <Button
                 ref={stepBackBtnRef}
@@ -239,7 +376,7 @@ export const TimelineControls = memo(function TimelineControls({
               </Button>
             </div>
 
-            <div aria-hidden="true" className="mx-2 h-5 w-px bg-neutral-200 sm:mx-3 dark:bg-neutral-800" />
+            <div aria-hidden="true" className="mx-2 h-5 w-px bg-neutral-200 sm:mx-2.5 dark:bg-neutral-800" />
 
             <div className="flex items-center gap-0.5 sm:gap-1" role="group" aria-label="Trim range actions">
               <Tooltip>
@@ -279,7 +416,7 @@ export const TimelineControls = memo(function TimelineControls({
               <div aria-hidden="true" className="mx-1 h-5 w-px bg-neutral-200 dark:bg-neutral-800" />
             </div>
 
-            <div className="flex items-center gap-0.5 sm:gap-1" role="group" aria-label="Split and reset actions">
+            <div className="flex items-center gap-0.5 sm:gap-1" role="group" aria-label="Split, subtask, and reset actions">
               <Tooltip>
                 <TooltipTrigger render={<span className="inline-flex" />}>
                   <Button
@@ -295,6 +432,23 @@ export const TimelineControls = memo(function TimelineControls({
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>{tl.splitEpisode}</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex" />}>
+                  <Button
+                    ref={addBoundaryBtnRef}
+                    variant="ghost"
+                    size="icon"
+                    onClick={handleAddBoundaryClick}
+                    disabled={editLocked || !onUpdateSubtasks}
+                    aria-label={tl.addSubtaskBoundary}
+                    className="h-9 w-9 rounded text-teal-700 hover:bg-teal-50 hover:text-teal-900 md:h-8 md:w-8 dark:text-teal-300 dark:hover:bg-teal-950/60 dark:hover:text-teal-100"
+                  >
+                    <BookmarkPlus className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{tl.addSubtaskBoundary}</TooltipContent>
               </Tooltip>
 
               <Tooltip>
@@ -322,11 +476,50 @@ export const TimelineControls = memo(function TimelineControls({
             </div>
           </div>
 
-          {/* Center (desktop) / Row 1 left (mobile): Directly-mutated 60fps counters */}
-          <div className="order-1 flex items-center gap-2 whitespace-nowrap font-mono text-xs tabular-nums text-neutral-600 sm:gap-3 md:order-2 md:justify-center md:gap-4 dark:text-neutral-300">
+          {/* Center (desktop): Subtask label input for the segment under the playhead */}
+          {onUpdateSubtasks && (
+            <div className="order-4 flex min-w-0 flex-1 items-center justify-center md:order-2">
+              <div className="flex w-full max-w-64 items-center gap-1.5">
+                {activeSegment && (
+                  <span className="hidden shrink-0 rounded bg-teal-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-800 sm:inline dark:bg-teal-950/70 dark:text-teal-200">
+                    {activeSegmentIndex + 1}/{effectiveSubtasks.length}
+                  </span>
+                )}
+                <input
+                  ref={labelInputRef}
+                  type="text"
+                  value={labelDraft}
+                  disabled={disabled || !canEdit || !activeSegment}
+                  readOnly={isMutating}
+                  placeholder={tl.subtaskLabelPlaceholder}
+                  aria-label={tl.subtaskLabelAria}
+                  onFocus={() => {
+                    isLabelFocusedRef.current = true;
+                  }}
+                  onChange={(event) => {
+                    labelDirtyRef.current = true;
+                    setLabelDraft(event.target.value);
+                  }}
+                  onBlur={() => {
+                    isLabelFocusedRef.current = false;
+                    if (labelDirtyRef.current) {
+                      commitLabelDraft(activeSegmentIndex, labelDraft);
+                    }
+                  }}
+                  onKeyDown={handleLabelKeyDown}
+                  className="h-7 min-w-0 flex-1 rounded border border-neutral-200 bg-white px-2 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-teal-600 focus:outline-none focus:ring-1 focus:ring-teal-600/30 disabled:cursor-not-allowed disabled:bg-neutral-50 disabled:text-neutral-400 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus:border-teal-400 dark:disabled:bg-neutral-900"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Right-middle (desktop): Directly-mutated 60fps counters */}
+          <div className="order-1 flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-[11px] tabular-nums text-neutral-600 sm:gap-2 md:order-3 md:text-xs dark:text-neutral-300">
             <span ref={frameLabelRef}>{formatFrameLabel(0, totalFrames)}</span>
-            <span className="text-neutral-300 dark:text-neutral-700">|</span>
-            <span ref={secondsLabelRef}>{formatSecondsPair(0, totalFrames, fps)}</span>
+            <span className="hidden text-neutral-300 xl:inline dark:text-neutral-700">|</span>
+            <span ref={secondsLabelRef} className="hidden xl:inline">
+              {formatSecondsPair(0, totalFrames, fps)}
+            </span>
           </div>
 
           <TimelineRateAndTelemetry

@@ -2,6 +2,7 @@ import type {
   EditHistoryState,
   EditMutationResult,
   EpisodeStatusResult,
+  SubtaskItem,
 } from "@/types/rovon";
 import { jsonRequestInit, requestJson } from "./client";
 
@@ -62,6 +63,17 @@ export async function updateEpisodeTask(
   return requestJson<EditMutationResult>(
     `/api/episodes/${encodeURIComponent(episodeId)}/task`,
     jsonRequestInit("PATCH", { task_text: taskText, expected_version: expectedVersion }),
+  );
+}
+
+export async function updateEpisodeSubtasks(
+  episodeId: string,
+  subtasks: SubtaskItem[],
+  expectedVersion: number,
+): Promise<EditMutationResult> {
+  return requestJson<EditMutationResult>(
+    `/api/episodes/${encodeURIComponent(episodeId)}/subtasks`,
+    jsonRequestInit("PUT", { subtasks, expected_version: expectedVersion }),
   );
 }
 

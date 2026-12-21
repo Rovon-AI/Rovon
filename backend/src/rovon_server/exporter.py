@@ -20,6 +20,7 @@ from .editor import compute_total_frames
 from .export_parquet import (
     compute_dataset_stats,
     rebuild_data_parquets,
+    write_curated_subtasks_parquet,
     write_curated_tasks_parquet,
     write_reindexed_metadata,
 )
@@ -121,6 +122,15 @@ def load_export_snapshot(
                     }
                     for clip in ce.clips
                 ],
+                subtasks=tuple(
+                    {
+                        "id": str(sub["id"]),
+                        "start_frame": int(sub["start_frame"]),
+                        "end_frame": int(sub["end_frame"]),
+                        "label": str(sub.get("label", "")),
+                    }
+                    for sub in (ce.subtasks or [])
+                ),
             )
             for ce in curated_rows
         ]
@@ -319,6 +329,7 @@ def export_dataset_zip(
         dst_root.mkdir(parents=True, exist_ok=True)
 
         task_to_idx = write_curated_tasks_parquet(dst_root, curated_rows)
+        write_curated_subtasks_parquet(dst_root, curated_rows)
         data_meta, total_frames = rebuild_data_parquets(
             src_root,
             dst_root,
