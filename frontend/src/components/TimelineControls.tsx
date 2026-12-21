@@ -246,11 +246,12 @@ export const TimelineControls = memo(function TimelineControls({
       }
       if (event.key === "Enter") {
         event.preventDefault();
-        const currentIdx = activeSegmentIndex;
+        const segs = effectiveSubtasksRef.current;
+        const currentIdx = findSubtaskIndexAtFrame(segs, playbackStore.getLiveFrame());
         commitLabelDraft(currentIdx, labelDraft);
         const nextIdx = currentIdx + 1;
-        if (nextIdx < effectiveSubtasks.length) {
-          const nextSeg = effectiveSubtasks[nextIdx];
+        if (nextIdx < segs.length) {
+          const nextSeg = segs[nextIdx];
           setActiveSegmentIndex(nextIdx);
           setLabelDraft(nextSeg.label);
           playbackStore.seekToFrame(nextSeg.start_frame);
@@ -488,7 +489,8 @@ export const TimelineControls = memo(function TimelineControls({
                   ref={labelInputRef}
                   type="text"
                   value={labelDraft}
-                  disabled={editLocked || !activeSegment}
+                  disabled={disabled || !canEdit || !activeSegment}
+                  readOnly={isMutating}
                   placeholder={tl.subtaskLabelPlaceholder}
                   aria-label={tl.subtaskLabelAria}
                   onFocus={() => {

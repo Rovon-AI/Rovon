@@ -277,12 +277,14 @@ export function useStudioMutations({
       if (isMutatingEpisode) return;
       const expectedVersion = requireKnownEpisodeVersion(episodeId);
       if (expectedVersion === null) return;
-      const frameBeforeEdit = playbackStore.getLiveFrame();
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
         const result = await updateEpisodeSubtasks(episodeId, subtasks, expectedVersion);
-        await applyInPlaceEditResult(result, { preservePlayback: true, frameBeforeEdit });
+        await applyInPlaceEditResult(result, {
+          preservePlayback: true,
+          frameBeforeEdit: playbackStore.getLiveFrame(),
+        });
       } catch (err) {
         await handleEditFailure(
           err,
