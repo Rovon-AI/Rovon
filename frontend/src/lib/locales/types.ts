@@ -746,4 +746,15 @@ export interface AppMessages {
     closeButton: string;
     cancelButton: string;
   };
+  demo: {
+    badge: string;
+    bannerText: string;
+    licensesLink: string;
+    exportJson: string;
+    importJson: string;
+    reset: string;
+    resetConfirm: string;
+    exportedToast: string;
+    ioFailed: string;
+  };
 }

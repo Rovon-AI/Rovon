@@ -24,6 +24,7 @@ backend/htmlcov/
 # Node / Vite
 frontend/node_modules/
 frontend/dist/
+frontend/dist-demo/
 frontend/.next/
 frontend/out/
 frontend/playwright-report/

@@ -1,3 +1,4 @@
+import { IS_DEMO_MODE } from "@/demo/isDemoMode";
 import type {
   DatasetPresenceResponse,
   PresenceUpdateResponse,
@@ -45,7 +46,7 @@ export async function leaveDatasetPresence(datasetId: string): Promise<{ ok: boo
 }
 
 export function leaveDatasetPresenceBeacon(datasetId: string): void {
-  if (typeof window === "undefined") {
+  if (IS_DEMO_MODE || typeof window === "undefined") {
     return;
   }
   const actorId = getClientActorId();

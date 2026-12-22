@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { IS_DEMO_MODE } from "@/demo/isDemoMode";
 import { fetchEpisodeDetail, getClientActorId, getDatasetEventsUrl } from "@/lib/api";
 import { detailToEpisodeSummary } from "@/lib/clipPlayback";
 import type { LruCache } from "@/lib/lruCache";
@@ -75,6 +76,7 @@ export function useStudioEvents({
 
   useEffect(() => {
     if (
+      IS_DEMO_MODE ||
       !selectedDatasetId ||
       typeof window === "undefined" ||
       typeof EventSource === "undefined"

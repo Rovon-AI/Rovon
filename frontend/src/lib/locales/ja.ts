@@ -799,4 +799,15 @@ export const JA_MESSAGES: AppMessages = {
     closeButton: "閉じる",
     cancelButton: "キャンセル",
   },
+  demo: {
+    badge: "DEMO",
+    bannerText: "静的デモモード（編集はブラウザ内 localStorage に保存されます。サーバー機能は無効です）",
+    licensesLink: "出典・ライセンス",
+    exportJson: "JSON出力",
+    importJson: "JSON読込",
+    reset: "リセット",
+    resetConfirm: "デモの編集状態をすべて初期化してよろしいですか？",
+    exportedToast: "編集JSONを出力しました。",
+    ioFailed: "JSONの入出力に失敗しました。",
+  },
 };

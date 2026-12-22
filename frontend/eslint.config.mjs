@@ -8,6 +8,7 @@ import tseslint from "typescript-eslint";
 export default defineConfig([
   globalIgnores([
     "dist/**",
+    "dist-demo/**",
     "node_modules/**",
     "playwright-report/**",
     "test-results/**",
