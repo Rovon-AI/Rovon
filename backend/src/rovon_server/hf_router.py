@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .auth import require_authenticated_user
@@ -13,7 +14,7 @@ from .authorization import (
     require_dataset_permission,
     run_with_short_lived_db,
 )
-from .database import User, get_db
+from .database import Dataset, User, get_db
 from .export_jobs import export_job_manager
 from .exporter import ExportNotFoundError, ExportValidationError
 from .hf_client import HfValidationInputError, validate_hf_repo_id, validate_hf_revision
@@ -28,7 +29,7 @@ from .hf_tokens import (
     save_user_hf_token,
     verify_hf_token,
 )
-from .import_validation import ImportValidationError
+from .import_validation import ImportValidationError, sanitize_dataset_name
 from .models import (
     ExportJobStatus,
     HfExportJobCreateRequest,
@@ -162,10 +163,33 @@ def post_start_hf_import_job(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
+        default_name = repo_id.split("/", 1)[-1]
+        candidate_name = sanitize_dataset_name(
+            payload.dataset_name if payload.dataset_name and payload.dataset_name.strip() else default_name
+        )
+    except ImportValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    existing_ds = db.scalar(
+        select(Dataset.id).where(
+            Dataset.team_id == target_ctx.team.id,
+            Dataset.name == candidate_name,
+        )
+    )
+    if existing_ds is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Dataset '{candidate_name}' already exists in this team. "
+                "Provide a different dataset name."
+            ),
+        )
+
+    try:
         return hf_import_job_manager.start_job(
             repo_id=repo_id,
             revision=revision,
-            dataset_name=payload.dataset_name,
+            dataset_name=candidate_name,
             team_id=target_ctx.team.id,
             created_by=current_user.id,
             token=effective_token,

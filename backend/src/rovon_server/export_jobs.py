@@ -267,6 +267,9 @@ class ExportJobManager:
                 commit_message=commit_message,
                 codebase_version=codebase_version,
                 token=token,
+                on_before_tag=lambda: _on_progress(
+                    "tagging_hf", built.total_episodes, built.total_episodes, built.num_shards
+                ),
             )
 
             if not create_pr:

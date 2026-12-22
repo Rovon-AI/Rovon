@@ -994,6 +994,7 @@ export function CurationStudio({
         datasetName={displayDatasetName}
         activeEpisodeCount={activeEpisodeCount}
         defaultHfRepoId={activeDatasetSummary?.hf_repo_id}
+        defaultCodebaseVersion={activeDatasetSummary?.codebase_version}
         onOpenChange={setIsExportModalOpen}
         onHfExportCompleted={handleHfExportCompleted}
         onExportStateChange={handleExportStateChange}

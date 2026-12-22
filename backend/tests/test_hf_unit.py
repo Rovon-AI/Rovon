@@ -150,7 +150,13 @@ class HfClientTests(unittest.TestCase):
             mock_commit = MagicMock()
             mock_commit.commit_url = "https://huggingface.co/datasets/org/curated/commit/abc123"
             mock_commit.pr_url = None
+            mock_commit.oid = "abc123"
             mock_api.upload_folder.return_value = mock_commit
+            before_tag_called = False
+
+            def _mark_tagging() -> None:
+                nonlocal before_tag_called
+                before_tag_called = True
 
             with patch("rovon_server.hf_client.HfApi", return_value=mock_api):
                 result = push_dataset_directory_to_hf(
@@ -161,18 +167,27 @@ class HfClientTests(unittest.TestCase):
                     commit_message="Sync curated dataset",
                     codebase_version="v3.0",
                     token="hf_writeToken12345",
+                    on_before_tag=_mark_tagging,
                 )
 
             mock_api.create_repo.assert_called_once()
             _, upload_kwargs = mock_api.upload_folder.call_args
             self.assertEqual(upload_kwargs["delete_patterns"], HF_DELETE_PATTERNS_ON_PUSH)
             self.assertFalse(upload_kwargs["create_pr"])
-            mock_api.create_tag.assert_called_once_with(
+            self.assertTrue(before_tag_called)
+            mock_api.delete_tag.assert_called_once_with(
                 repo_id="org/curated",
                 tag="v3.0",
                 repo_type="dataset",
                 token="hf_writeToken12345",
-                exist_ok=True,
+            )
+            mock_api.create_tag.assert_called_once_with(
+                repo_id="org/curated",
+                tag="v3.0",
+                revision="abc123",
+                repo_type="dataset",
+                token="hf_writeToken12345",
+                exist_ok=False,
             )
             self.assertEqual(result.commit_url, mock_commit.commit_url)
             self.assertIsNone(result.pr_url)
@@ -195,6 +210,7 @@ class HfClientTests(unittest.TestCase):
                     token="hf_writeToken12345",
                 )
 
+            mock_api.delete_tag.assert_not_called()
             mock_api.create_tag.assert_not_called()
             self.assertEqual(pr_result.pr_url, mock_pr_commit.pr_url)
 

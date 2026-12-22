@@ -320,6 +320,7 @@ def push_dataset_directory_to_hf(
     commit_message: str | None,
     codebase_version: str,
     token: str | None,
+    on_before_tag: Callable[[], None] | None = None,
 ) -> HfPushResult:
     """Create (if needed) and upload a rebuilt LeRobot v3.0+ directory to Hugging Face Hub."""
     if not token or not token.strip():
@@ -350,12 +351,30 @@ def push_dataset_directory_to_hf(
         )
         tag = codebase_version.strip() or "v3.0"
         if not create_pr:
+            if on_before_tag is not None:
+                on_before_tag()
+            # Why delete before create: HfApi.create_tag(exist_ok=True) silently keeps an
+            # existing tag on the older commit instead of moving it to the new push.
+            try:
+                api.delete_tag(
+                    repo_id=repo_id,
+                    tag=tag,
+                    repo_type="dataset",
+                    token=effective_token,
+                )
+            except (RevisionNotFoundError, EntryNotFoundError):
+                pass
+            except HfHubHTTPError as exc:
+                if getattr(exc.response, "status_code", None) != 404:
+                    raise
+            commit_oid = getattr(commit_info, "oid", None)
             api.create_tag(
                 repo_id=repo_id,
                 tag=tag,
+                revision=str(commit_oid) if commit_oid else None,
                 repo_type="dataset",
                 token=effective_token,
-                exist_ok=True,
+                exist_ok=False,
             )
     except Exception as exc:
         raise _translate_hf_error(exc, repo_id, effective_token) from exc

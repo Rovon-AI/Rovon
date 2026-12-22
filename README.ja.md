@@ -87,7 +87,7 @@ rovon
 
 - **標準手順（自分のデータを使う）**: 既存の **LeRobot v3.0+** データセットディレクトリを `./data/datasets/` に配置する（Docker Compose では `/app/data/datasets` にマウント済み）か、Web UI から `.zip` をアップロードしてください。
 - **ロボットデータが手元に無い場合（デモデータセット）**: GitHub Release から [`rovon_arm_demo.zip`](https://github.com/Rovon-AI/rovon/releases/download/v0.2.0-beta.1/rovon_arm_demo.zip)（1.8MB、5エピソード、2カメラ）または [`rovon_mobile_demo.zip`](https://github.com/Rovon-AI/rovon/releases/download/v0.2.0-beta.1/rovon_mobile_demo.zip)（3.1MB、5エピソード、3カメラ）をダウンロードし、Web UI の **Import Dataset → ZIP upload** から取り込んでください。`uv` や生成スクリプトは不要で、Docker Compose の構成のまま試せます。（*`observation.state` / `action` に同期したオリジナルの2Dアニメーションで、再生と共同編集の第一印象を確認するためのものです。Rovon 本体はチームの実 LeRobot v3.0+ データセット向けです。*）
-- **Hugging Face Hub 直接インポート**: β版では未対応です。ローカルにダウンロードしてから、ローカルパス指定または ZIP アップロードで取り込んでください。
+- **Hugging Face Hub 直接インポート・エクスポート**: LeRobot v3.0+ データセットを HF Hub から直接インポート（任意リビジョン指定可）し、キュレーション結果を HF Hub へ Push（Public/Private、直接 Push＋`codebase_version` タグ付け、または PR 作成）できます。**個人設定 → 外部連携** で HF アクセストークンを暗号化保存するか、`HF_TOKEN` 環境変数を設定してください。
 - **デモデータ生成（任意・`uv` 利用者向け）**: ホスト側に `uv` がある場合は、`uv run --project backend python scripts/generate_dummy_dataset.py` で同じデモ 2 種（`rovon_arm_demo/`・`rovon_mobile_demo/`）を `./data/datasets/` に生成することもできます。
 
 <details>
@@ -217,7 +217,7 @@ Rovon は公開された **LeRobot v3.0+** 構造でインポート検証を行�
 **互換性に関する注意**:
 - **動画コーデック**: ブラウザ再生には汎用 MP4 コーデック（例: H.264 / `avc1`）を推奨します。ブラウザが非対応のコーデックでは再生できない場合があります。
 - **LeRobot v2.x**: 非対応です。
-- **Hugging Face Hub 直接インポート**: β版では未対応です。
+- **Hugging Face Hub**: LeRobot v3.0+ の直接インポート・エクスポート（直接 Push / Pull Request 作成）に対応しています。
 
 ---
 
@@ -227,12 +227,10 @@ Rovon は公開された **LeRobot v3.0+** 構造でインポート検証を行�
 
 - **破壊的変更の可能性**: β版のため、`1.0` までに API・DB スキーマ・キャッシュ形式が変わる可能性があります。アップグレード前に必ずバックアップを取ってください。
 - **自動マージの範囲**: 安全な 3-Way 自動マージの対象は、同一エピソードに対する独立した `task` と `clips` の編集のみです。論理削除（`is_deleted`）および構造変更（Split / Merge）は常に `409 Conflict` となり手動解決モーダルが開きます。
-- **HF Hub 連携は未対応**: インポートはローカルパスまたは ZIP、エクスポートは ZIP のみ対応しています。
 - **ホスト型デモなし**: Docker Compose または `pip` でローカル／自社サーバーに起動して利用します。
 
 ### ロードマップ（予定）
 
-- Hugging Face Hub 直接インポート・エクスポート
 - ホスト型サンプルデモ環境
 - 大規模マルチカメラデータセットの性能ベンチマーク公開
 - データセット検査・キュレーション支援機能の拡充

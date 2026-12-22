@@ -35,6 +35,7 @@ interface ExportDatasetModalProps {
   datasetName: string;
   activeEpisodeCount: number;
   defaultHfRepoId?: string | null;
+  defaultCodebaseVersion?: string | null;
   onOpenChange: (open: boolean) => void;
   onHfExportCompleted?: (repoId: string, revision?: string | null) => void;
   onExportStateChange?: (isExporting: boolean, progress: number | null) => void;
@@ -46,6 +47,7 @@ export function ExportDatasetModal({
   datasetName,
   activeEpisodeCount,
   defaultHfRepoId,
+  defaultCodebaseVersion,
   onOpenChange,
   onHfExportCompleted,
   onExportStateChange,
@@ -69,9 +71,15 @@ export function ExportDatasetModal({
 
   useEffect(() => {
     if (!open) {
+      setTokenOverride("");
+      setCommitMessage("");
+      setEpisodesPerShard("");
       return;
     }
     setRepoIdInput(defaultHfRepoId || "");
+    setTokenOverride("");
+    setCommitMessage("");
+    setEpisodesPerShard("");
     setErrorMessage("");
     setCompletedHfJob(null);
     setJobStatus(null);
@@ -160,8 +168,9 @@ export function ExportDatasetModal({
       );
       setCompletedHfJob(done);
       setRepoIdInput(normalizedRepo);
+      setTokenOverride("");
       if (!createPr) {
-        onHfExportCompleted?.(normalizedRepo, "v3.0");
+        onHfExportCompleted?.(normalizedRepo, defaultCodebaseVersion || "v3.0");
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to push to Hugging Face Hub.");
