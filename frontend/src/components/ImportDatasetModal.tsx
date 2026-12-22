@@ -34,7 +34,6 @@ import type {
   HuggingFaceTokenStatus,
   ImportDatasetResult,
   ImportUploadProgress,
-  LocalImportMode,
 } from "@/types/rovon";
 
 type ImportTab = "zip" | "local" | "hf";
@@ -81,7 +80,6 @@ export function ImportDatasetModal({
   const [zipDatasetName, setZipDatasetName] = useState<string>("");
   const [localSourcePath, setLocalSourcePath] = useState<string>("");
   const [localDatasetName, setLocalDatasetName] = useState<string>("");
-  const [localMode, setLocalMode] = useState<LocalImportMode>("link");
   const [hfRepoId, setHfRepoId] = useState<string>("");
   const [hfRevision, setHfRevision] = useState<string>("");
   const [hfDatasetName, setHfDatasetName] = useState<string>("");
@@ -119,7 +117,6 @@ export function ImportDatasetModal({
     setZipDatasetName("");
     setLocalSourcePath("");
     setLocalDatasetName("");
-    setLocalMode("link");
     setHfRepoId("");
     setHfRevision("");
     setHfDatasetName("");
@@ -245,7 +242,7 @@ export function ImportDatasetModal({
 
     if (activeTab === "zip") {
       if (!selectedFile) {
-        setErrorMessage("LeRobot v3.0+ の .zip ファイルを選択またはドロップしてください。");
+        setErrorMessage("LeRobot v2.1 / v3.0+ の .zip ファイルを選択またはドロップしてください。");
         return;
       }
 
@@ -338,7 +335,7 @@ export function ImportDatasetModal({
       const result = await importLocalDataset(
         {
           source_path: trimmedSource,
-          mode: localMode,
+          mode: "copy",
           dataset_name: localDatasetName.trim() || undefined,
           team_id: teamId,
         },
@@ -375,11 +372,7 @@ export function ImportDatasetModal({
             )}
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500 dark:text-neutral-400">
-            <span className="font-mono text-slate-700 dark:text-neutral-200">meta/info.json</span>・
-            <span className="font-mono text-slate-700 dark:text-neutral-200">meta/episodes/</span>・
-            <span className="font-mono text-slate-700 dark:text-neutral-200">data/</span>・
-            <span className="font-mono text-slate-700 dark:text-neutral-200">videos/</span> を含む LeRobot v3.0+
-            データセットを取り込みます。
+            LeRobot v2.1 / v3.0+ データセットを取り込みます（v2.1 は取り込み時に自動で v3.0 形式へ無劣化変換されます）。
           </DialogDescription>
         </DialogHeader>
 
@@ -429,10 +422,8 @@ export function ImportDatasetModal({
               <ImportLocalTab
                 isImporting={isImporting}
                 localSourcePath={localSourcePath}
-                localMode={localMode}
                 localDatasetName={localDatasetName}
                 onLocalSourcePathChange={setLocalSourcePath}
-                onLocalModeChange={setLocalMode}
                 onLocalDatasetNameChange={setLocalDatasetName}
               />
             </TabsContent>

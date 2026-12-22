@@ -695,6 +695,7 @@ export interface AppMessages {
       checking_metadata: string;
       downloading: string;
       validating: string;
+      converting: string;
       indexing: string;
       completed: string;
     };

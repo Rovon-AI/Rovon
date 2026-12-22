@@ -1,6 +1,5 @@
-import { Copy, Link2, Loader2 } from "lucide-react";
+import { Copy, Loader2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import type { LocalImportMode } from "@/types/rovon";
 
 function deriveDatasetIdFromPath(pathValue: string): string {
   const normalized = pathValue.trim().replace(/[\\/]+$/, "");
@@ -14,20 +13,16 @@ function deriveDatasetIdFromPath(pathValue: string): string {
 interface ImportLocalTabProps {
   isImporting: boolean;
   localSourcePath: string;
-  localMode: LocalImportMode;
   localDatasetName: string;
   onLocalSourcePathChange: (value: string) => void;
-  onLocalModeChange: (mode: LocalImportMode) => void;
   onLocalDatasetNameChange: (value: string) => void;
 }
 
 export function ImportLocalTab({
   isImporting,
   localSourcePath,
-  localMode,
   localDatasetName,
   onLocalSourcePathChange,
-  onLocalModeChange,
   onLocalDatasetNameChange,
 }: ImportLocalTabProps) {
   return (
@@ -50,43 +45,11 @@ export function ImportLocalTab({
         />
       </div>
 
-      <div className="space-y-1.5">
-        <span className="block text-xs font-medium text-slate-700 dark:text-neutral-300">取り込み方式</span>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            disabled={isImporting}
-            onClick={() => onLocalModeChange("link")}
-            className={`flex cursor-pointer items-start gap-2 rounded-md border p-2.5 text-left transition-colors ${
-              localMode === "link"
-                ? "border-blue-500 bg-blue-50/70 text-blue-900 dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-200"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
-            }`}
-          >
-            <Link2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span className="flex flex-col gap-0.5">
-              <span className="text-xs font-semibold">リンク (symlink)</span>
-              <span className="text-[11px] text-slate-500 dark:text-neutral-400">複製ゼロで即座に登録</span>
-            </span>
-          </button>
-
-          <button
-            type="button"
-            disabled={isImporting}
-            onClick={() => onLocalModeChange("copy")}
-            className={`flex cursor-pointer items-start gap-2 rounded-md border p-2.5 text-left transition-colors ${
-              localMode === "copy"
-                ? "border-blue-500 bg-blue-50/70 text-blue-900 dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-200"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
-            }`}
-          >
-            <Copy className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span className="flex flex-col gap-0.5">
-              <span className="text-xs font-semibold">コピー (copy)</span>
-              <span className="text-[11px] text-slate-500 dark:text-neutral-400">管理ディレクトリへ複製</span>
-            </span>
-          </button>
-        </div>
+      <div className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50/80 p-2.5 text-[11px] text-slate-600 dark:border-neutral-800 dark:bg-neutral-950/70 dark:text-neutral-400">
+        <Copy className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-neutral-400" />
+        <span>
+          管理ディレクトリへコピーして取り込みます。LeRobot v2.1 の場合は自動で v3.0 形式へ無劣化変換して保存します。
+        </span>
       </div>
 
       <div className="space-y-1.5">

@@ -213,7 +213,7 @@ export const JA_MESSAGES: AppMessages = {
     openStudio: "開く",
     emptyTitle: "このチームにデータセットがありません",
     emptyDescription:
-      "ZIP アップロードまたはローカルフォルダから LeRobot v3.0+ データセットをインポートしてください。",
+      "ZIP アップロードまたはローカルフォルダから LeRobot v2.1 / v3.0+ データセットをインポートしてください。",
     noMatchTitle: "一致するデータセットが見つかりません",
     noMatchDescription: "検索条件を変更するかクリアしてください。",
     deletedTag: "削除済み {count}",
@@ -241,7 +241,7 @@ export const JA_MESSAGES: AppMessages = {
     tutorialStep1Action: "Teams を開く",
     tutorialStep2Title: "データセットを取り込む",
     tutorialStep2Desc:
-      "LeRobot v3.0+ の ZIP アップロード、またはローカルフォルダのリンク／コピーで即座にインデックス化します。",
+      "LeRobot v2.1 / v3.0+ の ZIP アップロード、またはローカルフォルダから取り込んでインデックス化します。",
     tutorialStep2Action: "インポートを開く",
     tutorialStep3Title: "スタジオでキュレーション",
     tutorialStep3Desc:
@@ -731,9 +731,9 @@ export const JA_MESSAGES: AppMessages = {
     importTabLabel: "Hugging Face Hub",
     repoIdLabel: "リポジトリ ID または URL",
     repoIdPlaceholder: "org/lerobot-dataset または https://huggingface.co/datasets/org/name",
-    repoIdHint: "LeRobot v3.0+ 形式のみ対応。HF データセット URL のペーストで ID を自動抽出します。",
+    repoIdHint: "LeRobot v2.1 / v3.0+ 形式に対応（v2.1 は自動で v3.0 へ変換）。HF URL ペーストで ID を自動抽出します。",
     revisionLabel: "リビジョン（任意）",
-    revisionPlaceholder: "main / v3.0 / コミットハッシュ",
+    revisionPlaceholder: "main / v3.0 / v2.1 / コミットハッシュ",
     datasetNameLabel: "表示名（任意）",
     datasetNamePlaceholder: "未入力時はリポジトリ名を使用",
     tokenOverrideLabel: "HF アクセストークン上書き（任意）",
@@ -745,9 +745,10 @@ export const JA_MESSAGES: AppMessages = {
     importSubmitButton: "Hugging Face からインポート",
     importStages: {
       queued: "待機中...",
-      checking_metadata: "meta/info.json を事前検証中（LeRobot v3.0+ チェック）...",
+      checking_metadata: "meta/info.json を事前検証中（LeRobot v2.1 / v3.0+ チェック）...",
       downloading: "ファイルをダウンロード中（{done}/{total}）...",
       validating: "エピソード・メディアシャードを検証中...",
+      converting: "LeRobot v2.1 を v3.0 形式へ変換中...",
       indexing: "PostgreSQL にインデックス登録中...",
       completed: "インポート完了。",
     },

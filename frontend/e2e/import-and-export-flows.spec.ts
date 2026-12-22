@@ -27,10 +27,10 @@ test("imports a local dataset via ImportDatasetModal and navigates to its studio
   await page.getByRole("button", { name: "インポート" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
 
-  // Switch to Local Folder tab and submit
+  // Switch to Local Folder tab and submit (copy-only UI, no symlink option)
   await page.getByRole("tab", { name: "ローカルフォルダパス指定" }).click();
+  await expect(page.getByText(/symlink/i)).toHaveCount(0);
   await page.locator("#rovon-import-local-path").fill("/data/raw/aloha_fold_towel");
-  await page.getByRole("button", { name: /コピー \(copy\)/ }).click();
   await page.locator("#rovon-import-local-name").fill("aloha_fold_towel");
 
   await page.locator('[role="dialog"] form button[type="submit"]').click();

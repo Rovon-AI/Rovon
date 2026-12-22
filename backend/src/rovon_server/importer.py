@@ -36,6 +36,7 @@ from .import_validation import (
     check_cancelled,
     check_destination_available,
     create_import_staging_dir,
+    is_v21_version,
     locate_dataset_root,
     rollback_destination,
     sanitize_dataset_name,
@@ -43,9 +44,12 @@ from .import_validation import (
     validate_episodes_and_media,
     validate_info_json,
 )
+from .lerobot_v21_converter import convert_v21_to_v3
 from .models import ImportDatasetResult, LocalImportMode
 from .scanner import index_single_dataset
 from .teams import ensure_default_team
+
+CONVERTED_SUBDIR_NAME = "converted_v3"
 
 
 @dataclass(frozen=True)
@@ -96,10 +100,22 @@ def prepare_staged_zip_import(
         final_id = str(uuid.uuid4())
         destination = check_destination_available(target_datasets_dir, final_id, team_id=team_id)
         info = validate_info_json(source_root)
-        episode_rows = validate_episodes_and_media(source_root, info, cancel_event=cancel_event)
+        if is_v21_version(str(info.get("codebase_version", ""))):
+            converted_root = staging_dir / CONVERTED_SUBDIR_NAME
+            info, episode_rows = convert_v21_to_v3(
+                source_root,
+                converted_root,
+                info,
+                move_files=True,
+                cancel_event=cancel_event,
+            )
+            promote_root = converted_root
+        else:
+            episode_rows = validate_episodes_and_media(source_root, info, cancel_event=cancel_event)
+            promote_root = source_root
 
         check_cancelled(cancel_event)
-        atomic_promote_from_staging(source_root, destination, final_id)
+        atomic_promote_from_staging(promote_root, destination, final_id)
         return StagedDatasetImport(
             target_datasets_dir=target_datasets_dir,
             destination=destination,
@@ -328,9 +344,18 @@ def prepare_local_dataset_import(
         )
 
     info = validate_info_json(resolved_source)
-    episode_rows = validate_episodes_and_media(
-        resolved_source, info, cancel_event=cancel_event
-    )
+    is_v21 = is_v21_version(str(info.get("codebase_version", "")))
+    if is_v21 and mode == "link":
+        raise ImportValidationError(
+            "LeRobot v2.1 datasets cannot be imported in 'link' mode because they must be "
+            "converted to v3.0. Please use 'copy' mode."
+        )
+
+    episode_rows: list[dict[str, Any]] | None = None
+    if not is_v21:
+        episode_rows = validate_episodes_and_media(
+            resolved_source, info, cancel_event=cancel_event
+        )
 
     final_id = str(uuid.uuid4())
     destination = check_destination_available(target_datasets_dir, final_id, team_id=team_id)
@@ -349,17 +374,25 @@ def prepare_local_dataset_import(
         _, staging_dir = create_import_staging_dir(target_datasets_dir)
         try:
             staged_copy = staging_dir / COPY_SUBDIR_NAME
+            if is_v21:
+                info, episode_rows = convert_v21_to_v3(
+                    resolved_source,
+                    staged_copy,
+                    info,
+                    move_files=False,
+                    cancel_event=cancel_event,
+                )
+            else:
+                def _cancellable_copy2(src: str, dst: str) -> str:
+                    check_cancelled(cancel_event)
+                    return shutil.copy2(src, dst)
 
-            def _cancellable_copy2(src: str, dst: str) -> str:
-                check_cancelled(cancel_event)
-                return shutil.copy2(src, dst)
-
-            shutil.copytree(
-                resolved_source,
-                staged_copy,
-                symlinks=False,
-                copy_function=_cancellable_copy2,
-            )
+                shutil.copytree(
+                    resolved_source,
+                    staged_copy,
+                    symlinks=False,
+                    copy_function=_cancellable_copy2,
+                )
             check_cancelled(cancel_event)
             atomic_promote_from_staging(staged_copy, destination, final_id)
         finally:
@@ -371,7 +404,7 @@ def prepare_local_dataset_import(
         dataset_id=final_id,
         dataset_name=final_name,
         info=info,
-        episode_rows=episode_rows,
+        episode_rows=episode_rows or [],
     )
 
 
