@@ -241,9 +241,9 @@ export async function downloadExportJobZip(
 
 export async function exportDatasetZip(
   datasetId: string,
-  options?: { onProgress?: (job: ExportJobStatus) => void },
+  options?: { episodesPerShard?: number; onProgress?: (job: ExportJobStatus) => void },
 ): Promise<void> {
-  let job = await startExportJob(datasetId);
+  let job = await startExportJob(datasetId, options?.episodesPerShard);
   options?.onProgress?.(job);
 
   while (job.status === "queued" || job.status === "running") {

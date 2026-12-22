@@ -58,6 +58,8 @@ class StagedDatasetImport:
     dataset_name: str
     info: dict[str, Any]
     episode_rows: list[dict[str, Any]]
+    hf_repo_id: str | None = None
+    hf_revision: str | None = None
 
 
 def prepare_staged_zip_import(
@@ -162,6 +164,8 @@ def index_staged_dataset_import(
                 created_by=created_by,
                 dataset_id=staged.dataset_id,
                 dataset_name=staged.dataset_name,
+                hf_repo_id=staged.hf_repo_id,
+                hf_revision=staged.hf_revision,
             )
         else:
             init_db()
@@ -178,6 +182,8 @@ def index_staged_dataset_import(
                     created_by=created_by,
                     dataset_id=staged.dataset_id,
                     dataset_name=staged.dataset_name,
+                    hf_repo_id=staged.hf_repo_id,
+                    hf_revision=staged.hf_revision,
                 )
     except IntegrityError as exc:
         rollback_destination(staged.destination)

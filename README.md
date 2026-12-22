@@ -87,7 +87,7 @@ Open **`http://localhost:8000`** in your browser. Database tables and migrations
 
 - **Standard path (bring your own data)**: Place an existing **LeRobot v3.0+** dataset directory under `./data/datasets/` (in Docker Compose, `./data/datasets` is mounted to `/app/data/datasets`), or upload a `.zip` archive from the Web UI.
 - **No robot data handy? Try the demo datasets**: Download [`rovon_arm_demo.zip`](https://github.com/Rovon-AI/rovon/releases/download/v0.2.0-beta.1/rovon_arm_demo.zip) (1.8 MB, 5 episodes, 2 cameras) or [`rovon_mobile_demo.zip`](https://github.com/Rovon-AI/rovon/releases/download/v0.2.0-beta.1/rovon_mobile_demo.zip) (3.1 MB, 5 episodes, 3 cameras) from the GitHub Release, then import it via **Import Dataset → ZIP upload** in the Web UI. No `uv` or generator script needed — this works with the Docker Compose setup as-is. *(Original 2D animations synchronized to `observation.state` / `action`, for a first look at playback and collaborative editing. Rovon itself is built for your team's real LeRobot v3.0+ datasets.)*
-- **Hugging Face Hub direct import**: Not yet supported in beta — download the dataset locally first, then import it via local path or ZIP.
+- **Hugging Face Hub import & export**: Import LeRobot v3.0+ datasets directly from Hugging Face Hub (with optional revision) and push curated datasets back to HF Hub (Public/Private, direct push with `codebase_version` tagging, or Pull Request creation). Configure a personal HF access token under **Settings → Integrations** (encrypted at rest) or set `HF_TOKEN`.
 - **Optional demo dataset generator (`uv` only)**: If you have `uv` installed on the host, you can also run `uv run --project backend python scripts/generate_dummy_dataset.py` to generate the same two demo datasets (`rovon_arm_demo/` and `rovon_mobile_demo/`) under `./data/datasets/`.
 
 <details>
@@ -217,7 +217,7 @@ Rovon validates imported datasets against the public **LeRobot v3.0+** layout:
 **Compatibility notes**:
 - **Video codecs**: Use browser-playable MP4 encodings (e.g., H.264 / `avc1`) for smooth in-browser playback. Other codecs may fail to decode in some browsers even when server-side export works.
 - **LeRobot v2.x**: Not supported.
-- **Hugging Face Hub direct import**: Not yet supported in beta.
+- **Hugging Face Hub**: Supported for LeRobot v3.0+ import and export (direct push or Pull Request).
 
 ---
 
@@ -227,12 +227,10 @@ Rovon validates imported datasets against the public **LeRobot v3.0+** layout:
 
 - **Breaking changes possible**: Because Rovon is in beta, API endpoints, database schema, and cache layouts may change before `1.0`. Back up your database and datasets before upgrading.
 - **Auto-merge scope**: Safe 3-way auto-merge applies **only** to independent edits to `task` and `clips` on the same episode. Soft-delete (`is_deleted`) and structural changes (Split / Merge) always return `409 Conflict` and prompt manual resolution.
-- **No direct HF Hub integration yet**: Datasets must be imported from a local path or ZIP archive, and exported as a ZIP archive.
 - **No built-in hosted demo**: Self-host locally via Docker Compose or `pip`.
 
 ### Roadmap (Planned)
 
-- Hugging Face Hub direct import & export
 - Hosted sample demo environment
 - Published performance benchmarks for large multi-camera datasets
 - Additional dataset inspection & curation tooling
@@ -428,6 +426,8 @@ bash scripts/run_fullstack_e2e.sh
 | `ROVON_ALLOW_REGISTRATION` | `true` | Enables or disables self-service account creation on the login screen |
 | `ROVON_SESSION_TTL_HOURS` | `168` | Password session lifetime in hours (`1`–`720`) |
 | `ROVON_DEV_SESSION_TTL_HOURS` | `24` | Dev Mode session lifetime in hours (`1`–`168`) |
+| `ROVON_SECRET_KEY` | Auto-generated `<data_dir>/.rovon_secret_key` | Master secret used with per-record random salt + HKDF-SHA256 + AES-256-GCM (`user_id` AAD) to encrypt per-user Hugging Face tokens in PostgreSQL |
+| `HF_TOKEN` | unset | Optional server-wide fallback Hugging Face access token for Hub import/export when a user has not configured a personal token in Settings > Integrations |
 | `ROVON_COOKIE_SECURE` | `auto` | Sets cookie `Secure` flag (`auto` uses `true` on HTTPS / `X-Forwarded-Proto: https`, `false` on plain HTTP) |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | When `true`, automatically adds new users to the shared `Default` team with the read-only `viewer` role |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | Explicitly assigns the specified username (case-insensitive) as `owner` of the shared `Default` team when no owner is set |

@@ -229,6 +229,8 @@ class Dataset(Base):
     cameras_json: Mapped[str] = mapped_column(Text, nullable=False)
     state_info_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     action_info_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hf_repo_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hf_revision: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)
 
     team: Mapped[Team] = relationship("Team", back_populates="datasets")
@@ -490,6 +492,13 @@ class User(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    hf_token: Mapped[UserHuggingFaceToken | None] = relationship(
+        "UserHuggingFaceToken",
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
 
 class UserAvatar(Base):
@@ -517,6 +526,28 @@ class UserAvatar(Base):
     )
 
     user: Mapped[User] = relationship("User", back_populates="avatar")
+
+
+class UserHuggingFaceToken(Base):
+    """Per-user Hugging Face access token encrypted with salt + HKDF-SHA256 + AES-256-GCM."""
+
+    __tablename__ = "user_huggingface_tokens"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    encrypted_token: Mapped[str] = mapped_column(Text, nullable=False)
+    token_hint: Mapped[str] = mapped_column(Text, nullable=False)
+    hf_username: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+
+    user: Mapped[User] = relationship("User", back_populates="hf_token")
 
 
 class Team(Base):

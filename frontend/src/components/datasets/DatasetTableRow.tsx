@@ -1,4 +1,5 @@
 import { Camera, ExternalLink, Trash2 } from "lucide-react";
+import { HfRepoLinkBadge } from "@/components/datasets/HfRepoLinkBadge";
 import { UserAvatar } from "@/components/UserAvatar";
 import {
   AlertDialog,
@@ -75,6 +76,9 @@ export function DatasetTableRow({
           <span className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-xs font-medium text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400">
             {ds.codebase_version}
           </span>
+          {ds.hf_repo_id && (
+            <HfRepoLinkBadge repoId={ds.hf_repo_id} revision={ds.hf_revision} />
+          )}
         </div>
       </td>
       <td className="px-4 py-3.5 font-mono text-[13px] text-neutral-700 dark:text-neutral-300">

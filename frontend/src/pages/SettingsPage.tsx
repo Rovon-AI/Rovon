@@ -6,6 +6,7 @@ import {
   MonitorSmartphone,
   Palette,
   PlayCircle,
+  Plug,
   Shield,
   User,
 } from "lucide-react";
@@ -15,6 +16,7 @@ import { useAppSession } from "@/components/AppSessionProvider";
 import { SettingsSessionsSection } from "@/components/settings/SettingsAccessSections";
 import { SettingsAccountSection } from "@/components/settings/SettingsAccountSection";
 import { SettingsAppearanceSection } from "@/components/settings/SettingsAppearanceSection";
+import { SettingsIntegrationsSection } from "@/components/settings/SettingsIntegrationsSection";
 import { SettingsLanguageSection } from "@/components/settings/SettingsLanguageSection";
 import { SettingsPlaybackSection } from "@/components/settings/SettingsPlaybackSection";
 import { SettingsProfileSection } from "@/components/settings/SettingsProfileSection";
@@ -29,6 +31,7 @@ type SettingsSectionId =
   | "appearance"
   | "playback"
   | "language"
+  | "integrations"
   | "sessions"
   | "storage";
 
@@ -38,6 +41,7 @@ const VALID_SECTIONS = new Set<SettingsSectionId>([
   "appearance",
   "playback",
   "language",
+  "integrations",
   "sessions",
   "storage",
 ]);
@@ -99,6 +103,7 @@ export default function SettingsPage() {
     { id: "appearance", label: s.nav.appearance, icon: Palette },
     { id: "playback", label: s.nav.playback, icon: PlayCircle },
     { id: "language", label: s.nav.language, icon: Globe },
+    { id: "integrations", label: s.nav.integrations, icon: Plug },
   ];
 
   const accessItems: ReadonlyArray<{
@@ -238,6 +243,7 @@ export default function SettingsPage() {
               {activeSection === "appearance" && <SettingsAppearanceSection />}
               {activeSection === "playback" && <SettingsPlaybackSection />}
               {activeSection === "language" && <SettingsLanguageSection />}
+              {activeSection === "integrations" && <SettingsIntegrationsSection />}
               {activeSection === "sessions" && (
                 <SettingsSessionsSection
                   authSession={authSession}

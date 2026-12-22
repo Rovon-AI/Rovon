@@ -119,6 +119,11 @@ def ensure_team_schema_migrations(conn: Any, inspector: Any) -> None:
                 text("CREATE UNIQUE INDEX IF NOT EXISTS uq_datasets_team_name ON datasets (team_id, name)")
             )
 
+        if "hf_repo_id" not in ds_columns:
+            conn.execute(text("ALTER TABLE datasets ADD COLUMN hf_repo_id TEXT"))
+        if "hf_revision" not in ds_columns:
+            conn.execute(text("ALTER TABLE datasets ADD COLUMN hf_revision TEXT"))
+
     if inspector.has_table("users"):
         auto_join_raw = os.getenv("ROVON_DEFAULT_TEAM_AUTO_JOIN", "")
         auto_join_enabled = auto_join_raw.strip().lower() in ("1", "true", "yes", "on")

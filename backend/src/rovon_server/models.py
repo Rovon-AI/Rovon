@@ -178,6 +178,8 @@ class DatasetSummary(BaseModel):
     cameras: list[CameraInfo] = Field(default_factory=list)
     state_info: AxisGroupInfo | None = None
     action_info: AxisGroupInfo | None = None
+    hf_repo_id: str | None = None
+    hf_revision: str | None = None
     updated_at: str
 
 
@@ -510,10 +512,11 @@ class ExportJobCreateRequest(BaseModel):
 
 
 class ExportJobStatus(BaseModel):
-    """Progress and download status of a background sharded dataset export job."""
+    """Progress and download/publish status of a background dataset export job."""
 
     job_id: str
     dataset_id: str
+    target: Literal["zip", "huggingface"] = "zip"
     status: Literal["queued", "running", "completed", "failed"]
     stage: str
     progress_percent: int = Field(ge=0, le=100)
@@ -521,9 +524,80 @@ class ExportJobStatus(BaseModel):
     total_episodes: int = 0
     total_shards: int = 0
     download_url: str | None = None
+    hf_repo_id: str | None = None
+    hf_repo_url: str | None = None
+    hf_commit_url: str | None = None
+    hf_pr_url: str | None = None
     error: str | None = None
     created_at: str
     updated_at: str
+
+
+class HuggingFaceTokenStatusResponse(BaseModel):
+    """Masked Hugging Face integration status for the authenticated user."""
+
+    configured: bool
+    token_hint: str | None = None
+    hf_username: str | None = None
+    updated_at: str | None = None
+    env_fallback_available: bool = False
+    needs_reconfiguration: bool = False
+
+
+class SetHuggingFaceTokenRequest(BaseModel):
+    """Payload to validate and securely store a per-user Hugging Face access token."""
+
+    token: str = Field(min_length=1, max_length=512)
+
+    @field_validator("token")
+    @classmethod
+    def _strip_token(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Hugging Face token is required.")
+        if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in cleaned):
+            raise ValueError("Hugging Face token contains invalid whitespace or control characters.")
+        return cleaned
+
+
+class HfImportJobCreateRequest(BaseModel):
+    """Request to start an asynchronous LeRobot v3.0+ dataset import from Hugging Face Hub."""
+
+    repo_id: str = Field(min_length=1, max_length=200)
+    revision: str | None = Field(default=None, max_length=200)
+    dataset_name: str | None = Field(default=None, max_length=128)
+    team_id: str | None = None
+    token: str | None = Field(default=None, max_length=512)
+
+
+class HfImportJobStatus(BaseModel):
+    """Progress and outcome of an asynchronous Hugging Face dataset import job."""
+
+    job_id: str
+    repo_id: str
+    revision: str | None = None
+    dataset_name: str | None = None
+    team_id: str
+    status: Literal["queued", "running", "completed", "failed", "cancelled"]
+    stage: str
+    progress_percent: int = Field(ge=0, le=100)
+    downloaded_files: int = 0
+    total_files: int = 0
+    result: ImportDatasetResult | None = None
+    error: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class HfExportJobCreateRequest(BaseModel):
+    """Request to push curated LeRobot v3.0+ dataset shards to Hugging Face Hub."""
+
+    repo_id: str = Field(min_length=1, max_length=200)
+    private: StrictBool = True
+    create_pr: StrictBool = False
+    commit_message: str | None = Field(default=None, max_length=500)
+    episodes_per_shard: int | None = Field(default=None, ge=1, le=10000)
+    token: str | None = Field(default=None, max_length=512)
 
 
 PASSWORD_MIN_LENGTH = 5

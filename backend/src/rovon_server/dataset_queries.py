@@ -108,6 +108,8 @@ def list_datasets(
                 cameras=[CameraInfo.model_validate(c) for c in json.loads(ds.cameras_json)],
                 state_info=_parse_axis_info(ds.state_info_json),
                 action_info=_parse_axis_info(ds.action_info_json),
+                hf_repo_id=ds.hf_repo_id,
+                hf_revision=ds.hf_revision,
                 updated_at=ds.updated_at,
             )
         )

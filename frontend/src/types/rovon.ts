@@ -110,6 +110,8 @@ export interface DatasetSummary {
   cameras: CameraInfo[];
   state_info: AxisGroupInfo | null;
   action_info: AxisGroupInfo | null;
+  hf_repo_id?: string | null;
+  hf_revision?: string | null;
   updated_at: string;
 }
 
@@ -424,6 +426,7 @@ export interface TeamPresenceResponse {
 export interface ExportJobStatus {
   job_id: string;
   dataset_id: string;
+  target?: "zip" | "huggingface";
   status: "queued" | "running" | "completed" | "failed";
   stage: string;
   progress_percent: number;
@@ -431,9 +434,56 @@ export interface ExportJobStatus {
   total_episodes: number;
   total_shards: number;
   download_url: string | null;
+  hf_repo_id?: string | null;
+  hf_repo_url?: string | null;
+  hf_commit_url?: string | null;
+  hf_pr_url?: string | null;
   error: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface HuggingFaceTokenStatus {
+  configured: boolean;
+  token_hint: string | null;
+  hf_username: string | null;
+  updated_at: string | null;
+  env_fallback_available: boolean;
+  needs_reconfiguration: boolean;
+}
+
+export interface HfImportJobCreateRequest {
+  repo_id: string;
+  revision?: string;
+  dataset_name?: string;
+  team_id?: string;
+  token?: string;
+}
+
+export interface HfImportJobStatus {
+  job_id: string;
+  repo_id: string;
+  revision: string | null;
+  dataset_name: string | null;
+  team_id: string;
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  stage: string;
+  progress_percent: number;
+  downloaded_files: number;
+  total_files: number;
+  result: ImportDatasetResult | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HfExportJobCreateRequest {
+  repo_id: string;
+  private: boolean;
+  create_pr: boolean;
+  commit_message?: string;
+  episodes_per_shard?: number;
+  token?: string;
 }
 
 export type AuthMode = "password" | "dev";

@@ -39,6 +39,17 @@ export async function installMockRovonApi(page: Page, options: MockApiOptions = 
     }
 
     if (await handleProfileRoutes(ctx, user)) return;
+    if (ctx.pathname === "/api/users/me/integrations/huggingface" && ctx.method === "GET") {
+      await fulfillJson(route, {
+        configured: false,
+        token_hint: null,
+        hf_username: null,
+        updated_at: null,
+        env_fallback_available: false,
+        needs_reconfiguration: false,
+      });
+      return;
+    }
     if (await handleTeamAndStorageRoutes(ctx, user)) return;
     if (await handleDatasetAndCurationRoutes(ctx, user)) return;
     if (await handlePresenceAndEventRoutes(ctx, user)) return;

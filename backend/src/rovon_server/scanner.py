@@ -143,6 +143,8 @@ def _upsert_dataset_and_episodes(
     created_by: uuid.UUID | None = None,
     dataset_id: str | None = None,
     dataset_name: str | None = None,
+    hf_repo_id: str | None = None,
+    hf_revision: str | None = None,
 ) -> tuple[str, int]:
     """Parse one dataset directory and upsert its source + initial curated records."""
     resolved_id = dataset_id or dataset_root.name
@@ -190,16 +192,18 @@ def _upsert_dataset_and_episodes(
         "cameras_json": json.dumps([cam.model_dump() for cam in cameras]),
         "state_info_json": state_info.model_dump_json() if state_info else None,
         "action_info_json": action_info.model_dump_json() if action_info else None,
+        "hf_repo_id": hf_repo_id,
+        "hf_revision": hf_revision,
         "updated_at": now_iso,
     }
     ds_stmt = pg_insert(Dataset).values(**dataset_values)
-    # Why exclude team_id, created_by & name on conflict: rescans must preserve team ownership, creator, and display name.
+    # Why exclude team_id, created_by, name & HF lineage on conflict: rescans must preserve them.
     ds_stmt = ds_stmt.on_conflict_do_update(
         index_elements=[Dataset.id],
         set_={
             key: getattr(ds_stmt.excluded, key)
             for key in dataset_values
-            if key not in ("id", "team_id", "created_by", "name")
+            if key not in ("id", "team_id", "created_by", "name", "hf_repo_id", "hf_revision")
         },
     )
     session.execute(ds_stmt)
@@ -384,6 +388,8 @@ def index_single_dataset(
     created_by: uuid.UUID | None = None,
     dataset_id: str | None = None,
     dataset_name: str | None = None,
+    hf_repo_id: str | None = None,
+    hf_revision: str | None = None,
 ) -> tuple[str, int]:
     """Index only a single validated dataset directory without rescanning sibling datasets."""
     target_dir = (datasets_dir or get_datasets_dir()).resolve()
@@ -400,6 +406,8 @@ def index_single_dataset(
                 created_by=created_by,
                 dataset_id=dataset_id,
                 dataset_name=dataset_name,
+                hf_repo_id=hf_repo_id,
+                hf_revision=hf_revision,
             )
 
     with session.begin_nested():
@@ -413,6 +421,8 @@ def index_single_dataset(
             created_by=created_by,
             dataset_id=dataset_id,
             dataset_name=dataset_name,
+            hf_repo_id=hf_repo_id,
+            hf_revision=hf_revision,
         )
     session.flush()
     return ds_id, ep_count

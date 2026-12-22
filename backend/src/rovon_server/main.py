@@ -14,6 +14,8 @@ from . import __version__
 from .auth_router import auth_router, user_router
 from .database import dispose_engine, init_db, load_env
 from .export_jobs import export_job_manager
+from .hf_import_jobs import hf_import_job_manager
+from .hf_router import hf_dataset_router, hf_user_router
 from .presence_router import presence_router
 from .realtime import dataset_event_hub
 from .routers import router
@@ -66,6 +68,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         dataset_event_hub.stop()
+        hf_import_job_manager.shutdown()
         export_job_manager.shutdown()
         dispose_engine()
 
@@ -107,9 +110,11 @@ def create_app() -> FastAPI:
 
     application.include_router(auth_router)
     application.include_router(user_router)
+    application.include_router(hf_user_router)
     application.include_router(team_router)
     application.include_router(storage_router)
     application.include_router(presence_router)
+    application.include_router(hf_dataset_router)
     application.include_router(router)
 
     @application.middleware("http")

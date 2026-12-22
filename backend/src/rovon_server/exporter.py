@@ -9,6 +9,7 @@ import tempfile
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -292,19 +293,28 @@ def _zip_directory(src_dir: Path, zip_path: Path, archive_root_name: str) -> Non
             zf.write(file_path, arcname=arcname, compress_type=compress_type)
 
 
-def export_dataset_zip(
+@dataclass(frozen=True)
+class BuiltExportDirectory:
+    """Rebuilt LeRobot v3.0+ dataset directory staged inside ``temp_dir``."""
+
+    temp_dir: Path
+    dataset_dir: Path
+    export_root_name: str
+    info: dict[str, Any]
+    total_episodes: int
+    total_frames: int
+    total_tasks: int
+    num_shards: int
+
+
+def export_dataset_directory(
     dataset_id: str,
     session: Session | None = None,
     *,
     episodes_per_shard: int | None = None,
     on_progress: ExportProgressCallback | None = None,
-) -> tuple[Path, Path, str]:
-    """Rebuild a clean sharded LeRobot v3.0+ dataset from active ``curated_episodes`` and zip it.
-
-    Returns ``(temp_dir, zip_path, download_filename)``; caller is responsible for
-    cleaning up ``temp_dir`` after streaming ``zip_path``.
-    """
-    started_at = time.perf_counter()
+) -> BuiltExportDirectory:
+    """Rebuild a clean sharded LeRobot v3.0+ dataset directory from active ``curated_episodes``."""
     snapshot = load_export_snapshot(dataset_id, session=session)
     src_root = snapshot.dataset_root
     curated_rows = snapshot.episodes
@@ -363,25 +373,59 @@ def export_dataset_zip(
             total_frames=total_frames,
             total_tasks=len(task_to_idx),
         )
+        return BuiltExportDirectory(
+            temp_dir=temp_dir,
+            dataset_dir=dst_root,
+            export_root_name=export_root_name,
+            info=info,
+            total_episodes=total_episodes,
+            total_frames=total_frames,
+            total_tasks=len(task_to_idx),
+            num_shards=num_shards,
+        )
+    except Exception:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
 
+
+def export_dataset_zip(
+    dataset_id: str,
+    session: Session | None = None,
+    *,
+    episodes_per_shard: int | None = None,
+    on_progress: ExportProgressCallback | None = None,
+) -> tuple[Path, Path, str]:
+    """Rebuild a clean sharded LeRobot v3.0+ dataset from active ``curated_episodes`` and zip it.
+
+    Returns ``(temp_dir, zip_path, download_filename)``; caller is responsible for
+    cleaning up ``temp_dir`` after streaming ``zip_path``.
+    """
+    started_at = time.perf_counter()
+    built = export_dataset_directory(
+        dataset_id,
+        session=session,
+        episodes_per_shard=episodes_per_shard,
+        on_progress=on_progress,
+    )
+    try:
         if on_progress is not None:
-            on_progress("packaging_zip", total_episodes, total_episodes, num_shards)
-        zip_filename = f"{export_root_name}.zip"
-        zip_path = temp_dir / zip_filename
-        _zip_directory(dst_root, zip_path, export_root_name)
+            on_progress("packaging_zip", built.total_episodes, built.total_episodes, built.num_shards)
+        zip_filename = f"{built.export_root_name}.zip"
+        zip_path = built.temp_dir / zip_filename
+        _zip_directory(built.dataset_dir, zip_path, built.export_root_name)
 
         elapsed_s = time.perf_counter() - started_at
         logger.info(
             "Exported dataset '%s' (%d episodes, %d shards, %d frames) in %.2fs",
             dataset_id,
-            total_episodes,
-            num_shards,
-            total_frames,
+            built.total_episodes,
+            built.num_shards,
+            built.total_frames,
             elapsed_s,
         )
-        return temp_dir, zip_path, zip_filename
+        return built.temp_dir, zip_path, zip_filename
     except Exception:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        shutil.rmtree(built.temp_dir, ignore_errors=True)
         raise
 
 
@@ -397,6 +441,7 @@ __all__ = [
     "STATS_REL_PATH",
     "STATS_STREAM_BATCH_SIZE",
     "BoundedLruDict",
+    "BuiltExportDirectory",
     "ExportEpisode",
     "ExportNotFoundError",
     "ExportProgressCallback",
@@ -406,6 +451,7 @@ __all__ = [
     "ExportValidationError",
     "build_export_shards",
     "compute_dataset_stats",
+    "export_dataset_directory",
     "export_dataset_zip",
     "load_export_snapshot",
     "rebuild_data_parquets",

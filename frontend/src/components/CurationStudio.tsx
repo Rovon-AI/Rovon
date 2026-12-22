@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { CameraGrid } from "@/components/CameraGrid";
 import { ConflictResolutionDialog } from "@/components/ConflictResolutionDialog";
+import { ExportDatasetModal } from "@/components/datasets/ExportDatasetModal";
 import { EpisodeSidebar } from "@/components/EpisodeSidebar";
 import { HeaderBar } from "@/components/HeaderBar";
 import { ImportDatasetModal } from "@/components/ImportDatasetModal";
@@ -29,7 +30,7 @@ import { useStudioResultAppliers } from "@/components/studio/useStudioResultAppl
 import { useStudioShortcuts } from "@/components/studio/useStudioShortcuts";
 import { TelemetryGraph, type TelemetryPlotInsets } from "@/components/TelemetryGraph";
 import { TimelineControls } from "@/components/TimelineControls";
-import { exportDatasetZip, fetchEpisodeDetail, triggerScan } from "@/lib/api";
+import { fetchEpisodeDetail, triggerScan } from "@/lib/api";
 import { DEFAULT_FPS, detailToEpisodeSummary, getClipsSignature } from "@/lib/clipPlayback";
 import type { EditDraftDirtyState } from "@/lib/collaboration";
 import { LruCache } from "@/lib/lruCache";
@@ -122,6 +123,7 @@ export function CurationStudio({
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportProgress, setExportProgress] = useState<number | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [showTelemetryGraph, setShowTelemetryGraph] = useState<boolean>(
     () => settings.defaultTelemetryExpanded,
   );
@@ -588,22 +590,29 @@ export function CurationStudio({
     [clearPendingNavigation, loadTeamWorkspace, navigate],
   );
 
-  const handleExportZip = useCallback(async () => {
+  const handleOpenExportModal = useCallback(() => {
     if (!selectedDatasetId) return;
-    setIsExporting(true);
-    setExportProgress(0);
     setErrorMessage("");
-    try {
-      await exportDatasetZip(selectedDatasetId, {
-        onProgress: (job) => setExportProgress(job.progress_percent),
-      });
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Failed to export ZIP");
-    } finally {
-      setIsExporting(false);
-      setExportProgress(null);
-    }
+    setIsExportModalOpen(true);
   }, [selectedDatasetId]);
+
+  const handleExportStateChange = useCallback((running: boolean, progress: number | null) => {
+    setIsExporting(running);
+    setExportProgress(progress);
+  }, []);
+
+  const handleHfExportCompleted = useCallback(
+    (repoId: string, revision?: string | null) => {
+      setDatasets((prev) =>
+        prev.map((ds) =>
+          ds.id === selectedDatasetId
+            ? { ...ds, hf_repo_id: repoId, hf_revision: revision ?? ds.hf_revision ?? "v3.0" }
+            : ds,
+        ),
+      );
+    },
+    [selectedDatasetId],
+  );
 
   const getSelectionSnapshot = useCallback((): EpisodeSelectionState => {
     const activeId = selectedEpisodeIdRef.current;
@@ -777,7 +786,7 @@ export function CurationStudio({
 
   useStudioShortcuts({
     visibleEpisodesRef,
-    modalOpen: isImportModalOpen || Boolean(conflictDialogState),
+    modalOpen: isImportModalOpen || isExportModalOpen || Boolean(conflictDialogState),
     canEdit: canEditCurrentEpisode,
     frameSkipStep: settings.frameSkipStep,
     onNavigateEpisodeDelta: handleNavigateEpisodeDelta,
@@ -834,7 +843,7 @@ export function CurationStudio({
     onMergeSelected: mutations.handleMergeSelected,
     onBulkDeleteSelected: mutations.handleBulkDeleteSelected,
     onDeleteEpisode: mutations.handleDeleteEpisode,
-    onExportZip: handleExportZip,
+    onExportZip: handleOpenExportModal,
     onLoadMore: handleLoadMoreEpisodes,
   };
 
@@ -874,6 +883,8 @@ export function CurationStudio({
         teamId={selectedTeamId || undefined}
         teamName={selectedTeamSummary?.name}
         datasetName={displayDatasetName}
+        hfRepoId={activeDatasetSummary?.hf_repo_id}
+        hfRevision={activeDatasetSummary?.hf_revision}
         canEdit={canEdit}
         canImport={canImport}
         selectedEpisodeIndex={selectedEpisodeIndex}
@@ -1036,6 +1047,18 @@ export function CurationStudio({
         onOpenChange={setIsImportModalOpen}
         onImportStart={playbackStore.pause}
         onImported={handleImported}
+      />
+
+      <ExportDatasetModal
+        open={isExportModalOpen}
+        datasetId={selectedDatasetId}
+        datasetName={displayDatasetName}
+        activeEpisodeCount={activeEpisodeCount}
+        defaultHfRepoId={activeDatasetSummary?.hf_repo_id}
+        defaultCodebaseVersion={activeDatasetSummary?.codebase_version}
+        onOpenChange={setIsExportModalOpen}
+        onHfExportCompleted={handleHfExportCompleted}
+        onExportStateChange={handleExportStateChange}
       />
 
       <ConflictResolutionDialog
