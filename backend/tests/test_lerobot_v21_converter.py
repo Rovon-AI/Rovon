@@ -391,6 +391,203 @@ class LeRobotV21ConverterTests(unittest.TestCase):
             self.assertTrue(staged_local_v3.destination.is_symlink())
             self.assertEqual(staged_local_v3.info["codebase_version"], "v3.0")
 
+    def test_multi_chunk_non_contiguous_episodes_and_missing_tasks_jsonl(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "multi_v21"
+            dst = Path(tmp) / "multi_v3"
+            episodes = ((0, 3, "grab"), (2, 4, "lift"), (5, 2, "drop"))
+            _create_v21_dataset(src, episodes=episodes, with_stats=False)
+
+            # Force chunks_size=2 and move episode files into episode_chunk folders.
+            info_path = src / "meta" / "info.json"
+            info = json.loads(info_path.read_text(encoding="utf-8"))
+            info["chunks_size"] = 2
+            info_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
+            for ep_idx, _ep_len, _task in episodes:
+                ep_chunk = ep_idx // 2
+                if ep_chunk == 0:
+                    continue
+                src_pq = src / "data" / "chunk-000" / f"episode_{ep_idx:06d}.parquet"
+                dst_pq = src / "data" / f"chunk-{ep_chunk:03d}" / f"episode_{ep_idx:06d}.parquet"
+                dst_pq.parent.mkdir(parents=True, exist_ok=True)
+                src_pq.replace(dst_pq)
+                src_mp4 = (
+                    src / "videos" / "chunk-000" / "observation.images.top" / f"episode_{ep_idx:06d}.mp4"
+                )
+                dst_mp4 = (
+                    src
+                    / "videos"
+                    / f"chunk-{ep_chunk:03d}"
+                    / "observation.images.top"
+                    / f"episode_{ep_idx:06d}.mp4"
+                )
+                dst_mp4.parent.mkdir(parents=True, exist_ok=True)
+                src_mp4.replace(dst_mp4)
+
+            # Remove optional meta/tasks.jsonl to verify tasks are built from episodes.jsonl.
+            (src / "meta" / "tasks.jsonl").unlink()
+
+            updated_info, rows = convert_v21_to_v3(src, dst, validate_info_json(src), move_files=False)
+            self.assertEqual(updated_info["total_chunks"], 2)
+            self.assertEqual(updated_info["total_episodes"], 3)
+            self.assertEqual(updated_info["total_frames"], 9)
+            self.assertEqual(updated_info["total_tasks"], 3)
+            self.assertEqual([r["episode_index"] for r in rows], [0, 2, 5])
+            self.assertEqual((rows[0]["data/chunk_index"], rows[0]["data/file_index"]), (0, 0))
+            self.assertEqual((rows[1]["data/chunk_index"], rows[1]["data/file_index"]), (0, 1))
+            self.assertEqual((rows[2]["data/chunk_index"], rows[2]["data/file_index"]), (1, 0))
+            self.assertEqual((rows[2]["dataset_from_index"], rows[2]["dataset_to_index"]), (7, 9))
+            self.assertTrue((dst / "data" / "chunk-001" / "file-000.parquet").is_file())
+            self.assertTrue((dst / "meta" / "tasks.parquet").is_file())
+
+    def test_task_index_fallback_and_mixed_video_image_features(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "task_idx_v21"
+            dst = Path(tmp) / "task_idx_v3"
+            _create_v21_dataset(src, episodes=((0, 4, "mapped task"),), with_stats=False)
+
+            # Replace tasks array with task_index only.
+            (src / "meta" / "episodes.jsonl").write_text(
+                json.dumps({"episode_index": 0, "length": 4, "task_index": 0}) + "\n",
+                encoding="utf-8",
+            )
+            # Add an image feature alongside video to verify mixed features are accepted.
+            info_path = src / "meta" / "info.json"
+            info = json.loads(info_path.read_text(encoding="utf-8"))
+            info["features"]["observation.images.depth"] = {
+                "dtype": "image",
+                "shape": [VIDEO_HEIGHT, VIDEO_WIDTH, 1],
+            }
+            info_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
+
+            updated_info, rows = convert_v21_to_v3(src, dst, validate_info_json(src), move_files=False)
+            self.assertEqual(rows[0]["tasks"], ["mapped task"])
+            self.assertEqual(updated_info["total_tasks"], 1)
+
+    def test_rejects_bad_template_parquet_length_mismatch_and_missing_column(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "corrupt_v21"
+            dst = Path(tmp) / "corrupt_v3"
+            _create_v21_dataset(src, episodes=((0, 4, "pick cube"),), with_stats=False)
+            info = validate_info_json(src)
+
+            # Unknown placeholder in data_path template
+            bad_tpl = dict(info)
+            bad_tpl["data_path"] = "data/{unknown_key}.parquet"
+            with self.assertRaises(ImportValidationError) as ctx_tpl:
+                convert_v21_to_v3(src, dst, bad_tpl, move_files=False)
+            self.assertIn("template", str(ctx_tpl.exception).lower())
+
+            # Length mismatch between episodes.jsonl and Parquet row count
+            (src / "meta" / "episodes.jsonl").write_text(
+                json.dumps({"episode_index": 0, "length": 99, "tasks": ["pick cube"]}) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(ImportValidationError) as ctx_len:
+                convert_v21_to_v3(src, dst, info, move_files=False)
+            self.assertIn("mismatch", str(ctx_len.exception).lower())
+
+            # Missing episode_index column in Parquet
+            (src / "meta" / "episodes.jsonl").write_text(
+                json.dumps({"episode_index": 0, "length": 4, "tasks": ["pick cube"]}) + "\n",
+                encoding="utf-8",
+            )
+            pq.write_table(
+                pa.table({"frame_index": pa.array([0, 1, 2, 3], type=pa.int64())}),
+                src / "data" / "chunk-000" / "episode_000000.parquet",
+            )
+            with self.assertRaises(ImportValidationError) as ctx_col:
+                convert_v21_to_v3(src, dst, info, move_files=False)
+            self.assertIn("episode_index", str(ctx_col.exception))
+
+    def test_hf_import_job_converts_v21_and_preserves_original_revision(self) -> None:
+        import uuid
+        from contextlib import contextmanager
+        from unittest.mock import MagicMock, patch
+
+        from rovon_server.hf_import_jobs import HfImportJobManager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            datasets_dir = root / "datasets"
+            src_v21 = root / "hf_v21_src"
+            _create_v21_dataset(src_v21, with_stats=True)
+
+            stages: list[str] = []
+            captured_staged = {}
+
+            def _fake_download(repo_id: str, target_dir: Path, **_kwargs: object) -> Path:
+                import shutil
+
+                shutil.copytree(src_v21, target_dir, dirs_exist_ok=True)
+                return target_dir
+
+            def _fake_index(staged, **_kwargs: object):
+                captured_staged["info"] = staged.info
+                captured_staged["hf_revision"] = staged.hf_revision
+                captured_staged["hf_repo_id"] = staged.hf_repo_id
+                return MagicMock(
+                    dataset_id=staged.dataset_id,
+                    dataset_name=staged.dataset_name,
+                    team_id=str(uuid.uuid4()),
+                    episodes_indexed=2,
+                    total_frames=10,
+                    robot_type="so101",
+                    message="ok",
+                )
+
+            @contextmanager
+            def _fake_session():
+                mock_db = MagicMock()
+                mock_db.scalar.return_value = None
+                yield mock_db
+
+            manager = HfImportJobManager()
+            orig_update = manager._update
+
+            def _spy_update(job_id: str, **kwargs: object) -> None:
+                stage = kwargs.get("stage")
+                if isinstance(stage, str):
+                    stages.append(stage)
+                orig_update(job_id, **kwargs)  # type: ignore[arg-type]
+
+            manager._update = _spy_update  # type: ignore[method-assign]
+            try:
+                with (
+                    patch("rovon_server.hf_import_jobs.get_session", _fake_session),
+                    patch("rovon_server.hf_import_jobs.preflight_check_hf_dataset", return_value={"codebase_version": "v2.1"}),
+                    patch("rovon_server.hf_import_jobs.download_hf_dataset_snapshot", side_effect=_fake_download),
+                    patch("rovon_server.hf_import_jobs.create_import_staging_dir", side_effect=lambda: create_import_staging_dir(datasets_dir)),
+                    patch("rovon_server.hf_import_jobs.index_staged_dataset_import", side_effect=_fake_index),
+                ):
+                    team_id = uuid.uuid4()
+                    user_id = uuid.uuid4()
+                    rec = manager.start_job(
+                        repo_id="org/v21_dataset",
+                        revision=None,
+                        dataset_name="v21_from_hf",
+                        team_id=team_id,
+                        created_by=user_id,
+                        token=None,
+                    )
+                    manager._run_job(
+                        rec.job_id,
+                        repo_id="org/v21_dataset",
+                        revision=None,
+                        dataset_name="v21_from_hf",
+                        team_id=team_id,
+                        created_by=user_id,
+                        token=None,
+                        cancel_event=threading.Event(),
+                    )
+            finally:
+                manager.shutdown()
+
+            self.assertIn("converting", stages)
+            self.assertEqual(captured_staged["info"]["codebase_version"], "v3.0")
+            self.assertEqual(captured_staged["hf_revision"], "v2.1")
+            self.assertEqual(captured_staged["hf_repo_id"], "org/v21_dataset")
+
 
 if __name__ == "__main__":
     unittest.main()
