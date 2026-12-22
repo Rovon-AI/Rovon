@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { IS_DEMO_MODE } from "@/demo/isDemoMode";
 import {
   fetchDatasetPresence,
   getClientActorId,
@@ -78,7 +79,7 @@ export function useEpisodePresence({
   );
 
   const refreshPresence = useCallback(async () => {
-    if (!datasetId) {
+    if (IS_DEMO_MODE || !datasetId) {
       setParticipants([]);
       return;
     }
@@ -95,7 +96,7 @@ export function useEpisodePresence({
 
   // Debounce presence upsert on episode switch to avoid spamming the server during rapid arrow-key navigation.
   useEffect(() => {
-    if (!datasetId) {
+    if (IS_DEMO_MODE || !datasetId) {
       setParticipants([]);
       return;
     }
@@ -120,7 +121,7 @@ export function useEpisodePresence({
 
   // Periodic heartbeat (15s = 1/3 of 45s lease TTL) + unload beacon cleanup.
   useEffect(() => {
-    if (!datasetId) {
+    if (IS_DEMO_MODE || !datasetId) {
       return;
     }
 

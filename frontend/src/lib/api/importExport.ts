@@ -1,3 +1,4 @@
+import { IS_DEMO_MODE } from "@/demo/isDemoMode";
 import type {
   ExportJobStatus,
   ImportDatasetResult,
@@ -49,6 +50,18 @@ export function importDatasetZip(
     onProgress?: (progress: ImportUploadProgress) => void;
   },
 ): UploadTaskHandle<ImportDatasetResult> {
+  if (IS_DEMO_MODE) {
+    return {
+      promise: Promise.reject(
+        new ApiError(
+          "Dataset ZIP import is disabled in the static browser demo.",
+          403,
+          { code: "demo_mode_disabled" },
+        ),
+      ),
+      abort: () => {},
+    };
+  }
   const xhr = new XMLHttpRequest();
   const formData = new FormData();
   formData.append("file", file);

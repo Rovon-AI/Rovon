@@ -489,3 +489,13 @@ Rovon のアプリケーション本体は、公開された LeRobot v3.0+ デ�
   - **[@base-ui/react](https://base-ui.com/)**（MIT License）、**[Tailwind CSS](https://tailwindcss.com/)**（MIT License）、**[class-variance-authority](https://cva.style/)**（Apache-2.0 License）、**[lucide-react](https://lucide.dev/)**（ISC License）をベースとしています。
 - **ローカルバンドルフォント（`frontend/package.json`）**:
   - **[@fontsource/inter](https://fontsource.org/fonts/inter)** および **[@fontsource/jetbrains-mono](https://fontsource.org/fonts/jetbrains-mono)**（SIL Open Font License 1.1）を同梱し、オフライン環境でも UI・テレメトリ数値のタイポグラフィを一貫表示します。
+
+## 静的ブラウザデモ（Cloudflare Pages）
+
+Rovon は `VITE_DEMO_MODE=true` により、バックエンド・DB 不要のフロントエンド完結型デモビルド（ブラウザ内モック API＋`localStorage` 永続化）を生成できます。通常の本番ビルド（`npm run build`）にはデモ用モックコードおよびサンプルメディアは含まれません。
+
+- **ビルドコマンド（Cloudflare Pages）:** `cd frontend && npm run build:demo`
+- **出力ディレクトリ（Cloudflare Pages）:** `frontend/dist-demo`
+- **ローカルプレビュー:** `cd frontend && npm run preview:demo`
+- **サンプル資産の再生成:** `backend/.venv/bin/python scripts/build_demo_assets.py`
+- **サンプルデータセットのライセンス・出典:** 抽出済み動画・テレメトリ JSON・ライセンス全文（Apache-2.0 / MIT）・出典および改変内容の明記はすべて [`frontend/demo-assets/`](frontend/demo-assets/) 内に閉じ込めて管理しています（[`frontend/demo-assets/ATTRIBUTION.md`](frontend/demo-assets/ATTRIBUTION.md) を参照）。

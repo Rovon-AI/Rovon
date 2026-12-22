@@ -5,8 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
+    "dev:demo": "vite --mode demo --host 0.0.0.0 --port 3001",
     "build": "vite build",
+    "build:demo": "vite build --mode demo",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "preview:demo": "vite preview --outDir dist-demo --host 0.0.0.0 --port 3001",
     "lint": "eslint .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",

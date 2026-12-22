@@ -489,3 +489,13 @@ The core Rovon application is developed from scratch according to the public LeR
   - Built on **[@base-ui/react](https://base-ui.com/)** (MIT License), **[Tailwind CSS](https://tailwindcss.com/)** (MIT License), **[class-variance-authority](https://cva.style/)** (Apache-2.0 License), and **[lucide-react](https://lucide.dev/)** (ISC License).
 - **Bundled local fonts (`frontend/package.json`)**:
   - **[@fontsource/inter](https://fontsource.org/fonts/inter)** and **[@fontsource/jetbrains-mono](https://fontsource.org/fonts/jetbrains-mono)** (SIL Open Font License 1.1) for offline-capable UI and monospace telemetry typography.
+
+## Static Browser Demo (Cloudflare Pages)
+
+Rovon supports a lightweight, frontend-only static demo mode (`VITE_DEMO_MODE=true`) backed by an in-browser mock API and `localStorage` persistence. Normal production builds (`npm run build`) do **not** include demo mock code or sample media assets.
+
+- **Build command (Cloudflare Pages):** `cd frontend && npm run build:demo`
+- **Output directory (Cloudflare Pages):** `frontend/dist-demo`
+- **Local preview:** `cd frontend && npm run preview:demo`
+- **Regenerate sample assets:** `backend/.venv/bin/python scripts/build_demo_assets.py`
+- **Sample dataset licenses & attribution:** All extracted media, telemetry JSON, licenses (`Apache-2.0`, `MIT`), and attribution notices are kept self-contained inside [`frontend/demo-assets/`](frontend/demo-assets/) (see [`frontend/demo-assets/ATTRIBUTION.md`](frontend/demo-assets/ATTRIBUTION.md)).

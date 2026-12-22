@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { CameraGrid } from "@/components/CameraGrid";
 import { ConflictResolutionDialog } from "@/components/ConflictResolutionDialog";
+import { DemoModeBanner } from "@/components/DemoModeBanner";
 import { ExportDatasetModal } from "@/components/datasets/ExportDatasetModal";
 import { EpisodeSidebar } from "@/components/EpisodeSidebar";
 import { HeaderBar } from "@/components/HeaderBar";
@@ -31,6 +32,7 @@ import { useStudioShortcuts } from "@/components/studio/useStudioShortcuts";
 import { TelemetryGraph, type TelemetryPlotInsets } from "@/components/TelemetryGraph";
 import { TimelineControls } from "@/components/TimelineControls";
 import { fetchEpisodeDetail, triggerScan } from "@/lib/api";
+import { IS_DEMO_MODE } from "@/demo/isDemoMode";
 import { DEFAULT_FPS, detailToEpisodeSummary, getClipsSignature } from "@/lib/clipPlayback";
 import type { EditDraftDirtyState } from "@/lib/collaboration";
 import { LruCache } from "@/lib/lruCache";
@@ -249,7 +251,7 @@ export function CurationStudio({
   }, [clearPendingNavigation, playbackStore, spritePreviewStore, telemetryBlockStore]);
 
   useEffect(() => {
-    if (!selectedDatasetId || datasetCameras.length === 0 || allEpisodes.length === 0) return;
+    if (IS_DEMO_MODE || !selectedDatasetId || datasetCameras.length === 0 || allEpisodes.length === 0) return;
     const timer = window.setTimeout(() => {
       spritePreviewStore.warmBlocksForEpisodes(
         selectedDatasetId,
@@ -263,7 +265,7 @@ export function CurationStudio({
   }, [allEpisodes, datasetCameras, scanRevision, selectedDatasetId, spritePreviewStore]);
 
   useEffect(() => {
-    if (!selectedDatasetId || allEpisodes.length === 0) return;
+    if (IS_DEMO_MODE || !selectedDatasetId || allEpisodes.length === 0) return;
     const timer = window.setTimeout(() => {
       telemetryBlockStore.warmBlocksForEpisodes(selectedDatasetId, allEpisodes, scanRevision, 2);
     }, TELEMETRY_WARM_DELAY_MS);
@@ -879,6 +881,7 @@ export function CurationStudio({
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-neutral-50 text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
+      <DemoModeBanner />
       <HeaderBar
         teamId={selectedTeamId || undefined}
         teamName={selectedTeamSummary?.name}

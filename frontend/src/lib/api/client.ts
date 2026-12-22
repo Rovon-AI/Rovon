@@ -153,6 +153,11 @@ export async function requestJson<T>(
   init?: RequestInit,
   timeoutMs?: number,
 ): Promise<T> {
+  if (import.meta.env?.VITE_DEMO_MODE === "true") {
+    const { handleDemoRequest } = await import("@/demo/mockApi");
+    return handleDemoRequest<T>(path, init);
+  }
+
   const controller = new AbortController();
   const externalSignal = init?.signal;
   let timedOut = false;

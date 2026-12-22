@@ -1,0 +1,421 @@
+{
+  "schema_version": 1,
+  "datasets": [
+    {
+      "id": "demo-svla-so100-sorting",
+      "slug": "svla_so100_sorting",
+      "name": "svla_so100_sorting",
+      "source_repo": "lerobot/svla_so100_sorting",
+      "source_url": "https://huggingface.co/datasets/lerobot/svla_so100_sorting",
+      "license": "Apache-2.0",
+      "codebase_version": "v3.0",
+      "robot_type": "so100",
+      "fps": 30.0,
+      "cameras": [
+        {
+          "key": "observation.images.top",
+          "short_name": "top",
+          "label": "Top",
+          "width": 426,
+          "height": 320,
+          "fps": 30,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "is_depth_map": false
+        },
+        {
+          "key": "observation.images.wrist",
+          "short_name": "wrist",
+          "label": "Wrist",
+          "width": 426,
+          "height": 320,
+          "fps": 30,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "is_depth_map": false
+        }
+      ],
+      "state_info": {
+        "feature_key": "observation.state",
+        "dtype": "float32",
+        "dimension": 6,
+        "axis_names": [
+          "main_shoulder_pan",
+          "main_shoulder_lift",
+          "main_elbow_flex",
+          "main_wrist_flex",
+          "main_wrist_roll",
+          "main_gripper"
+        ]
+      },
+      "action_info": {
+        "feature_key": "action",
+        "dtype": "float32",
+        "dimension": 6,
+        "axis_names": [
+          "main_shoulder_pan",
+          "main_shoulder_lift",
+          "main_elbow_flex",
+          "main_wrist_flex",
+          "main_wrist_roll",
+          "main_gripper"
+        ]
+      },
+      "episodes": [
+        {
+          "id": "demo-svla-so100-sorting-ep-0",
+          "episode_index": 0,
+          "display_order": 0,
+          "length": 962,
+          "duration_s": 32.066667,
+          "tasks": [
+            "Put the red cube in the right box and the blue cube in the left box."
+          ],
+          "cameras": [
+            {
+              "camera_key": "observation.images.top",
+              "label": "Top",
+              "chunk_index": 0,
+              "file_index": 0,
+              "relative_path": "media/svla_so100_sorting/ep0_top.mp4",
+              "stream_url": "/media/svla_so100_sorting/ep0_top.mp4",
+              "source_duration_s": 32.066667,
+              "width": 426,
+              "height": 320,
+              "fps": 30,
+              "codec": "h264"
+            },
+            {
+              "camera_key": "observation.images.wrist",
+              "label": "Wrist",
+              "chunk_index": 0,
+              "file_index": 0,
+              "relative_path": "media/svla_so100_sorting/ep0_wrist.mp4",
+              "stream_url": "/media/svla_so100_sorting/ep0_wrist.mp4",
+              "source_duration_s": 32.066667,
+              "width": 426,
+              "height": 320,
+              "fps": 30,
+              "codec": "h264"
+            }
+          ],
+          "telemetry_url": "/data/svla_so100_sorting/ep0_telemetry.json",
+          "preview_url": "/data/svla_so100_sorting/ep0_preview.json"
+        },
+        {
+          "id": "demo-svla-so100-sorting-ep-1",
+          "episode_index": 1,
+          "display_order": 1,
+          "length": 796,
+          "duration_s": 26.533333,
+          "tasks": [
+            "Put the red cube in the right box and the blue cube in the left box."
+          ],
+          "cameras": [
+            {
+              "camera_key": "observation.images.top",
+              "label": "Top",
+              "chunk_index": 0,
+              "file_index": 1,
+              "relative_path": "media/svla_so100_sorting/ep1_top.mp4",
+              "stream_url": "/media/svla_so100_sorting/ep1_top.mp4",
+              "source_duration_s": 26.533333,
+              "width": 426,
+              "height": 320,
+              "fps": 30,
+              "codec": "h264"
+            },
+            {
+              "camera_key": "observation.images.wrist",
+              "label": "Wrist",
+              "chunk_index": 0,
+              "file_index": 1,
+              "relative_path": "media/svla_so100_sorting/ep1_wrist.mp4",
+              "stream_url": "/media/svla_so100_sorting/ep1_wrist.mp4",
+              "source_duration_s": 26.533333,
+              "width": 426,
+              "height": 320,
+              "fps": 30,
+              "codec": "h264"
+            }
+          ],
+          "telemetry_url": "/data/svla_so100_sorting/ep1_telemetry.json",
+          "preview_url": "/data/svla_so100_sorting/ep1_preview.json"
+        },
+        {
+          "id": "demo-svla-so100-sorting-ep-2",
+          "episode_index": 2,
+          "display_order": 2,
+          "length": 768,
+          "duration_s": 25.6,
+          "tasks": [
+            "Put the red cube in the right box and the blue cube in the left box."
+          ],
+          "cameras": [
+            {
+              "camera_key": "observation.images.top",
+              "label": "Top",
+              "chunk_index": 0,
+              "file_index": 2,
+              "relative_path": "media/svla_so100_sorting/ep2_top.mp4",
+              "stream_url": "/media/svla_so100_sorting/ep2_top.mp4",
+              "source_duration_s": 25.6,
+              "width": 426,
+              "height": 320,
+              "fps": 30,
+              "codec": "h264"
+            },
+            {
+              "camera_key": "observation.images.wrist",
+              "label": "Wrist",
+              "chunk_index": 0,
+              "file_index": 2,
+              "relative_path": "media/svla_so100_sorting/ep2_wrist.mp4",
+              "stream_url": "/media/svla_so100_sorting/ep2_wrist.mp4",
+              "source_duration_s": 25.6,
+              "width": 426,
+              "height": 320,
+              "fps": 30,
+              "codec": "h264"
+            }
+          ],
+          "telemetry_url": "/data/svla_so100_sorting/ep2_telemetry.json",
+          "preview_url": "/data/svla_so100_sorting/ep2_preview.json"
+        }
+      ]
+    },
+    {
+      "id": "demo-aloha-static-coffee",
+      "slug": "aloha_static_coffee",
+      "name": "aloha_static_coffee",
+      "source_repo": "lerobot/aloha_static_coffee",
+      "source_url": "https://huggingface.co/datasets/lerobot/aloha_static_coffee",
+      "license": "MIT",
+      "codebase_version": "v3.0",
+      "robot_type": "aloha",
+      "fps": 50.0,
+      "cameras": [
+        {
+          "key": "observation.images.cam_high",
+          "short_name": "cam_high",
+          "label": "Cam High",
+          "width": 320,
+          "height": 240,
+          "fps": 25,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "is_depth_map": false
+        },
+        {
+          "key": "observation.images.cam_low",
+          "short_name": "cam_low",
+          "label": "Cam Low",
+          "width": 320,
+          "height": 240,
+          "fps": 25,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "is_depth_map": false
+        },
+        {
+          "key": "observation.images.cam_left_wrist",
+          "short_name": "cam_left_wrist",
+          "label": "Left Wrist",
+          "width": 320,
+          "height": 240,
+          "fps": 25,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "is_depth_map": false
+        },
+        {
+          "key": "observation.images.cam_right_wrist",
+          "short_name": "cam_right_wrist",
+          "label": "Right Wrist",
+          "width": 320,
+          "height": 240,
+          "fps": 25,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "is_depth_map": false
+        }
+      ],
+      "state_info": {
+        "feature_key": "observation.state",
+        "dtype": "float32",
+        "dimension": 14,
+        "axis_names": [
+          "left_waist",
+          "left_shoulder",
+          "left_elbow",
+          "left_forearm_roll",
+          "left_wrist_angle",
+          "left_wrist_rotate",
+          "left_gripper",
+          "right_waist",
+          "right_shoulder",
+          "right_elbow",
+          "right_forearm_roll",
+          "right_wrist_angle",
+          "right_wrist_rotate",
+          "right_gripper"
+        ]
+      },
+      "action_info": {
+        "feature_key": "action",
+        "dtype": "float32",
+        "dimension": 14,
+        "axis_names": [
+          "left_waist",
+          "left_shoulder",
+          "left_elbow",
+          "left_forearm_roll",
+          "left_wrist_angle",
+          "left_wrist_rotate",
+          "left_gripper",
+          "right_waist",
+          "right_shoulder",
+          "right_elbow",
+          "right_forearm_roll",
+          "right_wrist_angle",
+          "right_wrist_rotate",
+          "right_gripper"
+        ]
+      },
+      "episodes": [
+        {
+          "id": "demo-aloha-static-coffee-ep-0",
+          "episode_index": 0,
+          "display_order": 0,
+          "length": 1100,
+          "duration_s": 22.0,
+          "tasks": [
+            "Place the coffee capsule inside the capsule container, then place the cup onto the center of the cup tray, then push the 'Hot Water' and 'Travel Mug' buttons."
+          ],
+          "cameras": [
+            {
+              "camera_key": "observation.images.cam_high",
+              "label": "Cam High",
+              "chunk_index": 0,
+              "file_index": 0,
+              "relative_path": "media/aloha_static_coffee/ep0_cam_high.mp4",
+              "stream_url": "/media/aloha_static_coffee/ep0_cam_high.mp4",
+              "source_duration_s": 22.0,
+              "width": 320,
+              "height": 240,
+              "fps": 25,
+              "codec": "h264"
+            },
+            {
+              "camera_key": "observation.images.cam_low",
+              "label": "Cam Low",
+              "chunk_index": 0,
+              "file_index": 0,
+              "relative_path": "media/aloha_static_coffee/ep0_cam_low.mp4",
+              "stream_url": "/media/aloha_static_coffee/ep0_cam_low.mp4",
+              "source_duration_s": 22.0,
+              "width": 320,
+              "height": 240,
+              "fps": 25,
+              "codec": "h264"
+            },
+            {
+              "camera_key": "observation.images.cam_left_wrist",
+              "label": "Left Wrist",
+              "chunk_index": 0,
+              "file_index": 0,
+              "relative_path": "media/aloha_static_coffee/ep0_cam_left_wrist.mp4",
+              "stream_url": "/media/aloha_static_coffee/ep0_cam_left_wrist.mp4",
+              "source_duration_s": 22.0,
+              "width": 320,
+              "height": 240,
+              "fps": 25,
+              "codec": "h264"
+            },
+            {
+              "camera_key": "observation.images.cam_right_wrist",
+              "label": "Right Wrist",
+              "chunk_index": 0,
+              "file_index": 0,
+              "relative_path": "media/aloha_static_coffee/ep0_cam_right_wrist.mp4",
+              "stream_url": "/media/aloha_static_coffee/ep0_cam_right_wrist.mp4",
+              "source_duration_s": 22.0,
+              "width": 320,
+              "height": 240,
+              "fps": 25,
+              "codec": "h264"
+            }
+          ],
+          "telemetry_url": "/data/aloha_static_coffee/ep0_telemetry.json",
+          "preview_url": "/data/aloha_static_coffee/ep0_preview.json"
+        },
+        {
+          "id": "demo-aloha-static-coffee-ep-1",
+          "episode_index": 1,
+          "display_order": 1,
+          "length": 1100,
+          "duration_s": 22.0,
+          "tasks": [
+            "Place the coffee capsule inside the capsule container, then place the cup onto the center of the cup tray, then push the 'Hot Water' and 'Travel Mug' buttons."
+          ],
+          "cameras": [
+            {
+              "camera_key": "observation.images.cam_high",
+              "label": "Cam High",
+              "chunk_index": 0,
+              "file_index": 1,
+              "relative_path": "media/aloha_static_coffee/ep1_cam_high.mp4",
+              "stream_url": "/media/aloha_static_coffee/ep1_cam_high.mp4",
+              "source_duration_s": 22.0,
+              "width": 320,
+              "height": 240,
+              "fps": 25,
+              "codec": "h264"
+            },
+            {
+              "camera_key": "observation.images.cam_low",
+              "label": "Cam Low",
+              "chunk_index": 0,
+              "file_index": 1,
+              "relative_path": "media/aloha_static_coffee/ep1_cam_low.mp4",
+              "stream_url": "/media/aloha_static_coffee/ep1_cam_low.mp4",
+              "source_duration_s": 22.0,
+              "width": 320,
+              "height": 240,
+              "fps": 25,
+              "codec": "h264"
+            },
+            {
+              "camera_key": "observation.images.cam_left_wrist",
+              "label": "Left Wrist",
+              "chunk_index": 0,
+              "file_index": 1,
+              "relative_path": "media/aloha_static_coffee/ep1_cam_left_wrist.mp4",
+              "stream_url": "/media/aloha_static_coffee/ep1_cam_left_wrist.mp4",
+              "source_duration_s": 22.0,
+              "width": 320,
+              "height": 240,
+              "fps": 25,
+              "codec": "h264"
+            },
+            {
+              "camera_key": "observation.images.cam_right_wrist",
+              "label": "Right Wrist",
+              "chunk_index": 0,
+              "file_index": 1,
+              "relative_path": "media/aloha_static_coffee/ep1_cam_right_wrist.mp4",
+              "stream_url": "/media/aloha_static_coffee/ep1_cam_right_wrist.mp4",
+              "source_duration_s": 22.0,
+              "width": 320,
+              "height": 240,
+              "fps": 25,
+              "codec": "h264"
+            }
+          ],
+          "telemetry_url": "/data/aloha_static_coffee/ep1_telemetry.json",
+          "preview_url": "/data/aloha_static_coffee/ep1_preview.json"
+        }
+      ]
+    }
+  ]
+}

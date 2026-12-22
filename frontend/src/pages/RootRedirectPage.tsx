@@ -2,6 +2,7 @@ import { Loader2 } from "lucide-react";
 import { useEffect } from "react";
 import { useNavigate } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
+import { DEFAULT_DEMO_DATASET_ID, IS_DEMO_MODE } from "@/demo/isDemoMode";
 import { useLocale } from "@/lib/i18n";
 
 export default function RootRedirectPage() {
@@ -11,7 +12,9 @@ export default function RootRedirectPage() {
 
   useEffect(() => {
     if (authStatus === "authenticated") {
-      navigate("/home", { replace: true });
+      navigate(IS_DEMO_MODE ? `/datasets/${DEFAULT_DEMO_DATASET_ID}` : "/home", {
+        replace: true,
+      });
     } else if (authStatus === "unauthenticated") {
       navigate("/login", { replace: true });
     }

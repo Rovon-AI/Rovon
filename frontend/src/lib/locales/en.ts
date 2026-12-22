@@ -789,4 +789,15 @@ export const EN_MESSAGES: AppMessages = {
     closeButton: "Close",
     cancelButton: "Cancel",
   },
+  demo: {
+    badge: "DEMO",
+    bannerText: "Static demo mode (edits are saved to browser localStorage; server features are disabled)",
+    licensesLink: "Attribution & Licenses",
+    exportJson: "Export JSON",
+    importJson: "Import JSON",
+    reset: "Reset",
+    resetConfirm: "Reset all demo edits back to the initial sample state?",
+    exportedToast: "Exported curation JSON.",
+    ioFailed: "Failed to process demo JSON.",
+  },
 };

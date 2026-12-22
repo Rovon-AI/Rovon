@@ -1,0 +1,7 @@
+/media/*
+  Cache-Control: public, max-age=604800, immutable
+  X-Content-Type-Options: nosniff
+
+/data/*
+  Cache-Control: public, max-age=86400
+  X-Content-Type-Options: nosniff

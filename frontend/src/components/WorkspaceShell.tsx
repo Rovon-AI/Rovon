@@ -12,6 +12,7 @@ import {
 import { Link, useLocation, useNavigate } from "react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAppSession } from "@/components/AppSessionProvider";
+import { DemoModeBanner } from "@/components/DemoModeBanner";
 import { WorkspaceAccountPopover } from "@/components/workspace/WorkspaceAccountPopover";
 import { WorkspaceSidebar, type WorkspaceNavItem } from "@/components/workspace/WorkspaceSidebar";
 import { Button } from "@/components/ui/button";
@@ -158,6 +159,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-white text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
+      <DemoModeBanner />
       {/* Top workspace header */}
       <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-neutral-200 bg-white px-3.5 dark:border-neutral-800 dark:bg-neutral-900">
         <div className="flex min-w-0 items-center gap-2.5">
