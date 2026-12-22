@@ -85,9 +85,9 @@ rovon
 
 ### データセットの準備
 
-- **標準手順（自分のデータを使う）**: 既存の **LeRobot v3.0+** データセットディレクトリを `./data/datasets/` に配置する（Docker Compose では `/app/data/datasets` にマウント済み）か、Web UI から `.zip` をアップロードしてください。
+- **標準手順（自分のデータを使う）**: 既存の **LeRobot v3.0+** データセットディレクトリを `./data/datasets/` に配置する（Docker Compose では `/app/data/datasets` にマウント済み）か、Web UI から **LeRobot v2.1 / v3.0+** の `.zip` をアップロードしてください（動画ベースの v2.1 データセットはインポート時に再エンコードなしで v3.0 形式へ自動変換されます）。
 - **ロボットデータが手元に無い場合（デモデータセット）**: GitHub Release から [`rovon_arm_demo.zip`](https://github.com/Rovon-AI/rovon/releases/download/v0.2.0-beta.1/rovon_arm_demo.zip)（1.8MB、5エピソード、2カメラ）または [`rovon_mobile_demo.zip`](https://github.com/Rovon-AI/rovon/releases/download/v0.2.0-beta.1/rovon_mobile_demo.zip)（3.1MB、5エピソード、3カメラ）をダウンロードし、Web UI の **Import Dataset → ZIP upload** から取り込んでください。`uv` や生成スクリプトは不要で、Docker Compose の構成のまま試せます。（*`observation.state` / `action` に同期したオリジナルの2Dアニメーションで、再生と共同編集の第一印象を確認するためのものです。Rovon 本体はチームの実 LeRobot v3.0+ データセット向けです。*）
-- **Hugging Face Hub 直接インポート・エクスポート**: LeRobot v3.0+ データセットを HF Hub から直接インポート（任意リビジョン指定可）し、キュレーション結果を HF Hub へ Push（Public/Private、直接 Push＋`codebase_version` タグ付け、または PR 作成）できます。**個人設定 → 外部連携** で HF アクセストークンを暗号化保存するか、`HF_TOKEN` 環境変数を設定してください。
+- **Hugging Face Hub 直接インポート・エクスポート**: **LeRobot v2.1 / v3.0+** データセットを HF Hub から直接インポート（任意リビジョン指定可・v2.1 は自動で v3.0 形式へ変換）し、キュレーション結果を v3.0 形式で HF Hub へ Push（Public/Private、直接 Push＋`codebase_version` タグ付け、または PR 作成）できます。**個人設定 → 外部連携** で HF アクセストークンを暗号化保存するか、`HF_TOKEN` 環境変数を設定してください。
 - **デモデータ生成（任意・`uv` 利用者向け）**: ホスト側に `uv` がある場合は、`uv run --project backend python scripts/generate_dummy_dataset.py` で同じデモ 2 種（`rovon_arm_demo/`・`rovon_mobile_demo/`）を `./data/datasets/` に生成することもできます。
 
 <details>
@@ -126,9 +126,10 @@ rovon
    - *パスワード*: 半角英数字 **5〜20 文字**（`[A-Za-z0-9]{5,20}`）。
    - *最初のアカウントの権限*: グローバル管理者権限は自動付与されません。共有 `Default` チームにオーナーを指定したい場合は `.env` に `ROVON_INITIAL_OWNER_USERNAME=<ユーザー名>` を設定してください。
 2. **チームを選択または作成**: 個人作業は `Personal` ワークスペースを使い、複数人作業は **Teams** 画面で共有チームを作成してユーザー名指定でメンバーを追加します（編集可は `editor` / `admin`、`viewer` は閲覧専用）。
-3. **LeRobot v3.0+ データセットをインポート**: **Import Dataset** から以下のいずれかで取り込みます：
-   - **Local path**: Docker Compose の場合は `/app/data/datasets/<データセット名>` 等（`pip` 実行時はローカルのパス）。
-   - **ZIP upload**: ブラウザから LeRobot v3.0+ 形式の `.zip` を直接アップロード。
+3. **LeRobot v2.1 / v3.0+ データセットをインポート**: **Import Dataset** から以下のいずれかで取り込みます：
+   - **Local path**: 管理ディレクトリへコピー取り込みします（v2.1 は自動で v3.0 へ無劣化変換。API の `mode="link"` は v3.0+ のみ従来通り利用可）。
+   - **ZIP upload**: ブラウザから LeRobot v2.1 / v3.0+ 形式の `.zip` を直接アップロード。
+   - **Hugging Face Hub**: リポジトリ ID（`owner/dataset`）または URL から直接取り込み。
    - 原盤ファイルは一切変更されず、編集結果は PostgreSQL に分離保存されます。
 4. **再生・編集（キュレーション）**: 同期カメラ再生、`observation.state` / `action` 波形のクリック＆ドラッグシーク、Trim（`I` / `O`）、Split（`S`）、Merge、タスク文言編集、論理削除、Undo / Redo を利用できます。
 5. **エクスポート**: キュレーション済みの結果を、学習にそのまま使える再採番済み LeRobot v3.0+ ZIP として出力します。

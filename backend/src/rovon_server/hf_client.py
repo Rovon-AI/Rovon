@@ -23,7 +23,7 @@ from huggingface_hub.errors import (
 )
 
 from .hf_crypto import sanitize_hf_error
-from .import_validation import SUPPORTED_VERSION_PREFIX, check_cancelled
+from .import_validation import check_cancelled, is_supported_codebase_version
 from .scanner import INFO_REL_PATH
 
 HF_HUB_BASE_URL = "https://huggingface.co"
@@ -105,7 +105,7 @@ def _translate_hf_error(exc: Exception, repo_id: str, token: str | None) -> HfCl
         return HfClientError(f"Requested revision was not found on '{repo_id}'.")
     if isinstance(exc, EntryNotFoundError):
         return HfClientError(
-            f"'{repo_id}' does not contain 'meta/info.json'. Make sure it is a LeRobot v3.0+ dataset."
+            f"'{repo_id}' does not contain 'meta/info.json'. Make sure it is a LeRobot v2.1 / v3.0+ dataset."
         )
     if isinstance(exc, HFValidationError):
         return HfClientError(sanitize_hf_error(str(exc), token))
@@ -129,14 +129,14 @@ def _translate_hf_error(exc: Exception, repo_id: str, token: str | None) -> HfCl
     return HfClientError(f"Hugging Face Hub request failed: {sanitize_hf_error(str(exc), token)}")
 
 
-def _assert_v3_codebase_version(info: dict[str, Any], repo_id: str) -> None:
+def _assert_supported_codebase_version(info: dict[str, Any], repo_id: str) -> None:
     version = str(info.get("codebase_version", "")).strip()
-    if not version.startswith(SUPPORTED_VERSION_PREFIX):
+    if not is_supported_codebase_version(version):
         detected = version or "unknown"
         raise HfValidationInputError(
             f"Dataset '{repo_id}' uses LeRobot codebase_version '{detected}', which is not supported. "
-            "Rovon currently supports LeRobot v3.0+ datasets only. "
-            "If this repository provides a v3.0 branch or tag, specify it in the Revision field."
+            "Rovon currently supports LeRobot v2.1 and v3.0+ datasets only. "
+            "If this repository provides a v2.1 or v3.0 branch or tag, specify it in the Revision field."
         )
 
 
@@ -145,7 +145,7 @@ def preflight_check_hf_dataset(
     revision: str | None = None,
     token: str | None = None,
 ) -> dict[str, Any]:
-    """Download only ``meta/info.json`` to verify access and LeRobot v3.0+ compatibility before bulk transfer."""
+    """Download only ``meta/info.json`` to verify access and LeRobot v2.1 / v3.0+ compatibility before bulk transfer."""
     temp_dir = Path(tempfile.mkdtemp(prefix="rovon_hf_preflight_"))
     try:
         info_path = hf_hub_download(
@@ -159,7 +159,7 @@ def preflight_check_hf_dataset(
         raw = json.loads(Path(info_path).read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise HfValidationInputError(f"'{repo_id}' meta/info.json must be a JSON object.")
-        _assert_v3_codebase_version(raw, repo_id)
+        _assert_supported_codebase_version(raw, repo_id)
         return raw
     except HfValidationInputError:
         raise

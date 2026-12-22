@@ -105,7 +105,7 @@ class HfClientTests(unittest.TestCase):
             with self.assertRaises(HfValidationInputError, msg=f"Should reject {bad_rev!r}"):
                 validate_hf_revision(bad_rev)
 
-    def test_preflight_accepts_v3_and_rejects_v2(self) -> None:
+    def test_preflight_accepts_v3_and_v21_and_rejects_v20(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             info_file = Path(tmp) / "info.json"
             info_file.write_text(json.dumps({"codebase_version": "v3.0", "fps": 30}), encoding="utf-8")
@@ -115,10 +115,15 @@ class HfClientTests(unittest.TestCase):
 
             info_file.write_text(json.dumps({"codebase_version": "v2.1", "fps": 30}), encoding="utf-8")
             with patch("rovon_server.hf_client.hf_hub_download", return_value=str(info_file)):
+                info_v21 = preflight_check_hf_dataset("org/v21-ds", revision="v2.1")
+                self.assertEqual(info_v21["codebase_version"], "v2.1")
+
+            info_file.write_text(json.dumps({"codebase_version": "v2.0", "fps": 30}), encoding="utf-8")
+            with patch("rovon_server.hf_client.hf_hub_download", return_value=str(info_file)):
                 with self.assertRaises(HfValidationInputError) as ctx:
-                    preflight_check_hf_dataset("org/v2-ds")
-                self.assertIn("v2.1", str(ctx.exception))
-                self.assertIn("LeRobot v3.0+", str(ctx.exception))
+                    preflight_check_hf_dataset("org/v20-ds")
+                self.assertIn("v2.0", str(ctx.exception))
+                self.assertIn("LeRobot v2.1 and v3.0+", str(ctx.exception))
 
     def test_build_dataset_card_markdown(self) -> None:
         card = build_dataset_card_markdown(

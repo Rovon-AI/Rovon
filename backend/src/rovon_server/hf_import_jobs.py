@@ -25,12 +25,14 @@ from .import_validation import (
     check_cancelled,
     check_destination_available,
     create_import_staging_dir,
+    is_v21_version,
     rollback_destination,
     sanitize_dataset_name,
     validate_episodes_and_media,
     validate_info_json,
 )
-from .importer import StagedDatasetImport, index_staged_dataset_import
+from .importer import CONVERTED_SUBDIR_NAME, StagedDatasetImport, index_staged_dataset_import
+from .lerobot_v21_converter import convert_v21_to_v3
 from .models import HfImportJobStatus, ImportDatasetResult
 
 logger = logging.getLogger(__name__)
@@ -215,14 +217,28 @@ class HfImportJobManager:
             check_cancelled(cancel_event)
             self._update(job_id, stage="validating", progress_percent=80)
             info = validate_info_json(download_dir)
-            episode_rows = validate_episodes_and_media(
-                download_dir, info, cancel_event=cancel_event
-            )
+            original_version = str(info.get("codebase_version") or "v3.0")
+            if is_v21_version(original_version):
+                self._update(job_id, stage="converting", progress_percent=85)
+                converted_dir = staging_dir / CONVERTED_SUBDIR_NAME
+                info, episode_rows = convert_v21_to_v3(
+                    download_dir,
+                    converted_dir,
+                    info,
+                    move_files=True,
+                    cancel_event=cancel_event,
+                )
+                promote_dir = converted_dir
+            else:
+                episode_rows = validate_episodes_and_media(
+                    download_dir, info, cancel_event=cancel_event
+                )
+                promote_dir = download_dir
 
             final_id = str(uuid.uuid4())
             destination = check_destination_available(target_datasets_dir, final_id, team_id=team_id)
             check_cancelled(cancel_event)
-            atomic_promote_from_staging(download_dir, destination, final_id)
+            atomic_promote_from_staging(promote_dir, destination, final_id)
             promoted_destination = destination
 
             staged = StagedDatasetImport(
@@ -233,7 +249,7 @@ class HfImportJobManager:
                 info=info,
                 episode_rows=episode_rows,
                 hf_repo_id=repo_id,
-                hf_revision=revision or str(info.get("codebase_version") or "v3.0"),
+                hf_revision=revision or original_version,
             )
 
             self._update(job_id, stage="indexing", progress_percent=95)

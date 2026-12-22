@@ -32,6 +32,18 @@ from .export_types import (
 from .scanner import DEFAULT_DATA_PATH, INFO_REL_PATH, TASKS_REL_PATH
 
 
+def write_tasks_parquet(dst_root: Path, ordered_tasks: list[str]) -> Path:
+    """Write ``meta/tasks.parquet`` with contiguous ``0..T-1`` indices."""
+    tasks = ordered_tasks or ["(unlabeled task)"]
+    dst_tasks_path = dst_root / TASKS_REL_PATH
+    dst_tasks_path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {"task_index": list(range(len(tasks)))},
+        index=pd.Index(tasks, name="task"),
+    ).to_parquet(dst_tasks_path)
+    return dst_tasks_path
+
+
 def write_curated_tasks_parquet(
     dst_root: Path,
     curated_rows: list[ExportEpisode],
@@ -49,13 +61,48 @@ def write_curated_tasks_parquet(
         ordered_tasks = ["(unlabeled task)"]
         task_to_idx[ordered_tasks[0]] = 0
 
-    dst_tasks_path = dst_root / TASKS_REL_PATH
-    dst_tasks_path.parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(
-        {"task_index": list(range(len(ordered_tasks)))},
-        index=pd.Index(ordered_tasks, name="task"),
-    ).to_parquet(dst_tasks_path)
+    write_tasks_parquet(dst_root, ordered_tasks)
     return task_to_idx
+
+
+def build_v3_episode_schema(video_keys: list[str]) -> pa.Schema:
+    """Build the canonical Arrow schema for LeRobot v3.0 ``meta/episodes/*/*.parquet``."""
+    schema_fields: list[pa.Field] = [
+        pa.field("episode_index", pa.int64()),
+        pa.field("tasks", pa.list_(pa.string())),
+        pa.field("length", pa.int64()),
+        pa.field("data/chunk_index", pa.int64()),
+        pa.field("data/file_index", pa.int64()),
+        pa.field("dataset_from_index", pa.int64()),
+        pa.field("dataset_to_index", pa.int64()),
+        pa.field("meta/episodes/chunk_index", pa.int64()),
+        pa.field("meta/episodes/file_index", pa.int64()),
+    ]
+    for vid_key in video_keys:
+        for suffix, arrow_t in (
+            ("chunk_index", pa.int64()),
+            ("file_index", pa.int64()),
+            ("from_timestamp", pa.float64()),
+            ("to_timestamp", pa.float64()),
+        ):
+            schema_fields.append(pa.field(f"videos/{vid_key}/{suffix}", arrow_t))
+    return pa.schema(schema_fields)
+
+
+def pool_running_stats(
+    current: tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None,
+    addition: tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+) -> tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Merge ``(count, min, max, mean, m2)`` using Chan's parallel variance formula."""
+    add_count, add_min, add_max, add_mean, add_m2 = addition
+    if current is None:
+        return add_count, add_min, add_max, add_mean, add_m2
+    cur_count, cur_min, cur_max, cur_mean, cur_m2 = current
+    new_total = cur_count + add_count
+    delta = add_mean - cur_mean
+    new_mean = cur_mean + delta * (add_count / new_total)
+    new_m2 = cur_m2 + add_m2 + (delta ** 2) * (cur_count * add_count / new_total)
+    return new_total, np.minimum(cur_min, add_min), np.maximum(cur_max, add_max), new_mean, new_m2
 
 
 def write_curated_subtasks_parquet(
@@ -254,11 +301,7 @@ def compute_dataset_stats(
     )
     stats_out: dict[str, Any] = {}
     for key in numeric_keys:
-        total_count = 0
-        agg_mean: np.ndarray | None = None
-        agg_m2: np.ndarray | None = None
-        agg_min: np.ndarray | None = None
-        agg_max: np.ndarray | None = None
+        running: tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None
 
         for c_idx, f_idx in unique_files:
             pq_path = dst_root / data_template.format(chunk_index=c_idx, file_index=f_idx)
@@ -281,26 +324,12 @@ def compute_dataset_stats(
                 batch_max = arr.max(axis=0)
                 batch_mean = arr.mean(axis=0)
                 batch_m2 = ((arr - batch_mean) ** 2).sum(axis=0)
+                running = pool_running_stats(
+                    running, (batch_count, batch_min, batch_max, batch_mean, batch_m2)
+                )
 
-                if total_count == 0:
-                    total_count = batch_count
-                    agg_mean = batch_mean
-                    agg_m2 = batch_m2
-                    agg_min = batch_min
-                    agg_max = batch_max
-                else:
-                    assert agg_mean is not None and agg_m2 is not None
-                    assert agg_min is not None and agg_max is not None
-                    new_total = total_count + batch_count
-                    delta = batch_mean - agg_mean
-                    agg_mean = agg_mean + delta * (batch_count / new_total)
-                    agg_m2 = agg_m2 + batch_m2 + (delta ** 2) * (total_count * batch_count / new_total)
-                    agg_min = np.minimum(agg_min, batch_min)
-                    agg_max = np.maximum(agg_max, batch_max)
-                    total_count = new_total
-
-        if total_count > 0 and agg_mean is not None and agg_m2 is not None:
-            assert agg_min is not None and agg_max is not None
+        if running is not None:
+            total_count, agg_min, agg_max, agg_mean, agg_m2 = running
             std_arr = np.sqrt(np.maximum(0.0, agg_m2 / total_count))
             stats_out[key] = {
                 "min": agg_min.tolist(),
@@ -344,26 +373,8 @@ def write_reindexed_metadata(
         k for k, ft in features.items() if isinstance(ft, dict) and ft.get("dtype") == "video"
     ]
 
-    schema_fields: list[pa.Field] = [
-        pa.field("episode_index", pa.int64()),
-        pa.field("tasks", pa.list_(pa.string())),
-        pa.field("length", pa.int64()),
-        pa.field("data/chunk_index", pa.int64()),
-        pa.field("data/file_index", pa.int64()),
-        pa.field("dataset_from_index", pa.int64()),
-        pa.field("dataset_to_index", pa.int64()),
-        pa.field("meta/episodes/chunk_index", pa.int64()),
-        pa.field("meta/episodes/file_index", pa.int64()),
-    ]
-    for vid_key in video_keys:
-        for suffix, arrow_t in (
-            ("chunk_index", pa.int64()),
-            ("file_index", pa.int64()),
-            ("from_timestamp", pa.float64()),
-            ("to_timestamp", pa.float64()),
-        ):
-            schema_fields.append(pa.field(f"videos/{vid_key}/{suffix}", arrow_t))
-    ep_schema = pa.schema(schema_fields)
+    ep_schema = build_v3_episode_schema(video_keys)
+    schema_fields = list(ep_schema)
 
     for shard in shards:
         columns: dict[str, list[Any]] = {field.name: [] for field in schema_fields}

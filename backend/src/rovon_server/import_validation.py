@@ -20,6 +20,7 @@ from .database import get_datasets_dir
 from .scanner import DEFAULT_DATA_PATH, DEFAULT_VIDEO_PATH, EPISODES_REL_DIR, INFO_REL_PATH
 
 SUPPORTED_VERSION_PREFIX = "v3"
+SUPPORTED_V21_VERSION = "v2.1"
 MACOS_METADATA_DIR = "__MACOSX"
 STAGING_DIR_PREFIX = ".staging_"
 UPLOAD_STREAM_CHUNK_BYTES = 1_048_576  # 1 MiB streaming buffer onto destination volume
@@ -147,8 +148,25 @@ def sanitize_dataset_name(raw_name: str) -> str:
     return cleaned
 
 
+def is_v3_version(version: str) -> bool:
+    """Return True if ``codebase_version`` belongs to LeRobot v3.x+."""
+    cleaned = version.strip()
+    return cleaned.startswith(SUPPORTED_VERSION_PREFIX)
+
+
+def is_v21_version(version: str) -> bool:
+    """Return True if ``codebase_version`` is LeRobot v2.1."""
+    cleaned = version.strip()
+    return cleaned == SUPPORTED_V21_VERSION or cleaned.startswith(f"{SUPPORTED_V21_VERSION}.")
+
+
+def is_supported_codebase_version(version: str) -> bool:
+    """Return True for supported LeRobot codebase versions (v2.1 and v3.0+)."""
+    return is_v3_version(version) or is_v21_version(version)
+
+
 def validate_info_json(dataset_root: Path) -> dict[str, Any]:
-    """Parse and validate ``meta/info.json`` for LeRobot v3.0+ compatibility."""
+    """Parse and validate ``meta/info.json`` for LeRobot v2.1 or v3.0+ compatibility."""
     info_path = dataset_root / INFO_REL_PATH
     if not info_path.is_file():
         raise ImportValidationError("Missing required file: meta/info.json.")
@@ -164,18 +182,32 @@ def validate_info_json(dataset_root: Path) -> dict[str, Any]:
     if missing:
         raise ImportValidationError(f"meta/info.json missing required keys: {', '.join(missing)}")
 
-    version = str(info.get("codebase_version", ""))
-    if not version.startswith(SUPPORTED_VERSION_PREFIX):
+    version = str(info.get("codebase_version", "")).strip()
+    if not is_supported_codebase_version(version):
         raise ImportValidationError(
-            f"Unsupported codebase_version '{version}'; expected LeRobot v3.0+."
+            f"Unsupported codebase_version '{version}'; expected LeRobot v2.1 or v3.0+."
         )
 
     fps = info.get("fps")
     if not isinstance(fps, (int, float)) or fps <= 0:
         raise ImportValidationError(f"meta/info.json has invalid fps: {fps!r}")
 
-    if not isinstance(info.get("features"), dict) or not info["features"]:
+    features = info.get("features")
+    if not isinstance(features, dict) or not features:
         raise ImportValidationError("meta/info.json 'features' must be a non-empty object.")
+
+    if is_v21_version(version):
+        has_video = any(
+            isinstance(ft, dict) and ft.get("dtype") == "video" for ft in features.values()
+        )
+        has_image = any(
+            isinstance(ft, dict) and ft.get("dtype") == "image" for ft in features.values()
+        )
+        if has_image and not has_video:
+            raise ImportValidationError(
+                "Embedded image-only LeRobot v2.1 datasets (dtype='image' without MP4 videos) "
+                "are not supported. Only video-based datasets (dtype='video') are supported."
+            )
     return info
 
 

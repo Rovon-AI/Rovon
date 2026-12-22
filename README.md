@@ -85,9 +85,9 @@ Open **`http://localhost:8000`** in your browser. Database tables and migrations
 
 ### Preparing Your Dataset
 
-- **Standard path (bring your own data)**: Place an existing **LeRobot v3.0+** dataset directory under `./data/datasets/` (in Docker Compose, `./data/datasets` is mounted to `/app/data/datasets`), or upload a `.zip` archive from the Web UI.
+- **Standard path (bring your own data)**: Place an existing **LeRobot v3.0+** dataset directory under `./data/datasets/` (in Docker Compose, `./data/datasets` is mounted to `/app/data/datasets`), or upload a **LeRobot v2.1 / v3.0+** `.zip` archive from the Web UI (video-based v2.1 datasets are losslessly auto-converted to v3.0 format on import without re-encoding).
 - **No robot data handy? Try the demo datasets**: Download [`rovon_arm_demo.zip`](https://github.com/Rovon-AI/rovon/releases/download/v0.2.0-beta.1/rovon_arm_demo.zip) (1.8 MB, 5 episodes, 2 cameras) or [`rovon_mobile_demo.zip`](https://github.com/Rovon-AI/rovon/releases/download/v0.2.0-beta.1/rovon_mobile_demo.zip) (3.1 MB, 5 episodes, 3 cameras) from the GitHub Release, then import it via **Import Dataset → ZIP upload** in the Web UI. No `uv` or generator script needed — this works with the Docker Compose setup as-is. *(Original 2D animations synchronized to `observation.state` / `action`, for a first look at playback and collaborative editing. Rovon itself is built for your team's real LeRobot v3.0+ datasets.)*
-- **Hugging Face Hub import & export**: Import LeRobot v3.0+ datasets directly from Hugging Face Hub (with optional revision) and push curated datasets back to HF Hub (Public/Private, direct push with `codebase_version` tagging, or Pull Request creation). Configure a personal HF access token under **Settings → Integrations** (encrypted at rest) or set `HF_TOKEN`.
+- **Hugging Face Hub import & export**: Import **LeRobot v2.1 / v3.0+** datasets directly from Hugging Face Hub (with optional revision; v2.1 is auto-converted to v3.0 on import) and push curated datasets back to HF Hub in v3.0 format (Public/Private, direct push with `codebase_version` tagging, or Pull Request creation). Configure a personal HF access token under **Settings → Integrations** (encrypted at rest) or set `HF_TOKEN`.
 - **Optional demo dataset generator (`uv` only)**: If you have `uv` installed on the host, you can also run `uv run --project backend python scripts/generate_dummy_dataset.py` to generate the same two demo datasets (`rovon_arm_demo/` and `rovon_mobile_demo/`) under `./data/datasets/`.
 
 <details>
@@ -126,9 +126,10 @@ Open **`http://localhost:8000`** in your browser. Database tables and migrations
    - *Password*: 5–20 ASCII alphanumeric characters (`[A-Za-z0-9]{5,20}`).
    - *First account permissions*: There is no automatic global superuser. To assign an owner to the built-in shared `Default` team, set `ROVON_INITIAL_OWNER_USERNAME=<username>` in `.env`.
 2. **Choose or create a team**: Use your `Personal` workspace for solo curation, or open **Teams** to create a shared team and add collaborators by username (`editor` or `admin` can edit; `viewer` is read-only).
-3. **Import a LeRobot v3.0+ dataset**: Click **Import Dataset** and choose either:
-   - **Local path**: e.g., `/app/data/datasets/<your_dataset>` in Docker Compose (or the local path when running via `pip`).
-   - **ZIP upload**: upload a zipped LeRobot v3.0+ dataset directly from your browser.
+3. **Import a LeRobot v2.1 / v3.0+ dataset**: Click **Import Dataset** and choose either:
+   - **Local path**: copies the local folder into Rovon's managed storage (v2.1 datasets are losslessly auto-converted to v3.0; `mode="link"` remains available via API for v3.0+ datasets only).
+   - **ZIP upload**: upload a zipped LeRobot v2.1 / v3.0+ dataset directly from your browser.
+   - **Hugging Face Hub**: import directly from an HF dataset repository (`owner/dataset` or full URL).
    - Original files are never modified; edits are stored separately in PostgreSQL.
 4. **Inspect and curate**: Play back synchronized camera feeds, drag on `observation.state` / `action` waveforms to seek, Trim (`I` / `O`), Split (`S`), Merge episodes, edit task instructions, soft-delete, or Undo / Redo.
 5. **Export**: Export your curated dataset as a re-indexed, training-ready LeRobot v3.0+ ZIP archive.
