@@ -1,5 +1,4 @@
 import { Loader2, Terminal } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useLocale } from "@/lib/i18n";
 
@@ -13,7 +12,7 @@ export function DevModeCard({ isBusy, isDevLoggingIn, onDevLogin }: DevModeCardP
   const { messages } = useLocale();
 
   return (
-    <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-800/80 dark:bg-amber-950/40">
+    <div className="rounded-md border border-amber-200/80 bg-amber-50/50 p-4 dark:border-amber-900/60 dark:bg-amber-950/30">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Terminal className="h-4 w-4 text-amber-700 dark:text-amber-400" />
@@ -21,12 +20,9 @@ export function DevModeCard({ isBusy, isDevLoggingIn, onDevLogin }: DevModeCardP
             {messages.auth.devModeTitle}
           </span>
         </div>
-        <Badge
-          variant="outline"
-          className="border-amber-300 bg-amber-100 text-xs font-semibold text-amber-800 dark:border-amber-700 dark:bg-amber-950/80 dark:text-amber-300"
-        >
+        <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
           {messages.auth.devModeBadge}
-        </Badge>
+        </span>
       </div>
       <p className="mt-1.5 text-xs leading-relaxed text-amber-800 dark:text-amber-300/90">
         {messages.auth.devModeDescription}

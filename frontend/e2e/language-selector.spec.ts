@@ -4,10 +4,20 @@ import { installMockRovonApi } from "./helpers/mockRovonApi";
 test("switches language via globe popover on /login and Language & Region in /settings without topbar toggle", async ({
   page,
 }) => {
-  await installMockRovonApi(page, { initialUser: null });
+  await installMockRovonApi(page, { initialUser: null, initialLocale: null });
 
-  // 1) Pre-auth /login: globe popover switches from JA to EN.
+  // 1) Pre-auth /login: defaults to EN; globe popover switches to JA and back to EN.
   await page.goto("/login");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  const enGlobeTrigger = page.getByRole("button", { name: "Language" });
+  await expect(enGlobeTrigger).toContainText("EN");
+  await enGlobeTrigger.click();
+
+  const jaPopoverOption = page.getByRole("button", { name: "日本語" });
+  await expect(jaPopoverOption).toBeVisible();
+  await jaPopoverOption.click();
+
+  await expect(page.locator("html")).toHaveAttribute("lang", "ja");
   const globeTrigger = page.getByRole("button", { name: "言語 / Language" });
   await expect(globeTrigger).toContainText("JA");
   await globeTrigger.click();

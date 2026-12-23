@@ -65,7 +65,7 @@ export function TeamDangerZoneCard({
   return (
     <section className="overflow-hidden rounded border border-rose-300 bg-white dark:border-rose-900/80 dark:bg-neutral-900">
       <div className="border-b border-rose-200 bg-rose-50 px-6 py-3.5 dark:border-rose-900/80 dark:bg-rose-950/50">
-        <h2 className="text-xs font-bold tracking-wider text-rose-900 uppercase dark:text-rose-300">
+        <h2 className="text-xs font-semibold text-rose-800 dark:text-rose-300">
           Danger Zone
         </h2>
       </div>

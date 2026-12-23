@@ -186,8 +186,8 @@ function HeaderBarInner({
 
         {!canEdit && (
           <Badge
-            variant="outline"
-            className="hidden h-5 rounded border-amber-200 bg-amber-50 px-1.5 text-xs font-medium text-amber-800 sm:inline-flex dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200"
+            variant="secondary"
+            className="hidden bg-amber-500/10 text-amber-800 sm:inline-flex dark:bg-amber-500/15 dark:text-amber-300"
           >
             {messages.team.readOnlyBadge}
           </Badge>
@@ -196,16 +196,16 @@ function HeaderBarInner({
         {selectedEpisodeIndex !== null && (
           <>
             <span className="hidden text-neutral-300 md:inline dark:text-neutral-700">/</span>
-            <span className="hidden font-mono text-xs tabular-nums text-neutral-500 md:inline dark:text-neutral-400">
+            <span className="hidden text-xs tabular-nums text-neutral-500 md:inline dark:text-neutral-400">
               Episode #{selectedEpisodeIndex}
             </span>
-            <span className="hidden shrink-0 font-mono text-xs tabular-nums text-neutral-500 sm:inline md:hidden dark:text-neutral-400">
+            <span className="hidden shrink-0 text-xs tabular-nums text-neutral-500 sm:inline md:hidden dark:text-neutral-400">
               #{selectedEpisodeIndex}
             </span>
             {selectedEpisodeDeleted && (
               <Badge
-                variant="outline"
-                className="hidden h-5 rounded border-neutral-300 bg-neutral-100 px-1.5 text-xs text-neutral-600 sm:inline-flex dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
+                variant="secondary"
+                className="hidden text-neutral-600 sm:inline-flex dark:text-neutral-300"
               >
                 Deleted
               </Badge>

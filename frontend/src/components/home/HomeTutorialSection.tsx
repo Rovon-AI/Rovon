@@ -49,7 +49,7 @@ export function HomeTutorialSection({
           <div key={item.step} className="flex flex-col justify-between p-4">
             <div>
               <h3 className="flex items-baseline gap-2 text-sm font-semibold text-neutral-950 dark:text-neutral-100">
-                <span className="font-mono text-xs font-semibold text-[#0a4c95] tabular-nums dark:text-blue-400">
+                <span className="text-xs font-semibold text-[#0a4c95] tabular-nums dark:text-blue-400">
                   {item.step}
                 </span>
                 <span>{item.title}</span>

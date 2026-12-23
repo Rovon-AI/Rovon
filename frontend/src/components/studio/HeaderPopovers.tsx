@@ -38,7 +38,7 @@ export function ShortcutsPopover() {
             size="icon"
             title="Keyboard shortcuts"
             aria-label="Keyboard shortcuts"
-            className="h-7 w-7 rounded-md border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+            className="h-7 w-7 rounded border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
           />
         }
       >
@@ -46,11 +46,11 @@ export function ShortcutsPopover() {
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="w-[min(92vw,18rem)] rounded-lg border border-zinc-200 bg-white p-3 shadow-md dark:border-neutral-800 dark:bg-neutral-900"
+        className="w-[min(92vw,18rem)] rounded-md border border-neutral-200 bg-white p-3 shadow-md dark:border-neutral-800 dark:bg-neutral-900"
       >
-        <PopoverHeader className="border-b border-zinc-100 pb-2 dark:border-neutral-800">
-          <PopoverTitle className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-neutral-400">
-            Keyboard Shortcuts
+        <PopoverHeader className="border-b border-neutral-100 pb-2 dark:border-neutral-800">
+          <PopoverTitle className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+            Keyboard shortcuts
           </PopoverTitle>
         </PopoverHeader>
         <div className="space-y-1.5 pt-2">
@@ -59,8 +59,8 @@ export function ShortcutsPopover() {
               key={item.keys}
               className="flex items-center justify-between gap-3 text-xs"
             >
-              <span className="text-zinc-600 dark:text-neutral-300">{item.action}</span>
-              <kbd className="shrink-0 rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
+              <span className="text-neutral-600 dark:text-neutral-300">{item.action}</span>
+              <kbd className="shrink-0 rounded-sm bg-neutral-100 px-1.5 py-0.5 font-mono text-[11px] text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
                 {item.keys}
               </kbd>
             </div>
@@ -110,11 +110,11 @@ export function StudioSettingsPopover({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="w-[min(92vw,18rem)] rounded-lg border border-zinc-200 bg-white p-3 shadow-md dark:border-neutral-800 dark:bg-neutral-900"
+        className="w-[min(92vw,18rem)] rounded-md border border-neutral-200 bg-white p-3 shadow-md dark:border-neutral-800 dark:bg-neutral-900"
       >
-        <PopoverHeader className="border-b border-zinc-100 pb-2 dark:border-neutral-800">
-          <PopoverTitle className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-neutral-400">
-            Studio Settings
+        <PopoverHeader className="border-b border-neutral-100 pb-2 dark:border-neutral-800">
+          <PopoverTitle className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+            Studio settings
           </PopoverTitle>
         </PopoverHeader>
 
@@ -198,10 +198,10 @@ export function StudioAccountPopover({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="w-[min(92vw,16rem)] rounded-lg border border-zinc-200 bg-white p-3 shadow-md dark:border-neutral-800 dark:bg-neutral-900"
+        className="w-[min(92vw,16rem)] rounded-md border border-neutral-200 bg-white p-3 shadow-md dark:border-neutral-800 dark:bg-neutral-900"
       >
-        <PopoverHeader className="border-b border-zinc-100 pb-2 dark:border-neutral-800">
-          <PopoverTitle className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-neutral-400">
+        <PopoverHeader className="border-b border-neutral-100 pb-2 dark:border-neutral-800">
+          <PopoverTitle className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
             {messages.account.menuTitle}
           </PopoverTitle>
         </PopoverHeader>
@@ -216,21 +216,18 @@ export function StudioAccountPopover({
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
-                <p className="truncate text-xs font-semibold text-zinc-900 dark:text-neutral-50">
+                <p className="truncate text-xs font-semibold text-neutral-900 dark:text-neutral-50">
                   {authSession.user.display_name}
                 </p>
                 {authSession.auth_mode === "dev" ? (
                   <Badge
-                    variant="outline"
-                    className="shrink-0 rounded-md border-amber-300 bg-amber-50 text-[10px] font-semibold text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200"
+                    variant="secondary"
+                    className="shrink-0 bg-amber-500/10 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
                   >
                     {messages.account.devModeBadge}
                   </Badge>
                 ) : (
-                  <Badge
-                    variant="outline"
-                    className="shrink-0 rounded-md border-zinc-200 bg-zinc-50 text-[10px] text-zinc-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
-                  >
+                  <Badge variant="secondary" className="shrink-0">
                     {authSession.user.role}
                   </Badge>
                 )}

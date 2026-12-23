@@ -225,7 +225,7 @@ export default function SettingsPage() {
                 <div className="space-y-0.5">{generalItems.map(renderNavItem)}</div>
 
                 <div className="border-t border-neutral-200 pt-4 dark:border-neutral-800">
-                  <div className="mb-1.5 px-3 text-[11px] font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+                  <div className="mb-1.5 px-3 text-xs font-medium text-neutral-500 dark:text-neutral-400">
                     {s.groupAccess}
                   </div>
                   <div className="space-y-0.5">{accessItems.map(renderNavItem)}</div>
