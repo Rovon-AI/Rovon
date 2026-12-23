@@ -1,6 +1,11 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 async function registerUser(page: Page, username: string, password: string): Promise<void> {
+  await page.addInitScript(() => {
+    if (window.localStorage.getItem("rovon.locale.v1") === null) {
+      window.localStorage.setItem("rovon.locale.v1", "ja");
+    }
+  });
   await page.goto("/login");
   await page.getByRole("button", { name: "アカウント作成はこちら" }).click();
   await page.locator("#rovon-reg-username").fill(username);

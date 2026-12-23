@@ -4,7 +4,7 @@ import { installMockRovonApi } from "./helpers/mockRovonApi";
 test("switches language via globe popover on /login and Language & Region in /settings without topbar toggle", async ({
   page,
 }) => {
-  await installMockRovonApi(page, { initialUser: null });
+  await installMockRovonApi(page, { initialUser: null, initialLocale: null });
 
   // 1) Pre-auth /login: defaults to EN; globe popover switches to JA and back to EN.
   await page.goto("/login");
