@@ -9,19 +9,25 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
 import { ImportDatasetModal } from "@/components/ImportDatasetModal";
-import { HomeQuickAccessGrid } from "@/components/home/HomeQuickAccessGrid";
+import { HomeRecentEditsList } from "@/components/home/HomeRecentEditsList";
 import { HomeTutorialSection } from "@/components/home/HomeTutorialSection";
 import { Button } from "@/components/ui/button";
-import { fetchDatasets } from "@/lib/api";
+import { IS_DEMO_MODE } from "@/demo/isDemoMode";
+import { fetchDatasets, fetchTeamRecentEdits, isAbortError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import {
   getRecentDatasetIdsForTeam,
   recordRecentDataset,
   useHomeTutorialVisibility,
 } from "@/lib/workspacePreferences";
-import type { DatasetSummary, ImportDatasetResult } from "@/types/rovon";
+import type {
+  DatasetSummary,
+  ImportDatasetResult,
+  RecentEpisodeEditItem,
+} from "@/types/rovon";
 
 const MAX_HOME_RECENT_DATASETS = 3;
+const MAX_HOME_RECENT_EDITS = 5;
 
 export default function HomePage() {
   const navigate = useNavigate();
@@ -32,8 +38,12 @@ export default function HomePage() {
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string>("");
+  const [recentEdits, setRecentEdits] = useState<RecentEpisodeEditItem[]>([]);
+  const [isLoadingEdits, setIsLoadingEdits] = useState<boolean>(false);
+  const [recentEditsError, setRecentEditsError] = useState<string>("");
   const [importModalOpen, setImportModalOpen] = useState<boolean>(false);
   const [recentIds, setRecentIds] = useState<string[]>([]);
+  const demoMode = IS_DEMO_MODE;
 
   const canImport = activeTeam ? activeTeam.my_permissions.can_import : false;
   const userId = authSession?.user.id ?? "";
@@ -59,6 +69,35 @@ export default function HomePage() {
   useEffect(() => {
     void loadTeamDatasets(selectedTeamId);
   }, [loadTeamDatasets, selectedTeamId]);
+
+  useEffect(() => {
+    if (demoMode || !selectedTeamId) {
+      setRecentEdits([]);
+      setRecentEditsError("");
+      setIsLoadingEdits(false);
+      return;
+    }
+    const controller = new AbortController();
+    setIsLoadingEdits(true);
+    setRecentEditsError("");
+    fetchTeamRecentEdits(selectedTeamId, MAX_HOME_RECENT_EDITS, controller.signal)
+      .then((res) => {
+        setRecentEdits(res.items);
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted || isAbortError(err)) {
+          return;
+        }
+        setRecentEdits([]);
+        setRecentEditsError(messages.homePage.recentEditsError);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoadingEdits(false);
+        }
+      });
+    return () => controller.abort();
+  }, [demoMode, messages.homePage.recentEditsError, selectedTeamId]);
 
   useEffect(() => {
     if (!userId || !selectedTeamId) {
@@ -207,7 +246,7 @@ export default function HomePage() {
               <h2 className="text-base font-semibold tracking-tight text-neutral-950 dark:text-neutral-50">
                 {hp.recentDatasetsHeading}
               </h2>
-              <span className="font-mono text-xs font-medium text-neutral-500 tabular-nums dark:text-neutral-400">
+              <span className="text-xs font-medium text-neutral-500 tabular-nums dark:text-neutral-400">
                 {quickOpenDatasets.length}/{Math.min(datasets.length, MAX_HOME_RECENT_DATASETS)}
               </span>
             </div>
@@ -258,25 +297,25 @@ export default function HomePage() {
                   >
                     <div className="w-full">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                        <span className="text-xs text-neutral-500 tabular-nums dark:text-neutral-400">
                           {ds.codebase_version}
                         </span>
                         {isVisited && (
-                          <span className="rounded bg-[#0a4c95]/10 px-1.5 py-0.5 text-xs font-medium text-[#0a4c95] dark:bg-blue-950/60 dark:text-blue-300">
+                          <span className="text-xs font-medium text-[#0a4c95] dark:text-blue-400">
                             {hp.recentBadge}
                           </span>
                         )}
                       </div>
 
-                      <div className="mt-2 truncate text-[15px] font-semibold tracking-tight text-neutral-950 group-hover:text-[#0a4c95] dark:text-neutral-50 dark:group-hover:text-blue-400">
+                      <div className="mt-2.5 truncate text-base font-semibold tracking-tight text-neutral-950 group-hover:text-[#0a4c95] dark:text-neutral-50 dark:group-hover:text-blue-400">
                         {displayName}
                       </div>
-                      <div className="mt-0.5 truncate font-mono text-xs text-neutral-500 dark:text-neutral-400">
+                      <div className="mt-0.5 truncate text-xs text-neutral-500 dark:text-neutral-400">
                         {ds.robot_type || hp.unspecifiedRobot}
                       </div>
                     </div>
 
-                    <div className="mt-4 flex w-full items-baseline justify-between border-t border-neutral-200 pt-2.5 font-mono text-xs tabular-nums dark:border-neutral-800">
+                    <div className="mt-5 flex w-full items-baseline justify-between border-t border-neutral-200 pt-2.5 text-xs tabular-nums dark:border-neutral-800">
                       <div className="flex items-baseline gap-3">
                         <span>
                           <strong className="font-semibold text-neutral-950 dark:text-neutral-100">
@@ -301,14 +340,13 @@ export default function HomePage() {
           )}
         </section>
 
-        <HomeQuickAccessGrid
-          datasetCount={datasets.length}
-          canImport={canImport}
-          selectedTeamId={selectedTeamId}
-          activeTeam={activeTeam}
-          teamHref={teamHref}
-          onOpenImport={() => setImportModalOpen(true)}
-        />
+        {!demoMode && (
+          <HomeRecentEditsList
+            items={recentEdits}
+            isLoading={isLoadingEdits}
+            errorMessage={recentEditsError}
+          />
+        )}
 
         {showTutorial && (
           <HomeTutorialSection

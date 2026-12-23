@@ -53,6 +53,41 @@ export async function handleTeamAndStorageRoutes(
     return true;
   }
 
+  const teamRecentEditsMatch = /^\/api\/teams\/([^/]+)\/recent-edits$/.exec(pathname);
+  if (teamRecentEditsMatch && method === "GET") {
+    const teamId = decodeURIComponent(teamRecentEditsMatch[1]);
+    const record = state.teams.find((t) => t.id === teamId);
+    if (!record) {
+      await fulfillJson(route, { detail: "Team not found." }, 404);
+      return true;
+    }
+    const limitParam = Number(ctx.url.searchParams.get("limit") ?? "5");
+    const safeLimit = Number.isFinite(limitParam) ? Math.max(1, Math.min(20, Math.round(limitParam))) : 5;
+    const items = state.datasets
+      .filter((d) => d.team_id === teamId)
+      .flatMap((ds) => {
+        const epState = state.episodeStateByDataset.get(ds.id);
+        if (!epState) return [];
+        return epState.episodes
+          .filter((ep) => Boolean(ep.updated_by_user && ep.updated_at))
+          .map((ep) => ({
+            episode_id: ep.id,
+            dataset_id: ds.id,
+            dataset_name: ds.name || ds.id,
+            episode_index: ep.episode_index,
+            is_trimmed: ep.is_trimmed,
+            is_merged: ep.is_merged,
+            is_deleted: ep.is_deleted,
+            updated_at: ep.updated_at!,
+            updated_by_user: ep.updated_by_user!,
+          }));
+      })
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+      .slice(0, safeLimit);
+    await fulfillJson(route, { team_id: teamId, items });
+    return true;
+  }
+
   const teamDetailMatch = /^\/api\/teams\/([^/]+)$/.exec(pathname);
   if (teamDetailMatch && method === "GET") {
     const teamId = decodeURIComponent(teamDetailMatch[1]);

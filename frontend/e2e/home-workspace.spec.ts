@@ -10,6 +10,8 @@ test("dismisses tutorial, restores it from account menu, and launches a recent d
 
   const tutorialHeading = page.getByRole("heading", { name: "はじめての Rovon ガイド" });
   await expect(tutorialHeading).toBeVisible();
+  await expect(page.getByRole("heading", { name: "クイックアクセス" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "最近の編集" })).toBeVisible();
 
   // Dismiss tutorial permanently and verify persistence across reload.
   await page.getByRole("button", { name: "二度と表示しない" }).click();

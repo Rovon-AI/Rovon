@@ -746,3 +746,20 @@ export interface TeamActivityResponse {
   has_more: boolean;
   next_cursor?: string | null;
 }
+
+export interface RecentEpisodeEditItem {
+  episode_id: string;
+  dataset_id: string;
+  dataset_name: string;
+  episode_index: number;
+  is_trimmed: boolean;
+  is_merged: boolean;
+  is_deleted: boolean;
+  updated_at: string;
+  updated_by_user: EpisodeEditorSummary;
+}
+
+export interface TeamRecentEditsResponse {
+  team_id: string;
+  items: RecentEpisodeEditItem[];
+}

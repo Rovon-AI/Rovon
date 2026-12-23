@@ -27,6 +27,7 @@ const EPISODE_PAGE_SIZE = 200;
 
 interface UseStudioBootstrapParams {
   initialDatasetId: string;
+  initialEpisodeId?: string;
   currentUserId: string;
   selectedDatasetId: string;
   debouncedSearchQuery: string;
@@ -74,6 +75,7 @@ interface UseStudioBootstrapParams {
 
 export function useStudioBootstrap({
   initialDatasetId,
+  initialEpisodeId,
   currentUserId,
   selectedDatasetId,
   debouncedSearchQuery,
@@ -230,6 +232,7 @@ export function useStudioBootstrap({
       },
       includeDeletedFlag: boolean,
       cacheVersion: number,
+      preferredEpisodeId?: string,
     ) => {
       setTeams(bootstrap.teams);
       const nextTeamId = bootstrap.selected_team_id ?? "";
@@ -253,7 +256,7 @@ export function useStudioBootstrap({
       if (chosenId && bootstrap.initial_page) {
         skipNextPageFetchKeyRef.current = `${chosenId}|${includeDeletedFlag}|${debouncedSearchQuery}|${cacheVersion}`;
         setSelectedDatasetId(chosenId);
-        applyPagePayload(bootstrap.initial_page, { cacheVersion });
+        applyPagePayload(bootstrap.initial_page, { cacheVersion, preferredEpisodeId });
       } else {
         setSelectedDatasetId(chosenId);
         selectedEpisodeIdRef.current = "";
@@ -394,7 +397,7 @@ export function useStudioBootstrap({
           setIsLoadingDataset(false);
           return;
         }
-        applyBootstrapPayload(bootstrap, initialIncludeDeleted, 0);
+        applyBootstrapPayload(bootstrap, initialIncludeDeleted, 0, initialEpisodeId);
         if (bootstrap.selected_team_id && bootstrap.selected_dataset_id) {
           recordRecentDataset(
             currentUserId,

@@ -71,6 +71,7 @@ const TELEMETRY_WARM_DELAY_MS = 120;
 
 export interface CurationStudioProps {
   initialDatasetId: string;
+  initialEpisodeId?: string;
   authSession: AuthSession;
   isLoggingOut: boolean;
   logoutError?: string;
@@ -79,6 +80,7 @@ export interface CurationStudioProps {
 
 export function CurationStudio({
   initialDatasetId,
+  initialEpisodeId,
   authSession,
   isLoggingOut,
   logoutError,
@@ -311,6 +313,7 @@ export function CurationStudio({
   const { loadTeamWorkspace, handleLoadMoreEpisodes, silentlySyncDatasetWindow, refreshAfterConflict } =
     useStudioBootstrap({
       initialDatasetId,
+      initialEpisodeId,
       currentUserId: authSession.user.id,
       selectedDatasetId,
       debouncedSearchQuery,
