@@ -104,40 +104,40 @@ export function OverviewTab({
       />
 
       <section>
-        <h3 className="mb-1.5 text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+        <h3 className="mb-1.5 text-xs font-medium text-neutral-500 dark:text-neutral-400">
           Task
         </h3>
-        <div className="rounded border border-neutral-200 bg-neutral-50 p-3 text-[13px] leading-relaxed text-neutral-800 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-200">
+        <div className="rounded-sm bg-neutral-50 p-3 text-[13px] leading-relaxed text-neutral-800 dark:bg-neutral-900 dark:text-neutral-200">
           {liveTaskSummary}
         </div>
       </section>
 
       <section>
-        <h3 className="mb-2 text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+        <h3 className="mb-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
           Metadata
         </h3>
-        <div className="grid grid-cols-2 gap-3 rounded border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-950">
+        <div className="grid grid-cols-2 gap-3 border-t border-neutral-200 pt-3 dark:border-neutral-800">
           <div>
             <div className="text-xs text-neutral-500 dark:text-neutral-400">Robot</div>
-            <div className="mt-0.5 font-mono text-xs font-medium text-neutral-900 dark:text-neutral-100">
+            <div className="mt-0.5 text-xs font-medium text-neutral-900 dark:text-neutral-100">
               {episode.robot_type ?? "unknown"}
             </div>
           </div>
           <div>
             <div className="text-xs text-neutral-500 dark:text-neutral-400">FPS</div>
-            <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-neutral-900 dark:text-neutral-100">
+            <div className="mt-0.5 text-xs font-medium tabular-nums text-neutral-900 dark:text-neutral-100">
               {episode.fps} Hz
             </div>
           </div>
           <div>
             <div className="text-xs text-neutral-500 dark:text-neutral-400">Frames</div>
-            <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-neutral-900 dark:text-neutral-100">
+            <div className="mt-0.5 text-xs font-medium tabular-nums text-neutral-900 dark:text-neutral-100">
               {liveLength}
             </div>
           </div>
           <div>
             <div className="text-xs text-neutral-500 dark:text-neutral-400">Duration</div>
-            <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-neutral-900 dark:text-neutral-100">
+            <div className="mt-0.5 text-xs font-medium tabular-nums text-neutral-900 dark:text-neutral-100">
               {liveDurationS.toFixed(2)}s
             </div>
           </div>
@@ -156,18 +156,18 @@ export function OverviewTab({
                   <span className="truncate text-xs font-medium text-neutral-900 dark:text-neutral-100">
                     {updatedByUser.display_name}
                   </span>
-                  <span className="truncate font-mono text-xs text-neutral-500 dark:text-neutral-400">
+                  <span className="truncate text-xs text-neutral-500 dark:text-neutral-400">
                     @{updatedByUser.username}
                   </span>
                 </div>
                 {updatedAtLabel && (
-                  <span className="shrink-0 font-mono text-xs tabular-nums text-neutral-500 dark:text-neutral-400">
+                  <span className="shrink-0 text-xs tabular-nums text-neutral-500 dark:text-neutral-400">
                     {updatedAtLabel}
                   </span>
                 )}
               </div>
             ) : (
-              <div className="mt-0.5 font-mono text-xs text-neutral-500 dark:text-neutral-400">
+              <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
                 {c.updatedByNone}
               </div>
             )}
@@ -176,19 +176,19 @@ export function OverviewTab({
       </section>
 
       <section>
-        <h3 className="mb-2 text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+        <h3 className="mb-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
           Cameras
         </h3>
-        <div className="divide-y divide-neutral-200 rounded border border-neutral-200 bg-white px-3 py-1 dark:divide-neutral-800 dark:border-neutral-800 dark:bg-neutral-950">
+        <div className="divide-y divide-neutral-200 border-t border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
           {episode.cameras.map((cam) => (
             <div
               key={cam.camera_key}
-              className="flex items-center justify-between gap-2 py-1.5 text-xs"
+              className="flex items-center justify-between gap-2 py-2 text-xs"
             >
-              <span title={cam.camera_key} className="truncate text-neutral-700 dark:text-neutral-200">
+              <span title={cam.camera_key} className="truncate text-neutral-800 dark:text-neutral-200">
                 {cam.label || cam.camera_key}
               </span>
-              <span className="shrink-0 font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
+              <span className="shrink-0 tabular-nums text-neutral-500 dark:text-neutral-400">
                 {cam.width && cam.height ? `${cam.width}×${cam.height}` : "—"}
               </span>
             </div>
@@ -198,7 +198,7 @@ export function OverviewTab({
 
       {(episode.state_info || episode.action_info) && (
         <section>
-          <h3 className="mb-2 text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+          <h3 className="mb-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
             State &amp; Action
           </h3>
           <div className="space-y-2">

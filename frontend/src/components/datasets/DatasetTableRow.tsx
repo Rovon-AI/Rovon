@@ -73,7 +73,7 @@ export function DatasetTableRow({
           <span className="text-sm font-semibold text-neutral-950 group-hover:text-[#0a4c95] dark:text-neutral-100 dark:group-hover:text-blue-400">
             {displayName}
           </span>
-          <span className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-xs font-medium text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400">
+          <span className="text-xs text-neutral-500 tabular-nums dark:text-neutral-400">
             {ds.codebase_version}
           </span>
           {ds.hf_repo_id && (
@@ -81,10 +81,10 @@ export function DatasetTableRow({
           )}
         </div>
       </td>
-      <td className="px-4 py-3.5 font-mono text-[13px] text-neutral-700 dark:text-neutral-300">
+      <td className="px-4 py-3.5 text-[13px] text-neutral-700 dark:text-neutral-300">
         {ds.robot_type || "—"}
       </td>
-      <td className="px-4 py-3.5 text-right font-mono text-sm font-semibold text-neutral-950 tabular-nums dark:text-neutral-100">
+      <td className="px-4 py-3.5 text-right text-sm font-semibold text-neutral-950 tabular-nums dark:text-neutral-100">
         <span>{ds.active_episodes.toLocaleString()}</span>
         {ds.deleted_episodes > 0 && (
           <span className="ml-1.5 text-xs font-normal text-neutral-500 dark:text-neutral-400">
@@ -92,35 +92,35 @@ export function DatasetTableRow({
           </span>
         )}
       </td>
-      <td className="px-4 py-3.5 text-right font-mono text-[13px] text-neutral-800 tabular-nums dark:text-neutral-300">
+      <td className="px-4 py-3.5 text-right text-[13px] text-neutral-800 tabular-nums dark:text-neutral-300">
         {ds.total_frames.toLocaleString()}
       </td>
-      <td className="px-4 py-3.5 text-right font-mono text-[13px] text-neutral-800 tabular-nums dark:text-neutral-300">
+      <td className="px-4 py-3.5 text-right text-[13px] text-neutral-800 tabular-nums dark:text-neutral-300">
         {ds.fps}
       </td>
       <td className="hidden px-4 py-3.5 lg:table-cell">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-600 dark:text-neutral-400">
           {ds.cameras.length === 0 ? (
-            <span className="text-xs text-neutral-400 dark:text-neutral-500">—</span>
+            <span className="text-neutral-400 dark:text-neutral-500">—</span>
           ) : (
             ds.cameras.slice(0, 3).map((cam) => (
               <span
                 key={cam.key}
-                className="inline-flex items-center gap-1 rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-xs text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300"
+                className="inline-flex items-center gap-1"
               >
-                <Camera className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500" strokeWidth={1.75} />
+                <Camera className="h-3 w-3 text-neutral-400 dark:text-neutral-500" strokeWidth={1.75} />
                 <span>{cam.label}</span>
               </span>
             ))
           )}
           {ds.cameras.length > 3 && (
-            <span className="font-mono text-xs text-neutral-500 tabular-nums dark:text-neutral-400">
+            <span className="text-neutral-500 tabular-nums dark:text-neutral-400">
               +{ds.cameras.length - 3}
             </span>
           )}
         </div>
       </td>
-      <td className="hidden px-4 py-3.5 font-mono text-[13px] text-neutral-600 tabular-nums xl:table-cell dark:text-neutral-400">
+      <td className="hidden px-4 py-3.5 text-[13px] text-neutral-600 tabular-nums xl:table-cell dark:text-neutral-400">
         {formatShortTimestamp(ds.updated_at)}
       </td>
       <td className="hidden px-4 py-3.5 md:table-cell">
@@ -180,7 +180,7 @@ export function DatasetTableRow({
                     size="icon"
                     disabled={isDeleting}
                     aria-label={messages.team.deleteDatasetButton}
-                    className="h-7 w-7 rounded-md text-zinc-400 hover:bg-rose-50 hover:text-rose-600 dark:text-neutral-500 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                    className="h-7 w-7 rounded-md text-neutral-400 hover:bg-rose-50 hover:text-rose-600 dark:text-neutral-500 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
                   />
                 }
               >

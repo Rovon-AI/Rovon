@@ -138,7 +138,7 @@ export function TeamActivityTab({ teamId }: TeamActivityTabProps) {
       {/* Audit log table */}
       <div className="overflow-x-auto rounded border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
         <table className="w-full border-collapse text-left text-sm">
-          <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold tracking-wider text-neutral-600 uppercase dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
+          <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-medium text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
             <tr>
               <th className="w-48 px-5 py-3">{a.colTimestamp}</th>
               <th className="px-4 py-3">{a.colActor}</th>

@@ -6,7 +6,6 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { clampNumber } from "@/lib/clipPlayback";
@@ -229,12 +228,10 @@ export function EditTab({
             <span className="flex items-center gap-2">
               <span>Trim</span>
               {baseTrimmed && (
-                <Badge
-                  variant="outline"
-                  className="border-blue-200 bg-blue-50 px-1.5 py-0 text-[11px] text-[#0a4c95] dark:border-blue-800/80 dark:bg-blue-950/60 dark:text-blue-300"
-                >
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0a4c95] dark:text-blue-400">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#0a4c95] dark:bg-blue-400" aria-hidden="true" />
                   Trimmed
-                </Badge>
+                </span>
               )}
             </span>
           </AccordionTrigger>

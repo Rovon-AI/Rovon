@@ -25,7 +25,7 @@ export function SettingsLanguageSection() {
 
       {/* Currently selected language pinned at the top */}
       <section className="space-y-2">
-        <div className="text-xs font-semibold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+        <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
           {t.currentLabel}
         </div>
         <div
@@ -44,7 +44,7 @@ export function SettingsLanguageSection() {
 
       {/* Full list of supported languages */}
       <section className="space-y-2 pt-2">
-        <div className="text-xs font-semibold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+        <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
           {t.listLabel}
         </div>
         <div className="divide-y divide-neutral-200 rounded border border-neutral-200 bg-white dark:divide-neutral-800 dark:border-neutral-800 dark:bg-neutral-900">

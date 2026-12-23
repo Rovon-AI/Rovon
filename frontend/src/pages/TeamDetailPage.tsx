@@ -120,32 +120,26 @@ export default function TeamDetailPage() {
                 {team.name}
               </h1>
               {team.is_personal && (
-                <Badge
-                  variant="outline"
-                  className="rounded border-neutral-300 bg-neutral-50 px-2 py-0.5 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"
-                >
+                <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                   {t.personalTag}
-                </Badge>
+                </span>
               )}
               {team.is_default && (
-                <Badge
-                  variant="outline"
-                  className="rounded border-neutral-300 bg-neutral-50 px-2 py-0.5 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"
-                >
+                <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                   {t.defaultTag}
-                </Badge>
+                </span>
               )}
               <Badge
-                variant="outline"
-                className="rounded border-blue-200 bg-blue-50 px-2 py-0.5 font-mono text-xs font-semibold text-[#0a4c95] dark:border-blue-800/80 dark:bg-blue-950/60 dark:text-blue-300"
+                variant="secondary"
+                className="bg-blue-500/10 text-[#0a4c95] capitalize dark:bg-blue-500/15 dark:text-blue-300"
               >
                 {team.my_role}
               </Badge>
             </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-4 font-mono text-xs font-medium text-neutral-600 tabular-nums dark:text-neutral-400">
+            <div className="mt-1.5 flex flex-wrap items-center gap-4 text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
               <span>{members.length} members</span>
               <span>{datasets.length} datasets</span>
-              <span className="truncate text-neutral-500 dark:text-neutral-500">{team.id}</span>
+              <span className="truncate font-mono text-neutral-400 dark:text-neutral-500">{team.id}</span>
             </div>
           </div>
         </div>

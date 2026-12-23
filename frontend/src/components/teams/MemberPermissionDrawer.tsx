@@ -215,7 +215,7 @@ export function MemberPermissionDrawer({
           )}
 
           <div className="space-y-2.5">
-            <div className="text-xs font-semibold tracking-wide text-zinc-500 uppercase dark:text-neutral-400">
+            <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
               {t.customPermissionsLabel}
             </div>
             <div className="divide-y divide-neutral-200 rounded border border-neutral-200 bg-white dark:divide-neutral-800 dark:border-neutral-800 dark:bg-neutral-950">

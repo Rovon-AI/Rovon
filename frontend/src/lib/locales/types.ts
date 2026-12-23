@@ -748,7 +748,6 @@ export interface AppMessages {
   };
   demo: {
     badge: string;
-    bannerText: string;
     licensesLink: string;
     exportJson: string;
     importJson: string;

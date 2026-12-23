@@ -75,7 +75,7 @@ export function StorageVolumeCard({ summary }: { summary: StorageSummaryResponse
 
       <div className="mt-4 grid grid-cols-1 gap-4 border-t border-neutral-200 pt-4 sm:grid-cols-2 lg:grid-cols-4 dark:border-neutral-800">
         <div>
-          <div className="text-xs font-semibold text-neutral-500 uppercase dark:text-neutral-400">
+          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
             {st.freeSpace}
           </div>
           <div className="mt-1 font-mono text-lg font-bold text-neutral-950 tabular-nums dark:text-neutral-100">
@@ -84,7 +84,7 @@ export function StorageVolumeCard({ summary }: { summary: StorageSummaryResponse
         </div>
 
         <div>
-          <div className="text-xs font-semibold text-neutral-500 uppercase dark:text-neutral-400">
+          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
             {st.managedDatasets}
           </div>
           <div className="mt-1 font-mono text-lg font-bold text-neutral-950 tabular-nums dark:text-neutral-100">
@@ -106,7 +106,7 @@ export function StorageVolumeCard({ summary }: { summary: StorageSummaryResponse
         </div>
 
         <div>
-          <div className="text-xs font-semibold text-neutral-500 uppercase dark:text-neutral-400">
+          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
             {st.spriteCache}
           </div>
           <div className="mt-1 font-mono text-lg font-bold text-neutral-950 tabular-nums dark:text-neutral-100">
@@ -120,7 +120,7 @@ export function StorageVolumeCard({ summary }: { summary: StorageSummaryResponse
         </div>
 
         <div>
-          <div className="text-xs font-semibold text-neutral-500 uppercase dark:text-neutral-400">
+          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
             {st.telemetryCache}
           </div>
           <div className="mt-1 font-mono text-lg font-bold text-neutral-950 tabular-nums dark:text-neutral-100">

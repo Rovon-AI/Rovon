@@ -1,4 +1,4 @@
-import { Download, FileJson, RotateCcw, Upload } from "lucide-react";
+import { Download, RotateCcw, Upload } from "lucide-react";
 import { useRef, useState, type ChangeEvent } from "react";
 import { useLocale } from "@/lib/i18n";
 
@@ -61,19 +61,17 @@ export function DemoModeBanner() {
     <div
       role="status"
       aria-live="polite"
-      className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 bg-amber-50/90 px-3 py-1 text-[11px] text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-100"
+      className="flex h-8 shrink-0 items-center justify-between gap-3 border-b border-neutral-200 bg-neutral-50/80 px-3 text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400"
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-200/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-amber-900 dark:bg-amber-900/70 dark:text-amber-100">
-          <FileJson className="h-3 w-3" strokeWidth={1.75} />
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="shrink-0 font-medium text-neutral-900 dark:text-neutral-100">
           {messages.demo.badge}
         </span>
-        <span className="truncate">{messages.demo.bannerText}</span>
         <a
           href="/ATTRIBUTION.md"
           target="_blank"
           rel="noopener noreferrer"
-          className="shrink-0 underline decoration-amber-600/60 underline-offset-2 hover:text-amber-800 dark:hover:text-amber-50"
+          className="shrink-0 text-neutral-500 underline-offset-2 transition-colors hover:text-neutral-900 hover:underline dark:text-neutral-400 dark:hover:text-neutral-100"
         >
           {messages.demo.licensesLink}
         </a>
@@ -81,8 +79,8 @@ export function DemoModeBanner() {
           <span
             className={
               isError
-                ? "shrink-0 font-medium text-red-700 dark:text-red-300"
-                : "shrink-0 font-medium text-emerald-700 dark:text-emerald-300"
+                ? "truncate font-medium text-rose-600 dark:text-rose-400"
+                : "truncate font-medium text-emerald-700 dark:text-emerald-400"
             }
           >
             {statusMessage}
@@ -90,7 +88,7 @@ export function DemoModeBanner() {
         ) : null}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1">
         <input
           ref={fileInputRef}
           type="file"
@@ -101,7 +99,7 @@ export function DemoModeBanner() {
         <button
           type="button"
           onClick={handleExport}
-          className="inline-flex items-center gap-1 rounded border border-amber-300 bg-white/80 px-1.5 py-0.5 font-medium text-amber-950 transition hover:bg-white dark:border-amber-800 dark:bg-amber-950/80 dark:text-amber-100 dark:hover:bg-amber-900/70"
+          className="inline-flex h-6 items-center gap-1 rounded-sm px-2 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-200/70 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
         >
           <Download className="h-3 w-3" strokeWidth={1.75} />
           <span>{messages.demo.exportJson}</span>
@@ -109,7 +107,7 @@ export function DemoModeBanner() {
         <button
           type="button"
           onClick={handleImportClick}
-          className="inline-flex items-center gap-1 rounded border border-amber-300 bg-white/80 px-1.5 py-0.5 font-medium text-amber-950 transition hover:bg-white dark:border-amber-800 dark:bg-amber-950/80 dark:text-amber-100 dark:hover:bg-amber-900/70"
+          className="inline-flex h-6 items-center gap-1 rounded-sm px-2 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-200/70 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
         >
           <Upload className="h-3 w-3" strokeWidth={1.75} />
           <span>{messages.demo.importJson}</span>
@@ -117,7 +115,7 @@ export function DemoModeBanner() {
         <button
           type="button"
           onClick={handleReset}
-          className="inline-flex items-center gap-1 rounded border border-amber-300 bg-white/80 px-1.5 py-0.5 font-medium text-amber-950 transition hover:bg-white dark:border-amber-800 dark:bg-amber-950/80 dark:text-amber-100 dark:hover:bg-amber-900/70"
+          className="inline-flex h-6 items-center gap-1 rounded-sm px-2 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-200/70 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
         >
           <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
           <span>{messages.demo.reset}</span>

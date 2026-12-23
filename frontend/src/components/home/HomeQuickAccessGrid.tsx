@@ -39,7 +39,7 @@ export function HomeQuickAccessGrid({
               <Database className="h-4 w-4 text-[#0a4c95] dark:text-blue-400" strokeWidth={1.75} />
               <span>{messages.nav.datasets}</span>
             </span>
-            <span className="font-mono text-sm font-semibold text-neutral-700 tabular-nums dark:text-neutral-200">
+            <span className="text-sm font-semibold text-neutral-700 tabular-nums dark:text-neutral-200">
               {datasetCount}
             </span>
           </div>
@@ -60,7 +60,7 @@ export function HomeQuickAccessGrid({
               <span>{messages.home.importButton}</span>
             </span>
             {!canImport && (
-              <span className="rounded border border-neutral-300 bg-neutral-100 px-1.5 py-0.5 text-xs font-medium text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
+              <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                 {messages.team.readOnlyBadge}
               </span>
             )}
@@ -80,7 +80,7 @@ export function HomeQuickAccessGrid({
               <span>{messages.nav.team}</span>
             </span>
             {activeTeam && (
-              <span className="font-mono text-sm font-semibold text-neutral-700 tabular-nums dark:text-neutral-200">
+              <span className="text-sm font-semibold text-neutral-700 tabular-nums dark:text-neutral-200">
                 {activeTeam.member_count}
               </span>
             )}

@@ -111,7 +111,7 @@ export function ConflictResolutionDialog({
 
           <div className="overflow-hidden rounded border border-zinc-200 dark:border-neutral-800">
             <table className="w-full border-collapse text-left text-xs">
-              <thead className="border-b border-zinc-200 bg-zinc-50 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
+              <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-medium text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
                 <tr>
                   <th className="w-24 px-3 py-2">{c.conflictColField}</th>
                   <th className="px-3 py-2">{c.conflictColMine}</th>

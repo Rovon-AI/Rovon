@@ -2,7 +2,6 @@ import { memo, useState } from "react";
 import { UserAvatar } from "@/components/UserAvatar";
 import { EpisodeDeleteButton } from "@/components/studio/EpisodeDeleteButton";
 import { EpisodeThumbnailPreview } from "@/components/studio/EpisodeThumbnailPreview";
-import { Badge } from "@/components/ui/badge";
 import { useLocale } from "@/lib/i18n";
 import type { EpisodeSummary, PresenceParticipant } from "@/types/rovon";
 
@@ -103,37 +102,30 @@ function EpisodeRowInner({
         className="flex h-full min-w-0 flex-1 cursor-pointer select-none flex-col justify-center py-2 pl-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0a4c95] dark:focus-visible:ring-blue-500"
       >
         <span className="flex items-center justify-between gap-1.5">
-          <span className="flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden">
+          <span className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden">
             <span
-              className={`shrink-0 font-mono text-xs font-semibold tabular-nums ${
+              className={`shrink-0 text-xs font-semibold tabular-nums ${
                 episode.is_deleted ? "line-through" : ""
               }`}
             >
               {formatEpisodeNumber(episode.episode_index)}
             </span>
             {episode.is_merged && (
-              <Badge
-                variant="outline"
-                className="shrink-0 border-amber-200 bg-amber-50 px-1 py-0 text-[11px] text-amber-700 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-300"
-              >
+              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 dark:bg-amber-400" aria-hidden="true" />
                 Merged ×{episode.clip_count}
-              </Badge>
+              </span>
             )}
             {episode.is_trimmed && (
-              <Badge
-                variant="outline"
-                className="shrink-0 border-blue-200 bg-blue-50 px-1 py-0 text-[11px] text-[#0a4c95] dark:border-blue-800/80 dark:bg-blue-950/60 dark:text-blue-300"
-              >
+              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#0a4c95] dark:text-blue-400">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#0a4c95] dark:bg-blue-400" aria-hidden="true" />
                 Trimmed
-              </Badge>
+              </span>
             )}
             {episode.is_deleted && (
-              <Badge
-                variant="outline"
-                className="shrink-0 border-neutral-300 bg-white px-1 py-0 text-[11px] text-neutral-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400"
-              >
+              <span className="shrink-0 text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
                 Deleted
-              </Badge>
+              </span>
             )}
           </span>
           <span className="flex shrink-0 items-center gap-1">
@@ -168,7 +160,7 @@ function EpisodeRowInner({
               </span>
             )}
             <span
-              className={`shrink-0 font-mono text-xs tabular-nums ${
+              className={`shrink-0 text-xs tabular-nums ${
                 isSelected
                   ? "text-[#0a4c95] dark:text-blue-300"
                   : "text-neutral-500 dark:text-neutral-400"
