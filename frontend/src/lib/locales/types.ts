@@ -710,6 +710,12 @@ export interface AppMessages {
     exportZipRunningButton: string;
     exportHfRepoIdLabel: string;
     exportHfRepoIdPlaceholder: string;
+    exportHfRepoModeLabel: string;
+    exportHfExistingRepo: string;
+    exportHfNewRepo: string;
+    exportHfOverwriteTitle: string;
+    exportHfOverwriteDescription: string;
+    exportHfOverwriteConfirm: string;
     exportHfVisibilityLabel: string;
     exportHfPrivate: string;
     exportHfPrivateHint: string;

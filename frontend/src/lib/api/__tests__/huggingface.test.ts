@@ -228,4 +228,67 @@ describe("huggingface API client", () => {
     const done = await promise;
     expect(done.hf_pr_url).toBe("https://huggingface.co/datasets/org/curated/discussions/1");
   });
+
+  it("cancels in-flight HF export job on AbortSignal abort", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            job_id: "exp-hf-cancel",
+            dataset_id: "ds-1",
+            target: "huggingface",
+            status: "queued",
+            stage: "queued",
+            progress_percent: 0,
+            processed_episodes: 0,
+            total_episodes: 2,
+            total_shards: 0,
+            download_url: null,
+            hf_repo_id: "org/curated",
+            error: null,
+            created_at: "",
+            updated_at: "",
+          },
+          202,
+        ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          job_id: "exp-hf-cancel",
+          dataset_id: "ds-1",
+          target: "huggingface",
+          status: "cancelled",
+          stage: "cancelled",
+          progress_percent: 0,
+          processed_episodes: 0,
+          total_episodes: 2,
+          total_shards: 0,
+          download_url: null,
+          hf_repo_id: "org/curated",
+          error: null,
+          created_at: "",
+          updated_at: "",
+        }),
+      );
+
+    const controller = new AbortController();
+    const promise = exportDatasetToHf(
+      "ds-1",
+      {
+        repo_id: "org/curated",
+        private: true,
+        create_pr: false,
+      },
+      { signal: controller.signal },
+    );
+
+    await vi.advanceTimersByTimeAsync(100);
+    controller.abort();
+
+    await expect(promise).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toContain("/api/datasets/ds-1/export/jobs/exp-hf-cancel/cancel");
+  });
 });

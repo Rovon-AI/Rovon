@@ -17,7 +17,13 @@ from .authorization import (
 from .database import Dataset, User, get_db
 from .export_jobs import export_job_manager
 from .exporter import ExportNotFoundError, ExportValidationError
-from .hf_client import HfValidationInputError, validate_hf_repo_id, validate_hf_revision
+from .hf_client import (
+    HfClientError,
+    HfValidationInputError,
+    check_hf_dataset_repo_exists,
+    validate_hf_repo_id,
+    validate_hf_revision,
+)
 from .hf_crypto import HfTokenDecryptError
 from .hf_import_jobs import hf_import_job_manager
 from .hf_tokens import (
@@ -276,10 +282,37 @@ def post_start_hf_export_job(
             ),
         )
 
+    if payload.repo_mode == "new" and payload.create_pr:
+        raise HTTPException(
+            status_code=400,
+            detail="Pull requests cannot be created when creating a new repository.",
+        )
+
+    try:
+        repo_exists = check_hf_dataset_repo_exists(repo_id=repo_id, token=effective_token)
+    except HfClientError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if payload.repo_mode == "existing" and not repo_exists:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Dataset repository '{repo_id}' was not found on Hugging Face Hub.",
+        )
+    if payload.repo_mode == "new" and repo_exists and not payload.overwrite_existing:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "hf_repo_already_exists",
+                "message": f"Dataset repository '{repo_id}' already exists on Hugging Face Hub.",
+            },
+        )
+
     try:
         return export_job_manager.start_hf_job(
             dataset_id,
             repo_id=repo_id,
+            repo_mode=payload.repo_mode,
+            overwrite_existing=payload.overwrite_existing,
             private=payload.private,
             create_pr=payload.create_pr,
             commit_message=payload.commit_message,

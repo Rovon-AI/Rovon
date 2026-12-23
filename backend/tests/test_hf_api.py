@@ -152,6 +152,120 @@ class HfIntegrationApiTests(PostgreSQLTransactionTestCase):
         )
         self.assertEqual(status, 404)
 
+    def test_cancel_export_job_auth_and_success(self) -> None:
+        # Unauthenticated request returns 401
+        status, _, _ = self.request("POST", "/api/datasets/ds-any/export/jobs/job-1/cancel")
+        self.assertEqual(status, 401)
+
+        alice_id = self.authenticate_test_user("hfcan01")
+        personal_team = (
+            self.db.query(Team)
+            .filter(Team.owner_user_id == alice_id, Team.is_personal.is_(True))
+            .one()
+        )
+        self.db.add(
+            Dataset(
+                id="ds-cancel-api",
+                name="cancel_demo",
+                team_id=personal_team.id,
+                created_by=alice_id,
+                root_path="ds-cancel-api",
+                codebase_version="v3.0",
+                fps=30,
+                total_episodes=0,
+                total_frames=0,
+                total_tasks=0,
+                chunks_size=1000,
+                data_path_template="data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet",
+                cameras_json="[]",
+                updated_at="2026-12-21T00:00:00Z",
+            )
+        )
+        self.db.flush()
+
+        # Unknown job returns 404
+        status, _, _ = self.request("POST", "/api/datasets/ds-cancel-api/export/jobs/missing/cancel")
+        self.assertEqual(status, 404)
+
+        from rovon_server.models import ExportJobStatus
+
+        with patch("rovon_server.export_jobs.ExportJobManager.cancel_job") as mock_cancel:
+            mock_cancel.return_value = ExportJobStatus(
+                job_id="job-cancel-1",
+                dataset_id="ds-cancel-api",
+                target="huggingface",
+                status="cancelled",
+                stage="cancelled",
+                progress_percent=10,
+                created_at="2026-12-21T00:00:00Z",
+                updated_at="2026-12-21T00:00:01Z",
+            )
+            status, _, body = self.request(
+                "POST",
+                "/api/datasets/ds-cancel-api/export/jobs/job-cancel-1/cancel",
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["status"], "cancelled")
+
+    def test_hf_export_repo_mode_existence_checks(self) -> None:
+        alice_id = self.authenticate_test_user("hfmode01")
+        personal_team = (
+            self.db.query(Team)
+            .filter(Team.owner_user_id == alice_id, Team.is_personal.is_(True))
+            .one()
+        )
+        self.db.add(
+            Dataset(
+                id="ds-hf-mode",
+                name="mode_demo",
+                team_id=personal_team.id,
+                created_by=alice_id,
+                root_path="ds-hf-mode",
+                codebase_version="v3.0",
+                fps=30,
+                total_episodes=0,
+                total_frames=0,
+                total_tasks=0,
+                chunks_size=1000,
+                data_path_template="data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet",
+                cameras_json="[]",
+                updated_at="2026-12-21T00:00:00Z",
+            )
+        )
+        self.db.flush()
+
+        # Existing mode with missing remote repo returns 404
+        with patch("rovon_server.hf_router.check_hf_dataset_repo_exists", return_value=False):
+            status, _, _ = self.request(
+                "POST",
+                "/api/datasets/ds-hf-mode/export-hf/jobs",
+                json_body={
+                    "repo_id": "owner/missing",
+                    "repo_mode": "existing",
+                    "private": True,
+                    "create_pr": False,
+                    "token": "hf_test_token_12345",
+                },
+            )
+            self.assertEqual(status, 404)
+
+        # New mode with existing remote repo and overwrite_existing=False returns 409 code
+        with patch("rovon_server.hf_router.check_hf_dataset_repo_exists", return_value=True):
+            status, _, body = self.request(
+                "POST",
+                "/api/datasets/ds-hf-mode/export-hf/jobs",
+                json_body={
+                    "repo_id": "owner/existing",
+                    "repo_mode": "new",
+                    "overwrite_existing": False,
+                    "private": True,
+                    "create_pr": False,
+                    "token": "hf_test_token_12345",
+                },
+            )
+            self.assertEqual(status, 409)
+            self.assertEqual(json.loads(body)["detail"]["code"], "hf_repo_already_exists")
+
 
 if __name__ == "__main__":
     unittest.main()

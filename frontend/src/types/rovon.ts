@@ -427,7 +427,7 @@ export interface ExportJobStatus {
   job_id: string;
   dataset_id: string;
   target?: "zip" | "huggingface";
-  status: "queued" | "running" | "completed" | "failed";
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
   stage: string;
   progress_percent: number;
   processed_episodes: number;
@@ -477,8 +477,12 @@ export interface HfImportJobStatus {
   updated_at: string;
 }
 
+export type HfExportRepoMode = "existing" | "new";
+
 export interface HfExportJobCreateRequest {
   repo_id: string;
+  repo_mode?: HfExportRepoMode;
+  overwrite_existing?: boolean;
   private: boolean;
   create_pr: boolean;
   commit_message?: string;

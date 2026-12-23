@@ -7,7 +7,7 @@ import type {
   ImportDatasetResult,
 } from "@/types/rovon";
 import { jsonRequestInit, requestJson } from "./client";
-import { fetchExportJobStatus } from "./importExport";
+import { cancelExportJob, fetchExportJobStatus, sleepWithAbort } from "./importExport";
 
 const HF_JOB_POLL_INTERVAL_MS = 500;
 
@@ -51,24 +51,6 @@ export async function cancelHfImportJob(jobId: string): Promise<HfImportJobStatu
   );
 }
 
-function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException("Aborted", "AbortError"));
-      return;
-    }
-    const timer = globalThis.setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      globalThis.clearTimeout(timer);
-      reject(new DOMException("Aborted", "AbortError"));
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 export async function importDatasetFromHf(
   payload: HfImportJobCreateRequest,
   options?: {
@@ -108,10 +90,14 @@ export async function importDatasetFromHf(
 export async function startHfExportJob(
   datasetId: string,
   payload: HfExportJobCreateRequest,
+  signal?: AbortSignal,
 ): Promise<ExportJobStatus> {
   return requestJson<ExportJobStatus>(
     `/api/datasets/${encodeURIComponent(datasetId)}/export-hf/jobs`,
-    jsonRequestInit("POST", payload),
+    {
+      ...jsonRequestInit("POST", payload),
+      signal,
+    },
   );
 }
 
@@ -119,18 +105,35 @@ export async function exportDatasetToHf(
   datasetId: string,
   payload: HfExportJobCreateRequest,
   options?: {
+    signal?: AbortSignal;
     onProgress?: (job: ExportJobStatus) => void;
   },
 ): Promise<ExportJobStatus> {
-  let job = await startHfExportJob(datasetId, payload);
+  let job = await startHfExportJob(datasetId, payload, options?.signal);
   options?.onProgress?.(job);
 
+  if (options?.signal?.aborted) {
+    void cancelExportJob(datasetId, job.job_id).catch(() => {});
+    throw new DOMException("Export cancelled.", "AbortError");
+  }
+
   while (job.status === "queued" || job.status === "running") {
-    await sleepWithAbort(HF_JOB_POLL_INTERVAL_MS);
-    job = await fetchExportJobStatus(datasetId, job.job_id);
+    try {
+      await sleepWithAbort(HF_JOB_POLL_INTERVAL_MS, options?.signal);
+      job = await fetchExportJobStatus(datasetId, job.job_id, options?.signal);
+    } catch (err) {
+      if (options?.signal?.aborted) {
+        // Best-effort cancellation on backend so temporary export files and HF upload are aborted promptly.
+        void cancelExportJob(datasetId, job.job_id).catch(() => {});
+      }
+      throw err;
+    }
     options?.onProgress?.(job);
   }
 
+  if (job.status === "cancelled") {
+    throw new DOMException("Export cancelled.", "AbortError");
+  }
   if (job.status === "failed") {
     throw new Error(job.error || "Failed to push dataset to Hugging Face Hub.");
   }

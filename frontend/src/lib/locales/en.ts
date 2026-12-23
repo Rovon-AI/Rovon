@@ -753,6 +753,13 @@ export const EN_MESSAGES: AppMessages = {
     exportZipRunningButton: "Exporting ZIP...",
     exportHfRepoIdLabel: "Target Repository ID",
     exportHfRepoIdPlaceholder: "owner/my-curated-dataset",
+    exportHfRepoModeLabel: "Destination",
+    exportHfExistingRepo: "Existing repository",
+    exportHfNewRepo: "New repository",
+    exportHfOverwriteTitle: "Repository already exists",
+    exportHfOverwriteDescription:
+      "\"{repoId}\" already exists on Hugging Face Hub. Overwriting will delete the existing repository and recreate it as a new {visibility} repository.",
+    exportHfOverwriteConfirm: "Overwrite & Push",
     exportHfVisibilityLabel: "Repository visibility",
     exportHfPrivate: "Private",
     exportHfPrivateHint: "Only you and collaborators can access",

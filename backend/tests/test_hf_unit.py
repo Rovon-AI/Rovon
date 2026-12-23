@@ -175,7 +175,9 @@ class HfClientTests(unittest.TestCase):
                     on_before_tag=_mark_tagging,
                 )
 
-            mock_api.create_repo.assert_called_once()
+            # Existing mode must NOT call create_repo
+            mock_api.create_repo.assert_not_called()
+            mock_api.delete_repo.assert_not_called()
             _, upload_kwargs = mock_api.upload_folder.call_args
             self.assertEqual(upload_kwargs["delete_patterns"], HF_DELETE_PATTERNS_ON_PUSH)
             self.assertFalse(upload_kwargs["create_pr"])
@@ -196,6 +198,36 @@ class HfClientTests(unittest.TestCase):
             )
             self.assertEqual(result.commit_url, mock_commit.commit_url)
             self.assertIsNone(result.pr_url)
+
+            # New mode with overwrite_existing=True deletes and recreates repo
+            mock_api.reset_mock()
+            mock_api.create_repo.return_value = "https://huggingface.co/datasets/org/curated"
+            mock_api.upload_folder.return_value = mock_commit
+            with patch("rovon_server.hf_client.HfApi", return_value=mock_api):
+                push_dataset_directory_to_hf(
+                    dataset_dir=ds_dir,
+                    repo_id="org/curated",
+                    repo_mode="new",
+                    overwrite_existing=True,
+                    private=False,
+                    create_pr=False,
+                    commit_message="Recreate",
+                    codebase_version="v3.0",
+                    token="hf_writeToken12345",
+                )
+            mock_api.delete_repo.assert_called_once_with(
+                repo_id="org/curated",
+                repo_type="dataset",
+                token="hf_writeToken12345",
+                missing_ok=True,
+            )
+            mock_api.create_repo.assert_called_once_with(
+                repo_id="org/curated",
+                token="hf_writeToken12345",
+                private=False,
+                repo_type="dataset",
+                exist_ok=False,
+            )
 
             # PR mode must skip tagging main branch
             mock_api.reset_mock()
