@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -31,6 +31,10 @@ MAX_RETAINED_EXPORT_JOBS = 64
 
 class ExportJobNotReadyError(RuntimeError):
     """Raised when attempting to download an export job before completion."""
+
+
+class ExportCancelledError(RuntimeError):
+    """Raised when an export job is cancelled before completion."""
 
 
 @dataclass
@@ -56,6 +60,7 @@ class _ExportJobRecord:
     hf_commit_url: str | None = None
     hf_pr_url: str | None = None
     error: str | None = None
+    cancel_event: threading.Event = field(default_factory=threading.Event)
 
 
 def _compute_stage_progress(stage: str, processed: int, total: int) -> int:
@@ -127,7 +132,7 @@ class ExportJobManager:
         expired_ids = [
             jid
             for jid, rec in self._jobs.items()
-            if rec.status in ("completed", "failed")
+            if rec.status in ("completed", "failed", "cancelled")
             and (now_mono - rec.created_monotonic) > EXPORT_JOB_TTL_SECONDS
         ]
         for jid in expired_ids:
@@ -142,7 +147,7 @@ class ExportJobManager:
                     for jid, rec in sorted(
                         self._jobs.items(), key=lambda item: item[1].created_monotonic
                     )
-                    if rec.status in ("completed", "failed")
+                    if rec.status in ("completed", "failed", "cancelled")
                 ),
                 None,
             )
@@ -159,12 +164,20 @@ class ExportJobManager:
             rec = self._jobs.get(job_id)
             if rec is None:
                 return
+            if rec.cancel_event.is_set():
+                rec.status = "cancelled"
+                rec.stage = "cancelled"
+                rec.updated_at = datetime.now(UTC).isoformat()
+                return
             rec.status = "running"
             rec.stage = "writing_parquet"
             rec.progress_percent = 5
             rec.updated_at = datetime.now(UTC).isoformat()
+            cancel_event = rec.cancel_event
 
         def _on_progress(stage: str, processed: int, total: int, total_shards: int) -> None:
+            if cancel_event.is_set():
+                raise ExportCancelledError("Export job cancelled.")
             with self._lock:
                 rec_inner = self._jobs.get(job_id)
                 if rec_inner is None:
@@ -184,8 +197,12 @@ class ExportJobManager:
             )
             with self._lock:
                 rec_done = self._jobs.get(job_id)
-                if rec_done is None:
+                if rec_done is None or rec_done.cancel_event.is_set():
                     shutil.rmtree(temp_dir, ignore_errors=True)
+                    if rec_done is not None:
+                        rec_done.status = "cancelled"
+                        rec_done.stage = "cancelled"
+                        rec_done.updated_at = datetime.now(UTC).isoformat()
                     return
                 rec_done.status = "completed"
                 rec_done.stage = "completed"
@@ -195,6 +212,13 @@ class ExportJobManager:
                 rec_done.zip_path = zip_path
                 rec_done.download_filename = download_filename
                 rec_done.updated_at = datetime.now(UTC).isoformat()
+        except ExportCancelledError:
+            with self._lock:
+                rec_cancel = self._jobs.get(job_id)
+                if rec_cancel is not None:
+                    rec_cancel.status = "cancelled"
+                    rec_cancel.stage = "cancelled"
+                    rec_cancel.updated_at = datetime.now(UTC).isoformat()
         except Exception as exc:
             logger.exception("Async export job %s for dataset '%s' failed", job_id, dataset_id)
             with self._lock:
@@ -211,6 +235,8 @@ class ExportJobManager:
         dataset_id: str,
         *,
         repo_id: str,
+        repo_mode: str,
+        overwrite_existing: bool,
         private: bool,
         create_pr: bool,
         commit_message: str | None,
@@ -221,12 +247,20 @@ class ExportJobManager:
             rec = self._jobs.get(job_id)
             if rec is None:
                 return
+            if rec.cancel_event.is_set():
+                rec.status = "cancelled"
+                rec.stage = "cancelled"
+                rec.updated_at = datetime.now(UTC).isoformat()
+                return
             rec.status = "running"
             rec.stage = "writing_parquet"
             rec.progress_percent = 5
             rec.updated_at = datetime.now(UTC).isoformat()
+            cancel_event = rec.cancel_event
 
         def _on_progress(stage: str, processed: int, total: int, total_shards: int) -> None:
+            if cancel_event.is_set():
+                raise ExportCancelledError("Export job cancelled.")
             with self._lock:
                 rec_inner = self._jobs.get(job_id)
                 if rec_inner is None:
@@ -262,6 +296,8 @@ class ExportJobManager:
             push_result = push_dataset_directory_to_hf(
                 dataset_dir=built.dataset_dir,
                 repo_id=repo_id,
+                repo_mode=repo_mode,
+                overwrite_existing=overwrite_existing,
                 private=private,
                 create_pr=create_pr,
                 commit_message=commit_message,
@@ -271,6 +307,9 @@ class ExportJobManager:
                     "tagging_hf", built.total_episodes, built.total_episodes, built.num_shards
                 ),
             )
+
+            if cancel_event.is_set():
+                raise ExportCancelledError("Export job cancelled.")
 
             if not create_pr:
                 try:
@@ -297,6 +336,13 @@ class ExportJobManager:
                     rec_done.hf_commit_url = push_result.commit_url
                     rec_done.hf_pr_url = push_result.pr_url
                     rec_done.updated_at = datetime.now(UTC).isoformat()
+        except ExportCancelledError:
+            with self._lock:
+                rec_cancel = self._jobs.get(job_id)
+                if rec_cancel is not None:
+                    rec_cancel.status = "cancelled"
+                    rec_cancel.stage = "cancelled"
+                    rec_cancel.updated_at = datetime.now(UTC).isoformat()
         except Exception as exc:
             safe_error = sanitize_hf_error(str(exc), token)
             logger.warning("Async HF export job %s for dataset '%s' failed: %s", job_id, dataset_id, safe_error)
@@ -356,6 +402,8 @@ class ExportJobManager:
         dataset_id: str,
         *,
         repo_id: str,
+        repo_mode: str = "existing",
+        overwrite_existing: bool = False,
         private: bool,
         create_pr: bool,
         commit_message: str | None = None,
@@ -399,6 +447,8 @@ class ExportJobManager:
             job_id,
             dataset_id,
             repo_id=repo_id,
+            repo_mode=repo_mode,
+            overwrite_existing=overwrite_existing,
             private=private,
             create_pr=create_pr,
             commit_message=commit_message,
@@ -455,11 +505,35 @@ class ExportJobManager:
                 raise ExportJobNotReadyError(f"Export job '{job_id}' is not ready ({rec.status}).")
             return rec.zip_path, rec.download_filename or f"{dataset_id}_exported.zip"
 
+    def cancel_job(
+        self,
+        dataset_id: str,
+        job_id: str,
+        *,
+        requester_user_id: str | None = None,
+        allow_team_admin: bool = False,
+    ) -> ExportJobStatus | None:
+        """Signal cancellation for an active export job owned by caller or team admin."""
+        with self._lock:
+            rec = self._jobs.get(job_id)
+            if rec is None or rec.dataset_id != dataset_id:
+                return None
+            if not self._is_accessible(rec, requester_user_id, allow_team_admin):
+                return None
+            rec.cancel_event.set()
+            if rec.status == "queued":
+                rec.status = "cancelled"
+                rec.stage = "cancelled"
+                rec.updated_at = datetime.now(UTC).isoformat()
+            return self._to_status(rec)
+
     def shutdown(self) -> None:
         """Shut down worker pool and remove all temporary export directories."""
         with self._lock:
             executor = self._executor
             self._executor = None
+            for rec in self._jobs.values():
+                rec.cancel_event.set()
             dirs_to_remove = [
                 rec.temp_dir for rec in self._jobs.values() if rec.temp_dir is not None
             ]

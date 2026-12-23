@@ -178,6 +178,59 @@ class ExportJobManagerTests(unittest.TestCase):
 
         manager.shutdown()
 
+    def test_cancel_hf_job_aborts_before_push(self) -> None:
+        manager = ExportJobManager()
+        started_event = threading.Event()
+        release_event = threading.Event()
+
+        def _slow_export_dir(
+            dataset_id: str,
+            *,
+            episodes_per_shard: int | None = None,
+            on_progress=None,
+        ):
+            if on_progress is not None:
+                on_progress("writing_parquet", 0, 2, 1)
+            started_event.set()
+            release_event.wait(timeout=5.0)
+            if on_progress is not None:
+                on_progress("encoding_videos", 1, 2, 1)
+            raise AssertionError("Should have been cancelled before completing")
+
+        with (
+            patch("rovon_server.export_jobs.validate_exportable_dataset", return_value=2),
+            patch("rovon_server.export_jobs.export_dataset_directory", side_effect=_slow_export_dir),
+            patch("rovon_server.export_jobs.push_dataset_directory_to_hf") as mock_push,
+        ):
+            created = manager.start_hf_job(
+                "ds_cancel",
+                repo_id="org/repo",
+                private=True,
+                create_pr=False,
+                created_by_user_id="user-1",
+            )
+            self.assertTrue(started_event.wait(timeout=2.0))
+            cancelled_resp = manager.cancel_job(
+                "ds_cancel",
+                created.job_id,
+                requester_user_id="user-1",
+            )
+            self.assertIsNotNone(cancelled_resp)
+            release_event.set()
+
+            deadline = time.monotonic() + 2.0
+            final_status = manager.get_status("ds_cancel", created.job_id, requester_user_id="user-1")
+            while final_status is not None and final_status.status in ("queued", "running") and time.monotonic() < deadline:
+                time.sleep(0.02)
+                final_status = manager.get_status("ds_cancel", created.job_id, requester_user_id="user-1")
+
+            self.assertIsNotNone(final_status)
+            assert final_status is not None
+            self.assertEqual(final_status.status, "cancelled")
+            mock_push.assert_not_called()
+
+        manager.shutdown()
+
 
 class CliTests(unittest.TestCase):
     """Tests for CLI argument parsing, env defaults, and Uvicorn dispatch."""

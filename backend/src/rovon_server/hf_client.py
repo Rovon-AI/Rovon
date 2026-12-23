@@ -311,10 +311,22 @@ def build_dataset_card_markdown(
     )
 
 
+def check_hf_dataset_repo_exists(*, repo_id: str, token: str | None) -> bool:
+    """Check whether a dataset repository already exists on Hugging Face Hub."""
+    effective_token = token.strip() if token and token.strip() else None
+    try:
+        api = HfApi(token=effective_token)
+        return bool(api.repo_exists(repo_id=repo_id, repo_type="dataset", token=effective_token))
+    except Exception as exc:
+        raise _translate_hf_error(exc, repo_id, effective_token) from exc
+
+
 def push_dataset_directory_to_hf(
     *,
     dataset_dir: Path,
     repo_id: str,
+    repo_mode: str = "existing",
+    overwrite_existing: bool = False,
     private: bool,
     create_pr: bool,
     commit_message: str | None,
@@ -322,7 +334,7 @@ def push_dataset_directory_to_hf(
     token: str | None,
     on_before_tag: Callable[[], None] | None = None,
 ) -> HfPushResult:
-    """Create (if needed) and upload a rebuilt LeRobot v3.0+ directory to Hugging Face Hub."""
+    """Create (when ``repo_mode == 'new'``) and upload a LeRobot v3.0+ directory to HF Hub."""
     if not token or not token.strip():
         raise HfClientError(
             "A Hugging Face access token with write access is required to push datasets. "
@@ -333,13 +345,23 @@ def push_dataset_directory_to_hf(
 
     try:
         api = HfApi(token=effective_token)
-        repo_url = api.create_repo(
-            repo_id=repo_id,
-            token=effective_token,
-            private=private,
-            repo_type="dataset",
-            exist_ok=True,
-        )
+        if repo_mode == "new":
+            if overwrite_existing:
+                api.delete_repo(
+                    repo_id=repo_id,
+                    repo_type="dataset",
+                    token=effective_token,
+                    missing_ok=True,
+                )
+            repo_url = api.create_repo(
+                repo_id=repo_id,
+                token=effective_token,
+                private=private,
+                repo_type="dataset",
+                exist_ok=False,
+            )
+        else:
+            repo_url = f"{HF_HUB_BASE_URL}/datasets/{repo_id}"
         commit_info = api.upload_folder(
             repo_id=repo_id,
             folder_path=str(dataset_dir),

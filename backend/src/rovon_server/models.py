@@ -517,7 +517,7 @@ class ExportJobStatus(BaseModel):
     job_id: str
     dataset_id: str
     target: Literal["zip", "huggingface"] = "zip"
-    status: Literal["queued", "running", "completed", "failed"]
+    status: Literal["queued", "running", "completed", "failed", "cancelled"]
     stage: str
     progress_percent: int = Field(ge=0, le=100)
     processed_episodes: int = 0
@@ -593,6 +593,8 @@ class HfExportJobCreateRequest(BaseModel):
     """Request to push curated LeRobot v3.0+ dataset shards to Hugging Face Hub."""
 
     repo_id: str = Field(min_length=1, max_length=200)
+    repo_mode: Literal["existing", "new"] = "existing"
+    overwrite_existing: StrictBool = False
     private: StrictBool = True
     create_pr: StrictBool = False
     commit_message: str | None = Field(default=None, max_length=500)

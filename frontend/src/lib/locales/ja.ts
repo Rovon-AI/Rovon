@@ -769,6 +769,13 @@ export const JA_MESSAGES: AppMessages = {
     exportZipRunningButton: "ZIP 生成中...",
     exportHfRepoIdLabel: "出力先リポジトリ ID",
     exportHfRepoIdPlaceholder: "owner/my-curated-dataset",
+    exportHfRepoModeLabel: "出力先",
+    exportHfExistingRepo: "既存リポジトリ",
+    exportHfNewRepo: "新規リポジトリ作成",
+    exportHfOverwriteTitle: "同名のリポジトリがすでに存在します",
+    exportHfOverwriteDescription:
+      "\"{repoId}\" は Hugging Face Hub 上にすでに存在します。上書きすると既存のリポジトリを削除し、新しい {visibility} リポジトリとして再作成します。",
+    exportHfOverwriteConfirm: "上書きして Push",
     exportHfVisibilityLabel: "公開設定",
     exportHfPrivate: "Private（非公開）",
     exportHfPrivateHint: "本人とコラボレーターのみアクセス可",

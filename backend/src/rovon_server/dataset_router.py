@@ -448,6 +448,28 @@ async def get_export_job_status(
     return job_status
 
 
+@router.post("/datasets/{dataset_id}/export/jobs/{job_id}/cancel", response_model=ExportJobStatus)
+async def post_cancel_export_job(
+    dataset_id: str,
+    job_id: str,
+    request: Request,
+    current_user: User = Depends(require_authenticated_user),
+) -> ExportJobStatus:
+    """Cancel an in-flight asynchronous export job (ZIP or Hugging Face)."""
+    perms = await authorize_dataset_access_short_lived(
+        request.app, current_user, dataset_id, "can_export"
+    )
+    job_status = export_job_manager.cancel_job(
+        dataset_id,
+        job_id,
+        requester_user_id=str(current_user.id),
+        allow_team_admin=perms.can_manage_members,
+    )
+    if job_status is None:
+        raise HTTPException(status_code=404, detail=f"Export job '{job_id}' not found")
+    return job_status
+
+
 @router.get("/datasets/{dataset_id}/export/jobs/{job_id}/download")
 async def download_export_job(
     dataset_id: str,

@@ -56,6 +56,7 @@ import type {
   EditHistoryState,
   EpisodeDetail,
   EpisodeSummary,
+  ExportJobStatus,
   ImportDatasetResult,
   SubtaskItem,
   TeamPermissions,
@@ -159,6 +160,7 @@ export function CurationStudio({
   const [isWaitingForSyncBarrier, setIsWaitingForSyncBarrier] = useState<boolean>(false);
   const [remoteUpdatedNotice, setRemoteUpdatedNotice] = useState<boolean>(false);
   const [autoMergedNotice, setAutoMergedNotice] = useState<boolean>(false);
+  const [hfExportNotice, setHfExportNotice] = useState<ExportJobStatus | null>(null);
   const [isApplyingRemote, setIsApplyingRemote] = useState<boolean>(false);
   const [draftSyncRevision, setDraftSyncRevision] = useState<number>(0);
   const [partialSyncRevision, setPartialSyncRevision] = useState<number>(0);
@@ -598,6 +600,7 @@ export function CurationStudio({
   const handleOpenExportModal = useCallback(() => {
     if (!selectedDatasetId) return;
     setErrorMessage("");
+    setHfExportNotice(null);
     setIsExportModalOpen(true);
   }, [selectedDatasetId]);
 
@@ -607,17 +610,24 @@ export function CurationStudio({
   }, []);
 
   const handleHfExportCompleted = useCallback(
-    (repoId: string, revision?: string | null) => {
-      setDatasets((prev) =>
-        prev.map((ds) =>
-          ds.id === selectedDatasetId
-            ? { ...ds, hf_repo_id: repoId, hf_revision: revision ?? ds.hf_revision ?? "v3.0" }
-            : ds,
-        ),
-      );
+    (repoId: string, revision: string | null | undefined, job: ExportJobStatus, isPr: boolean) => {
+      if (!isPr) {
+        setDatasets((prev) =>
+          prev.map((ds) =>
+            ds.id === selectedDatasetId
+              ? { ...ds, hf_repo_id: repoId, hf_revision: revision ?? ds.hf_revision ?? "v3.0" }
+              : ds,
+          ),
+        );
+      }
+      setHfExportNotice(job);
     },
     [selectedDatasetId],
   );
+
+  useEffect(() => {
+    setHfExportNotice(null);
+  }, [selectedDatasetId]);
 
   const getSelectionSnapshot = useCallback((): EpisodeSelectionState => {
     const activeId = selectedEpisodeIdRef.current;
@@ -931,10 +941,12 @@ export function CurationStudio({
         errorMessage={errorMessage}
         remoteUpdatedNotice={remoteUpdatedNotice}
         autoMergedNotice={autoMergedNotice}
+        hfExportCompleted={hfExportNotice}
         isApplyingRemote={isApplyingRemote}
         onApplyRemoteUpdate={() => void handleApplyRemoteUpdate()}
         onDismissError={() => setErrorMessage("")}
         onDismissAutoMerged={() => setAutoMergedNotice(false)}
+        onDismissHfExport={() => setHfExportNotice(null)}
       />
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
