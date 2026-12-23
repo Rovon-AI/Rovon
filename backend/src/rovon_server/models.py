@@ -1144,3 +1144,24 @@ class TeamActivityResponse(BaseModel):
     limit: int = Field(ge=1)
     has_more: bool
     next_cursor: str | None = None
+
+
+class RecentEpisodeEditItem(BaseModel):
+    """Compact summary of a recently edited curated episode within a team."""
+
+    episode_id: str
+    dataset_id: str
+    dataset_name: str
+    episode_index: int = Field(ge=0)
+    is_trimmed: bool = False
+    is_merged: bool = False
+    is_deleted: bool = False
+    updated_at: str
+    updated_by_user: EpisodeEditorSummary
+
+
+class TeamRecentEditsResponse(BaseModel):
+    """Recent curated episode edits across all datasets in a team workspace."""
+
+    team_id: str
+    items: list[RecentEpisodeEditItem] = Field(default_factory=list)

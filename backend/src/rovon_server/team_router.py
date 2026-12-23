@@ -17,12 +17,13 @@ from .models import (
     TeamAuditCategory,
     TeamDetailResponse,
     TeamMemberSummary,
+    TeamRecentEditsResponse,
     TeamSummary,
     TransferOwnershipRequest,
     UpdateTeamMemberRequest,
     UpdateTeamRequest,
 )
-from .team_activity import list_team_activity
+from .team_activity import list_recent_episode_edits, list_team_activity
 from .teams import (
     TeamConflictError,
     TeamNotFoundError,
@@ -106,6 +107,16 @@ def get_team_activity(
         offset=offset,
         limit=limit,
     )
+
+
+@team_router.get("/{team_id}/recent-edits", response_model=TeamRecentEditsResponse)
+def get_team_recent_edits(
+    limit: int = Query(default=5, ge=1, le=20),
+    auth_ctx: AuthorizedTeamContext = Depends(require_team_permission("can_view")),
+    db: Session = Depends(get_db),
+) -> TeamRecentEditsResponse:
+    """Fetch the most recently edited curated episodes across a team workspace."""
+    return list_recent_episode_edits(db, auth_ctx, limit=limit)
 
 
 @team_router.patch("/{team_id}", response_model=TeamSummary)

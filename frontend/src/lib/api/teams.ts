@@ -6,6 +6,7 @@ import type {
   TeamActivityResponse,
   TeamDetailResponse,
   TeamMemberSummary,
+  TeamRecentEditsResponse,
   TeamSummary,
 } from "@/types/rovon";
 import { jsonRequestInit, requestJson } from "./client";
@@ -115,6 +116,18 @@ export async function fetchTeamActivity(
   const suffix = search.toString();
   return requestJson<TeamActivityResponse>(
     `/api/teams/${encodeURIComponent(teamId)}/activity${suffix ? `?${suffix}` : ""}`,
+    { signal },
+  );
+}
+
+export async function fetchTeamRecentEdits(
+  teamId: string,
+  limit = 5,
+  signal?: AbortSignal,
+): Promise<TeamRecentEditsResponse> {
+  const safeLimit = Math.max(1, Math.min(20, Math.round(limit)));
+  return requestJson<TeamRecentEditsResponse>(
+    `/api/teams/${encodeURIComponent(teamId)}/recent-edits?limit=${safeLimit}`,
     { signal },
   );
 }
