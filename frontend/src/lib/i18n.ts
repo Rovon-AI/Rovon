@@ -7,7 +7,7 @@ import type { AppMessages, Locale, LocaleMeta } from "@/lib/locales/types";
 export type { AppMessages, Locale, LocaleFlagId, LocaleMeta } from "@/lib/locales/types";
 export { EN_MESSAGES, JA_MESSAGES };
 
-export const DEFAULT_LOCALE: Locale = "ja";
+export const DEFAULT_LOCALE: Locale = "en";
 export const LOCALE_STORAGE_KEY = "rovon.locale.v1";
 
 export const SUPPORTED_LOCALES: readonly LocaleMeta[] = [

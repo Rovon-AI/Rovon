@@ -8,5 +8,6 @@
   "assets": {
     "directory": "./frontend/dist-demo",
     "not_found_handling": "single-page-application"
-  }
+  },
+  "previews": {}
 }

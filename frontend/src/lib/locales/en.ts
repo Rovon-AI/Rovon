@@ -796,8 +796,7 @@ export const EN_MESSAGES: AppMessages = {
     cancelButton: "Cancel",
   },
   demo: {
-    badge: "DEMO",
-    bannerText: "Static demo mode (edits are saved to browser localStorage; server features are disabled)",
+    badge: "Demo",
     licensesLink: "Attribution & Licenses",
     exportJson: "Export JSON",
     importJson: "Import JSON",

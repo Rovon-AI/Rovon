@@ -155,12 +155,12 @@ export function TeamDatasetsTab({
           <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
             <Database className="h-4 w-4 text-zinc-400 dark:text-neutral-500" strokeWidth={1.75} />
           </div>
-          <p className="text-sm font-medium text-zinc-900 dark:text-neutral-100">{t.noDatasets}</p>
+          <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{t.noDatasets}</p>
         </div>
       ) : (
         <div className="overflow-x-auto rounded border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
           <table className="w-full border-collapse text-left text-sm">
-            <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold tracking-wider text-neutral-600 uppercase dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
+            <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-medium text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
               <tr>
                 {canBulkAct && (
                   <th className="w-10 px-4 py-3">
@@ -210,22 +210,23 @@ export function TeamDatasetsTab({
                       >
                         {displayName}
                       </button>
-                      <div className="mt-0.5 font-mono text-xs text-neutral-500 tabular-nums dark:text-neutral-400">
-                        {ds.active_episodes.toLocaleString()} ep ·{" "}
-                        {ds.total_frames.toLocaleString()} frames · {ds.fps} fps
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-neutral-500 tabular-nums dark:text-neutral-400">
+                        <span>{ds.active_episodes.toLocaleString()} ep</span>
+                        <span>{ds.total_frames.toLocaleString()} frames</span>
+                        <span>{ds.fps} fps</span>
                       </div>
                     </td>
 
                     <td className="px-3 py-3.5">
                       <Badge
-                        variant="outline"
-                        className={`rounded px-2 py-0.5 text-xs font-semibold ${review.tone}`}
+                        variant="secondary"
+                        className={`rounded-sm border-transparent px-1.5 py-0.5 text-[11px] font-medium ${review.tone}`}
                       >
                         {review.label}
                       </Badge>
                     </td>
 
-                    <td className="px-3 py-3.5 font-mono text-[13px] text-neutral-700 dark:text-neutral-300">
+                    <td className="px-3 py-3.5 text-[13px] text-neutral-700 dark:text-neutral-300">
                       {resolveCreator(ds.created_by)}
                     </td>
 

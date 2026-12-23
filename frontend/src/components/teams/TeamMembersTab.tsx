@@ -137,7 +137,7 @@ export function TeamMembersTab({
       {/* Member list table */}
       <div className="overflow-x-auto rounded border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
         <table className="w-full border-collapse text-left text-sm">
-          <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold tracking-wider text-neutral-600 uppercase dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
+          <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-medium text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
             <tr>
               <th className="px-5 py-3">{tm.colUser}</th>
               <th className="px-4 py-3">{tm.colRole}</th>
@@ -168,16 +168,13 @@ export function TeamMembersTab({
                           <span className="truncate text-[15px] font-semibold text-neutral-950 dark:text-neutral-100">
                             {member.display_name}
                           </span>
-                          <span className="font-mono text-xs text-neutral-500 dark:text-neutral-400">
+                          <span className="text-xs text-neutral-500 dark:text-neutral-400">
                             @{member.username}
                           </span>
                           {isSelf && (
-                            <Badge
-                              variant="outline"
-                              className="h-5 rounded border-neutral-300 bg-neutral-50 px-1.5 text-[11px] font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
-                            >
+                            <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
                               {tm.youBadge}
-                            </Badge>
+                            </span>
                           )}
                         </div>
                         {member.email && (
@@ -214,26 +211,26 @@ export function TeamMembersTab({
                         </select>
                       ) : (
                         <Badge
-                          variant="outline"
-                          className={`rounded px-2.5 py-0.5 text-xs font-semibold ${
+                          variant="secondary"
+                          className={
                             isTargetOwner
-                              ? "border-blue-200 bg-blue-50 text-[#0a4c95] dark:border-blue-800/80 dark:bg-blue-950/60 dark:text-blue-300"
-                              : "border-neutral-300 bg-neutral-50 text-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
-                          }`}
+                              ? "bg-blue-500/10 text-[#0a4c95] dark:bg-blue-500/15 dark:text-blue-300"
+                              : "text-neutral-700 dark:text-neutral-300"
+                          }
                         >
                           {roleLabel(member.role)}
                         </Badge>
                       )}
 
                       {overrideCount > 0 && (
-                        <span className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-neutral-600 tabular-nums dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+                        <span className="text-xs text-neutral-500 tabular-nums dark:text-neutral-400">
                           +{overrideCount} {tm.overridesSuffix}
                         </span>
                       )}
                     </div>
                   </td>
 
-                  <td className="px-4 py-3.5 font-mono text-[13px] text-neutral-600 tabular-nums dark:text-neutral-400">
+                  <td className="px-4 py-3.5 text-[13px] text-neutral-600 tabular-nums dark:text-neutral-400">
                     {formatIsoDate(member.joined_at)}
                   </td>
 

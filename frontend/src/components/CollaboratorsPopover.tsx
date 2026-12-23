@@ -1,7 +1,6 @@
 import { Ellipsis, Users } from "lucide-react";
 import { memo } from "react";
 import { UserAvatar } from "@/components/UserAvatar";
-import { Badge } from "@/components/ui/badge";
 import {
   Popover,
   PopoverContent,
@@ -119,18 +118,15 @@ function CollaboratorsPopoverInner({
 
       <PopoverContent
         align="end"
-        className="w-[min(92vw,22rem)] rounded-md border border-zinc-200 bg-white p-0 shadow-md dark:border-neutral-800 dark:bg-neutral-900"
+        className="w-[min(92vw,22rem)] rounded-md border border-neutral-200 bg-white p-0 shadow-md dark:border-neutral-800 dark:bg-neutral-900"
       >
-        <PopoverHeader className="flex flex-row items-center justify-between gap-2 border-b border-zinc-100 px-3 py-2.5 dark:border-neutral-800">
-          <PopoverTitle className="text-xs font-semibold tracking-wider text-zinc-500 uppercase dark:text-neutral-400">
+        <PopoverHeader className="flex flex-row items-center justify-between gap-2 border-b border-neutral-100 px-3 py-2.5 dark:border-neutral-800">
+          <PopoverTitle className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
             {c.popoverTitle}
           </PopoverTitle>
-          <Badge
-            variant="outline"
-            className="rounded border-zinc-200 bg-zinc-50 px-1.5 py-0 text-[10px] font-medium text-zinc-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
-          >
+          <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
             {c.modeSoftBadge}
-          </Badge>
+          </span>
         </PopoverHeader>
 
         <div className="max-h-64 divide-y divide-zinc-100 overflow-y-auto dark:divide-neutral-800">
@@ -167,17 +163,16 @@ function CollaboratorsPopoverInner({
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-neutral-400">
-                        <span className="truncate font-mono">@{participant.username}</span>
-                        <span>·</span>
+                      <div className="flex items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                        <span className="truncate">@{participant.username}</span>
                         <span
-                          className={`inline-flex items-center gap-0.5 font-medium ${
+                          className={`inline-flex items-center font-medium ${
                             participant.mode === "editing"
                               ? "text-[#0a4c95] dark:text-blue-400"
-                              : "text-zinc-500 dark:text-neutral-400"
+                              : "text-neutral-500 dark:text-neutral-400"
                           }`}
                         >
-                          <span>{statusLabel}</span>
+                          {statusLabel}
                         </span>
                       </div>
                     </div>

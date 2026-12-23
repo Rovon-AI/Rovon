@@ -107,13 +107,13 @@ export function WorkspaceSidebar({
             <span className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-100">
               {activeTeam.name}
             </span>
-            <span className="shrink-0 rounded border border-neutral-200 bg-white px-1.5 py-0.5 font-mono text-xs font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
+            <span className="shrink-0 text-xs font-medium capitalize text-neutral-500 dark:text-neutral-400">
               {activeTeam.my_role}
             </span>
           </div>
-          <div className="mt-1.5 flex items-center gap-3 font-mono text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
-            <span>{activeTeam.dataset_count} ds</span>
-            <span>{activeTeam.member_count} mem</span>
+          <div className="mt-1 flex items-center gap-3 text-xs text-neutral-500 tabular-nums dark:text-neutral-400">
+            <span>{activeTeam.dataset_count} datasets</span>
+            <span>{activeTeam.member_count} members</span>
           </div>
         </div>
       )}

@@ -17,6 +17,18 @@ export { MOCK_USERS, type MockApiOptions };
  */
 export async function installMockRovonApi(page: Page, options: MockApiOptions = {}) {
   const state = createInitialMockState(options);
+  const initialLocale = options.initialLocale === undefined ? "ja" : options.initialLocale;
+  if (initialLocale !== null) {
+    await page.addInitScript((locale) => {
+      try {
+        if (window.localStorage.getItem("rovon.locale.v1") === null) {
+          window.localStorage.setItem("rovon.locale.v1", locale);
+        }
+      } catch {
+        // Ignore storage restrictions in synthetic frames.
+      }
+    }, initialLocale);
+  }
 
   await page.route("**/api/**", async (route) => {
     const request = route.request();

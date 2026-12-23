@@ -12,6 +12,11 @@ test("imports a real LeRobot v3.0 dataset, persists task edits across reload in 
   const datasetName = `demo_fs_${suffix}`;
 
   try {
+    await page.addInitScript(() => {
+      if (window.localStorage.getItem("rovon.locale.v1") === null) {
+        window.localStorage.setItem("rovon.locale.v1", "ja");
+      }
+    });
     // 1) Register an isolated test user
     await page.goto("/login");
     await page.getByRole("button", { name: "アカウント作成はこちら" }).click();

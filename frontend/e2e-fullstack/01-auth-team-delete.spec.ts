@@ -10,6 +10,11 @@ test("registers against real PostgreSQL, enforces owned-team deletion blocker, d
   let deleted = false;
 
   try {
+    await page.addInitScript(() => {
+      if (window.localStorage.getItem("rovon.locale.v1") === null) {
+        window.localStorage.setItem("rovon.locale.v1", "ja");
+      }
+    });
     // 1) Register via /login UI
     await page.goto("/login");
     await page.getByRole("button", { name: "アカウント作成はこちら" }).click();

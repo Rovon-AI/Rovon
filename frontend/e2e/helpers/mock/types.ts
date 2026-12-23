@@ -121,6 +121,7 @@ export interface TeamStorageCounters {
 
 export interface MockApiOptions {
   initialUser?: "alice01" | "bob01" | null;
+  initialLocale?: "ja" | "en" | null;
   initialPresence?: PresenceParticipant[];
   simulateTaskConflictOnFirstSave?: {
     episodeId: string;

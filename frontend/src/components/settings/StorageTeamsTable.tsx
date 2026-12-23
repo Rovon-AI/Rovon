@@ -31,7 +31,7 @@ export function StorageTeamsTable({
 
       <div className="overflow-x-auto rounded border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
         <table className="w-full border-collapse text-left text-sm">
-          <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold tracking-wider text-neutral-600 uppercase dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
+          <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-medium text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
             <tr>
               <th className="px-4 py-3">{st.colTeam}</th>
               <th className="px-4 py-3 text-right">{st.colDatasets}</th>
@@ -67,7 +67,7 @@ export function StorageTeamsTable({
                           {st.personalBadge}
                         </span>
                       )}
-                      <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[11px] font-medium text-neutral-600 uppercase dark:bg-neutral-800 dark:text-neutral-400">
+                      <span className="text-xs font-medium capitalize text-neutral-500 dark:text-neutral-400">
                         {team.my_role}
                       </span>
                     </div>

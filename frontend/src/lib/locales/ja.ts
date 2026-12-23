@@ -806,8 +806,7 @@ export const JA_MESSAGES: AppMessages = {
     cancelButton: "キャンセル",
   },
   demo: {
-    badge: "DEMO",
-    bannerText: "静的デモモード（編集はブラウザ内 localStorage に保存されます。サーバー機能は無効です）",
+    badge: "Demo",
     licensesLink: "出典・ライセンス",
     exportJson: "JSON出力",
     importJson: "JSON読込",
