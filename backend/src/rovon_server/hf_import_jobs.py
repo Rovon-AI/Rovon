@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .database import Dataset, HfImportJob, get_session
@@ -38,6 +38,7 @@ from .lerobot_v21_converter import convert_v21_to_v3
 from .models import HfImportJobStatus, ImportDatasetResult
 from .scanner_metadata import load_task_lookup
 from .storage_backend import StorageKeyError, get_storage_backend
+from .tx_hooks import defer_after_commit
 
 logger = logging.getLogger(__name__)
 
@@ -504,7 +505,7 @@ class HfImportJobManager:
             )
 
         if self._persist_to_db and session is not None:
-            event.listen(session, "after_commit", lambda _s: _submit(), once=True)
+            defer_after_commit(session, _submit)
         else:
             _submit()
         return snapshot

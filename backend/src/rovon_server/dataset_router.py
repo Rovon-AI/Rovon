@@ -319,12 +319,21 @@ async def post_import_dataset(
             team_id=resolved_team_id,
             unlink_source_zip=True,
         )
-        return await _index_staged_dataset(
-            request.app,
-            staged,
-            team_id=resolved_team_id,
-            created_by=current_user.id,
-        )
+        try:
+            return await _index_staged_dataset(
+                request.app,
+                staged,
+                team_id=resolved_team_id,
+                created_by=current_user.id,
+            )
+        except BaseException:
+            # Guard the gap between S3 upload completion and index_staged_dataset_import().
+            if staged.storage_key:
+                backend = get_storage_backend()
+                if backend.backend_name == "s3":
+                    with suppress(Exception):
+                        await run_in_threadpool(backend.delete_prefix, staged.storage_key)
+            raise
     except ImportCancelledError:
         return Response(status_code=CLIENT_CLOSED_REQUEST_STATUS)
     except DatasetConflictError as exc:
@@ -352,12 +361,20 @@ async def post_import_local_dataset(
             dataset_name=payload.dataset_name,
             team_id=resolved_team_id,
         )
-        return await _index_staged_dataset(
-            request.app,
-            staged,
-            team_id=resolved_team_id,
-            created_by=current_user.id,
-        )
+        try:
+            return await _index_staged_dataset(
+                request.app,
+                staged,
+                team_id=resolved_team_id,
+                created_by=current_user.id,
+            )
+        except BaseException:
+            if staged.storage_key:
+                backend = get_storage_backend()
+                if backend.backend_name == "s3":
+                    with suppress(Exception):
+                        await run_in_threadpool(backend.delete_prefix, staged.storage_key)
+            raise
     except ImportCancelledError:
         return Response(status_code=CLIENT_CLOSED_REQUEST_STATUS)
     except DatasetConflictError as exc:

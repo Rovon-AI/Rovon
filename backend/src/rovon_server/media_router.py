@@ -124,6 +124,19 @@ def _build_s3_video_stream_response(
             headers["ETag"] = obj_stat.etag
         return Response(status_code=200, headers=headers)
 
+    if_none_match = request.headers.get("if-none-match", "").strip()
+    if not request.headers.get("range") and if_none_match:
+        obj_stat = backend.stat(key)
+        if obj_stat is not None and obj_stat.etag and if_none_match == obj_stat.etag:
+            return Response(
+                status_code=304,
+                headers={
+                    "Accept-Ranges": "bytes",
+                    "Cache-Control": "private, max-age=3600",
+                    "ETag": obj_stat.etag,
+                },
+            )
+
     try:
         status_code, headers, body_iter = backend.open_range_stream(
             key,

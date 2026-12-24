@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .database import Dataset, ExportJob, get_session
@@ -29,6 +29,7 @@ from .exporter import export_dataset_directory, export_dataset_zip, validate_exp
 from .hf_client import build_dataset_card_markdown, push_dataset_directory_to_hf
 from .hf_crypto import sanitize_hf_error
 from .models import ExportJobStatus
+from .tx_hooks import defer_after_commit
 
 logger = logging.getLogger(__name__)
 
@@ -779,8 +780,8 @@ class ExportJobManager:
                 executor.submit(self._run_job_db, job_id, dataset_id, episodes_per_shard)
 
             if session is not None:
-                # Defer worker start until the caller's transaction commits so the worker sees the row.
-                event.listen(session, "after_commit", lambda _s: _submit(), once=True)
+                # Defer worker start until commit and discard automatically on rollback.
+                defer_after_commit(session, _submit)
             else:
                 _submit()
             return status_snapshot
@@ -863,7 +864,7 @@ class ExportJobManager:
                 )
 
             if session is not None:
-                event.listen(session, "after_commit", lambda _s: _submit_hf(), once=True)
+                defer_after_commit(session, _submit_hf)
             else:
                 _submit_hf()
             return status_snapshot
@@ -914,9 +915,14 @@ class ExportJobManager:
         owner_id: str | None,
         requester_user_id: str | None,
         allow_team_admin: bool,
+        *,
+        allow_unowned: bool = False,
     ) -> bool:
-        if requester_user_id is None or owner_id is None:
+        if requester_user_id is None:
             return True
+        if owner_id is None:
+            # When the creator account was deleted (ON DELETE SET NULL), restrict access to team admins.
+            return allow_team_admin or allow_unowned
         return owner_id == requester_user_id or allow_team_admin
 
     def get_status(

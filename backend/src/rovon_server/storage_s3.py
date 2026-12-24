@@ -307,6 +307,7 @@ class S3StorageBackend:
             )
 
         deleted_any = False
+        last_batch_keys: list[str] | None = None
         while True:
             resp = self._client.list_objects_v2(
                 Bucket=self._profile.bucket,
@@ -319,6 +320,12 @@ class S3StorageBackend:
             ]
             if not batch_keys:
                 break
+            current_key_names = [entry["Key"] for entry in batch_keys]
+            if last_batch_keys is not None and current_key_names == last_batch_keys:
+                raise RuntimeError(
+                    f"S3 delete_prefix stalled with unchanged keys under '{full_prefix}'."
+                )
+            last_batch_keys = current_key_names
             deleted_any = True
             for start in range(0, len(batch_keys), DELETE_BATCH_SIZE):
                 chunk = batch_keys[start : start + DELETE_BATCH_SIZE]

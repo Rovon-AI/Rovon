@@ -455,11 +455,28 @@ def delete_user_account(
     datasets_to_cleanup = [
         (ds.id, ds.cameras_json, ds.root_path, ds.team_id) for ds in personal_datasets
     ]
-
+    personal_dataset_ids = [ds.id for ds in personal_datasets]
     deleted_username = str(user.username)
 
+    from .database import ExportJob
+    from .export_artifacts import delete_export_artifact
     from .realtime import emit_access_change_in_tx
     from .teams import cleanup_dataset_storage, remove_empty_team_dir_safely
+    from .tx_hooks import defer_after_commit
+
+    # Collect export artifact keys before CASCADE deletes export_jobs rows to avoid orphan ZIPs.
+    export_artifacts_to_cleanup = (
+        list(
+            db.execute(
+                select(ExportJob.artifact_backend, ExportJob.artifact_key).where(
+                    ExportJob.dataset_id.in_(personal_dataset_ids),
+                    ExportJob.artifact_key.is_not(None),
+                )
+            ).all()
+        )
+        if personal_dataset_ids
+        else []
+    )
 
     # Delete datasets and flush before teams because datasets.team_id has ON DELETE RESTRICT.
     for ds in personal_datasets:
@@ -488,16 +505,21 @@ def delete_user_account(
     db.delete(user)
     db.flush()
 
-    # Only remove disk files/caches after all database deletes have flushed cleanly.
-    for ds_id, cameras_json, stored_root_path, _ in datasets_to_cleanup:
-        cleanup_dataset_storage(
-            ds_id,
-            cameras_json,
-            stored_root_path,
-            delete_files=True,
-        )
-    for team_id in personal_team_ids:
-        remove_empty_team_dir_safely(team_id)
+    def _run_account_storage_cleanup() -> None:
+        for artifact_backend, artifact_key in export_artifacts_to_cleanup:
+            delete_export_artifact(artifact_backend, artifact_key)
+        for ds_id, cameras_json, stored_root_path, _ in datasets_to_cleanup:
+            cleanup_dataset_storage(
+                ds_id,
+                cameras_json,
+                stored_root_path,
+                delete_files=True,
+            )
+        for team_id in personal_team_ids:
+            remove_empty_team_dir_safely(team_id)
+
+    # Only delete physical files and S3 export artifacts after DB commit succeeds.
+    defer_after_commit(db, _run_account_storage_cleanup)
 
     return DeleteAccountResponse(
         ok=True,

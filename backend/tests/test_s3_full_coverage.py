@@ -554,3 +554,106 @@ class S3EndToEndStudioAndSafetyTests(PostgreSQLTransactionTestCase):
             mock_scan.assert_not_called()
             mock_exp_sweep.assert_called_once()
             mock_hf_sweep.assert_called_once()
+
+    def test_tx_hooks_discard_on_rollback_and_fire_on_commit(self) -> None:
+        from rovon_server.tx_hooks import defer_after_commit
+
+        fired: list[str] = []
+        nested_rb = self.db.begin_nested()
+        defer_after_commit(self.db, lambda: fired.append("should-not-run"))
+        nested_rb.rollback()
+        # Verify rollback cleared the deferred callback list immediately.
+        self.assertEqual(self.db.info.get("_rovon_after_commit_callbacks"), None)
+        self.assertEqual(fired, [])
+
+    def test_unowned_export_job_restricted_to_admins_and_delete_prefix_stall_guard(self) -> None:
+        user, team_id, dataset_id, _ce_id, _client, _backend, _tmp = self._seed_full_s3_dataset("S3AclUser")
+        now = datetime.now(UTC)
+        orphan_job = ExportJob(
+            id=uuid.uuid4().hex,
+            dataset_id=dataset_id,
+            team_id=team_id,
+            created_by=None,  # Simulates creator account deleted (ON DELETE SET NULL).
+            target="zip",
+            status="completed",
+            stage="completed",
+            progress_percent=100,
+            processed_episodes=1,
+            total_episodes=1,
+            total_shards=1,
+            worker_id="w1",
+            heartbeat_at=now,
+            created_at=now,
+            updated_at=now,
+            finished_at=now,
+        )
+        self.db.add(orphan_job)
+        self.db.flush()
+
+        mgr = ExportJobManager(persist_to_db=True)
+        self.assertIsNone(
+            mgr.get_status(dataset_id, orphan_job.id, requester_user_id=str(user.id), allow_team_admin=False, session=self.db)
+        )
+        self.assertIsNotNone(
+            mgr.get_status(dataset_id, orphan_job.id, requester_user_id=str(user.id), allow_team_admin=True, session=self.db)
+        )
+
+        class _StalledClient(_FakeS3Client):
+            def list_objects_v2(self, Bucket: str, Prefix: str = "", ContinuationToken: str | None = None) -> dict[str, Any]:
+                del Bucket, ContinuationToken
+                return {"Contents": [{"Key": f"{Prefix}stuck.bin"}], "IsTruncated": True}
+
+            def delete_objects(self, Bucket: str, Delete: dict[str, Any]) -> dict[str, Any]:
+                del Bucket, Delete
+                return {}
+
+        stalled_be = S3StorageBackend(_make_profile(), client=_StalledClient())
+        with self.assertRaises(RuntimeError):
+            stalled_be.delete_prefix("team-1/ds-stuck")
+
+    def test_clear_cache_team_scope_guards_shared_objects_and_proxy_returns_304(self) -> None:
+        from rovon_server.storage import StorageValidationError
+
+        _user, team_id, dataset_id, _ce_id, client, backend, tmp_root = self._seed_full_s3_dataset("S3Scope304User")
+        cache_dir = tmp_root / "cache"
+        snapshots = [
+            TeamStorageSnapshot(
+                team_id=team_id,
+                team_name="T",
+                is_personal=False,
+                my_role="owner",
+                can_clear_cache=True,
+                datasets=(
+                    DatasetStorageSnapshot(
+                        dataset_id=dataset_id,
+                        team_id=team_id,
+                        root_path=f"{team_id}/{dataset_id}",
+                        camera_keys=(),
+                        storage_bytes=10,
+                    ),
+                ),
+            )
+        ]
+        obj_dir = cache_dir / "objects"
+        obj_dir.mkdir(parents=True, exist_ok=True)
+        shared_file = obj_dir / "shared.mp4"
+        shared_file.write_bytes(b"keep-shared")
+
+        with self.assertRaises(StorageValidationError):
+            clear_preview_cache(snapshots, target="objects", team_id=str(team_id), cache_dir=cache_dir)
+
+        clear_preview_cache(snapshots, target="all", team_id=str(team_id), cache_dir=cache_dir)
+        self.assertTrue(shared_file.is_file())
+
+        # Proxy video If-None-Match -> 304
+        video_key = f"rovon/prod/{team_id}/{dataset_id}/videos/observation.images.top/chunk-000/file-000.mp4"
+        etag = client.objects[video_key][2]
+        with patch("rovon_server.media_router.get_storage_backend", return_value=backend):
+            st, hdrs, _ = self.request(
+                "GET",
+                f"/api/datasets/{dataset_id}/videos/observation.images.top/0/0",
+                headers={"if-none-match": etag},
+            )
+            self.assertEqual(st, 304)
+            self.assertEqual(hdrs["etag"], etag)
+

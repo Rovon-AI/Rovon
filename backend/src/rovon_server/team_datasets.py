@@ -248,10 +248,9 @@ def delete_dataset(
     """Delete a dataset's database records (and optionally local/S3 files and export ZIPs).
 
     When ``defer_storage_cleanup=True`` (used by HTTP routes), physical file and export
-    artifact deletion runs strictly via SQLAlchemy ``after_commit`` so a transaction
-    rollback can never destroy live files referenced by surviving DB rows.
+    artifact deletion runs via ``tx_hooks.defer_after_commit`` and is discarded on rollback.
     """
-    from sqlalchemy import event
+    from .tx_hooks import defer_after_commit
 
     dataset_id = auth_ctx.dataset.id
     dataset_name = auth_ctx.dataset.name
@@ -291,11 +290,7 @@ def delete_dataset(
 
     if defer_storage_cleanup:
         deleted_files = bool(delete_files)
-
-        def _after_commit(_session: Session) -> None:
-            _run_cleanup()
-
-        event.listen(db, "after_commit", _after_commit, once=True)
+        defer_after_commit(db, _run_cleanup)
     else:
         deleted_files = _run_cleanup()
 

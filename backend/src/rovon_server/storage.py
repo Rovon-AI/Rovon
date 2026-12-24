@@ -208,6 +208,12 @@ def clear_preview_cache(
     if target not in ("all", "sprites", "telemetry", "objects"):
         raise StorageValidationError(f"Unsupported cache target '{target}'.")
 
+    scoped_to_team = team_id is not None and bool(team_id.strip())
+    if scoped_to_team and target == "objects":
+        raise StorageValidationError(
+            "Object cache is shared across all teams on this server and cannot be cleared per team; omit team_id."
+        )
+
     target_teams = resolve_clear_target_teams(snapshots, team_id)
     active_datasets_dir = (datasets_dir or get_datasets_dir()).resolve()
     active_cache_dir = (cache_dir or get_cache_dir()).resolve()
@@ -216,7 +222,8 @@ def clear_preview_cache(
 
     clear_sprites = target in ("all", "sprites")
     clear_telemetry = target in ("all", "telemetry")
-    clear_objects = target in ("all", "objects")
+    # Never wipe the process-wide shared objects/ cache during a single-team clear request.
+    clear_objects = target == "objects" or (target == "all" and not scoped_to_team)
 
     sprite_deleted_bytes = 0
     sprite_deleted_files = 0

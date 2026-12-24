@@ -361,8 +361,10 @@ def export_dataset_directory(
             )
             for optional_rel in ("meta/tasks.parquet", STATS_REL_PATH.as_posix()):
                 opt_key = join_storage_key(root_key, optional_rel)
-                if backend.exists(opt_key):
+                try:
                     backend.download_to_file(opt_key, s3_src_root / optional_rel)
+                except FileNotFoundError:
+                    pass
             referenced_rels: set[str] = set()
             for ep in source_by_id.values():
                 if ep.data_relative_path:
