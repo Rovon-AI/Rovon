@@ -125,7 +125,7 @@ def prepare_staged_zip_import(
         storage_key: str | None = None
         task_lookup: dict[int, str] | None = None
         if storage_backend.backend_name == "s3":
-            # Load tasks lookup before staging cleanup deletes meta/tasks.parquet.
+            # Load tasks lookup before uploading so a corrupt tasks.parquet fails before any S3 write.
             task_lookup = load_task_lookup(promote_root)
             storage_key = f"{team_id}/{final_id}" if team_id else final_id
             storage_bytes = storage_backend.upload_directory(promote_root, storage_key)

@@ -14,6 +14,8 @@ from .models import (
     TeamStorageBreakdown,
 )
 from .storage_backend import get_storage_backend
+from .storage_object_cache import clear_object_cache
+from .storage_s3 import S3StorageBackend
 from .storage_stats import (
     CACHE_TEMP_ENTRY_PREFIX,
     DatasetStorageSnapshot,
@@ -52,6 +54,10 @@ def compute_storage_summary(
     )
     sprites_root = active_cache_dir / "sprites"
     telemetry_root = active_cache_dir / "telemetry"
+    objects_root = active_cache_dir / "objects"
+    object_cache_bytes, object_cache_files = compute_directory_stats(
+        objects_root, ignore_tmp_prefix=True
+    )
 
     team_breakdowns: list[TeamStorageBreakdown] = []
     total_dataset_count = 0
@@ -59,6 +65,7 @@ def compute_storage_summary(
     linked_dataset_count = 0
     unmeasured_dataset_count = 0
     managed_dataset_bytes = 0
+    export_artifact_bytes = 0
     sprite_cache_bytes = 0
     sprite_cache_files = 0
     telemetry_cache_bytes = 0
@@ -131,6 +138,7 @@ def compute_storage_summary(
                 linked_dataset_count=team_linked_count,
                 unmeasured_dataset_count=team_unmeasured_count,
                 managed_dataset_bytes=team_managed_bytes,
+                export_artifact_bytes=max(0, int(team.export_artifact_bytes)),
                 sprite_cache_bytes=team_sprite_bytes,
                 sprite_cache_files=team_sprite_files,
                 telemetry_cache_bytes=team_telemetry_bytes,
@@ -144,6 +152,7 @@ def compute_storage_summary(
         linked_dataset_count += team_linked_count
         unmeasured_dataset_count += team_unmeasured_count
         managed_dataset_bytes += team_managed_bytes
+        export_artifact_bytes += max(0, int(team.export_artifact_bytes))
         sprite_cache_bytes += team_sprite_bytes
         sprite_cache_files += team_sprite_files
         telemetry_cache_bytes += team_telemetry_bytes
@@ -166,10 +175,13 @@ def compute_storage_summary(
         linked_dataset_count=linked_dataset_count,
         unmeasured_dataset_count=unmeasured_dataset_count,
         managed_dataset_bytes=managed_dataset_bytes,
+        export_artifact_bytes=export_artifact_bytes,
         sprite_cache_bytes=sprite_cache_bytes,
         sprite_cache_files=sprite_cache_files,
         telemetry_cache_bytes=telemetry_cache_bytes,
         telemetry_cache_files=telemetry_cache_files,
+        object_cache_bytes=object_cache_bytes,
+        object_cache_files=object_cache_files,
         total_cache_bytes=sprite_cache_bytes + telemetry_cache_bytes,
         clearable_sprite_cache_bytes=clearable_sprite_cache_bytes,
         clearable_sprite_cache_files=clearable_sprite_cache_files,
@@ -193,8 +205,14 @@ def clear_preview_cache(
     cache_dir: Path | None = None,
 ) -> ClearPreviewCacheResponse:
     """Delete preview cache files for authorized teams and return freed totals plus fresh summary."""
-    if target not in ("all", "sprites", "telemetry"):
+    if target not in ("all", "sprites", "telemetry", "objects"):
         raise StorageValidationError(f"Unsupported cache target '{target}'.")
+
+    scoped_to_team = team_id is not None and bool(team_id.strip())
+    if scoped_to_team and target == "objects":
+        raise StorageValidationError(
+            "Object cache is shared across all teams on this server and cannot be cleared per team; omit team_id."
+        )
 
     target_teams = resolve_clear_target_teams(snapshots, team_id)
     active_datasets_dir = (datasets_dir or get_datasets_dir()).resolve()
@@ -204,11 +222,15 @@ def clear_preview_cache(
 
     clear_sprites = target in ("all", "sprites")
     clear_telemetry = target in ("all", "telemetry")
+    # Never wipe the process-wide shared objects/ cache during a single-team clear request.
+    clear_objects = target == "objects" or (target == "all" and not scoped_to_team)
 
     sprite_deleted_bytes = 0
     sprite_deleted_files = 0
     telemetry_deleted_bytes = 0
     telemetry_deleted_files = 0
+    objects_deleted_bytes = 0
+    objects_deleted_files = 0
 
     seen_sprite_dirs: set[Path] = set()
     seen_telemetry_dirs: set[Path] = set()
@@ -232,6 +254,17 @@ def clear_preview_cache(
                         sprite_deleted_bytes += d_bytes
                         sprite_deleted_files += d_files
 
+    if clear_objects:
+        if cache_dir is not None:
+            objects_deleted_bytes, objects_deleted_files = clear_object_cache(cache_dir=active_cache_dir)
+        else:
+            backend = get_storage_backend(datasets_dir=active_datasets_dir)
+            if isinstance(backend, S3StorageBackend):
+                # Use the shared backend cache instance so actively pinned files are skipped.
+                objects_deleted_bytes, objects_deleted_files = backend.object_cache.clear()
+            else:
+                objects_deleted_bytes, objects_deleted_files = clear_object_cache(cache_dir=active_cache_dir)
+
     summary = compute_storage_summary(
         snapshots,
         datasets_dir=active_datasets_dir,
@@ -243,12 +276,14 @@ def clear_preview_cache(
         target=target,
         team_id=normalized_team_id,
         cleared_team_count=len(target_teams),
-        deleted_bytes=sprite_deleted_bytes + telemetry_deleted_bytes,
-        deleted_files=sprite_deleted_files + telemetry_deleted_files,
+        deleted_bytes=sprite_deleted_bytes + telemetry_deleted_bytes + objects_deleted_bytes,
+        deleted_files=sprite_deleted_files + telemetry_deleted_files + objects_deleted_files,
         sprite_deleted_bytes=sprite_deleted_bytes,
         sprite_deleted_files=sprite_deleted_files,
         telemetry_deleted_bytes=telemetry_deleted_bytes,
         telemetry_deleted_files=telemetry_deleted_files,
+        objects_deleted_bytes=objects_deleted_bytes,
+        objects_deleted_files=objects_deleted_files,
         summary=summary,
     )
 

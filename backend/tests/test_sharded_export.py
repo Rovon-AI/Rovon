@@ -136,7 +136,10 @@ class TestShardedExportAndJobs(PostgreSQLTransactionTestCase):
         self.assertEqual(st_404, 404)
 
         snapshot = load_export_snapshot(self.dataset_id, session=self.db)
-        with patch("rovon_server.exporter.load_export_snapshot", return_value=snapshot):
+        with (
+            patch.object(export_job_manager, "_persist_to_db", False),
+            patch("rovon_server.exporter.load_export_snapshot", return_value=snapshot),
+        ):
             st_start, _, body_start = self.request(
                 "POST",
                 f"/api/datasets/{self.dataset_id}/export/jobs",

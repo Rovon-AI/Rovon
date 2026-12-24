@@ -49,7 +49,12 @@ from .export_types import (
     resolve_export_fps,
 )
 from .scanner import DEFAULT_VIDEO_PATH, INFO_REL_PATH
-from .storage_backend import resolve_dataset_root_via_backend
+from .storage_backend import (
+    get_storage_backend,
+    join_storage_key,
+    resolve_dataset_root_via_backend,
+)
+from .storage_s3 import S3StorageBackend
 from .video_export import (
     VideoClipExtractionError,
     VideoClipSpec,
@@ -80,6 +85,17 @@ def validate_exportable_dataset(
         raise ExportValidationError(
             "Cannot export dataset because all episodes are marked as deleted."
         )
+    backend = get_storage_backend()
+    if isinstance(backend, S3StorageBackend):
+        try:
+            root_key = backend.normalize_dataset_root_key(root_path)
+            info_key = join_storage_key(root_key, INFO_REL_PATH.as_posix())
+        except ValueError as exc:
+            raise ExportValidationError(str(exc)) from exc
+        if not backend.exists(info_key):
+            raise ExportNotFoundError(f"Dataset metadata not found for '{dataset_id}'.")
+        return len(active_ids)
+
     try:
         dataset_root = resolve_dataset_root_via_backend(root_path)
     except ValueError as exc:
@@ -157,13 +173,24 @@ def load_export_snapshot(
             f"Missing source episode records for export: {', '.join(sorted(missing_sources))}"
         )
 
-    try:
-        dataset_root = resolve_dataset_root_via_backend(root_path)
-    except ValueError as exc:
-        raise ExportValidationError(str(exc)) from exc
+    backend = get_storage_backend()
+    if isinstance(backend, S3StorageBackend):
+        try:
+            root_key = backend.normalize_dataset_root_key(root_path)
+            info_key = join_storage_key(root_key, INFO_REL_PATH.as_posix())
+        except ValueError as exc:
+            raise ExportValidationError(str(exc)) from exc
+        if not backend.exists(info_key):
+            raise ExportNotFoundError(f"Dataset metadata not found for '{dataset_id}'.")
+        dataset_root = Path(root_key)
+    else:
+        try:
+            dataset_root = resolve_dataset_root_via_backend(root_path)
+        except ValueError as exc:
+            raise ExportValidationError(str(exc)) from exc
 
-    if not (dataset_root / INFO_REL_PATH).is_file():
-        raise ExportNotFoundError(f"Dataset metadata not found for '{dataset_id}'.")
+        if not (dataset_root / INFO_REL_PATH).is_file():
+            raise ExportNotFoundError(f"Dataset metadata not found for '{dataset_id}'.")
 
     return ExportSnapshot(
         dataset_id=dataset_id,
@@ -317,20 +344,52 @@ def export_dataset_directory(
 ) -> BuiltExportDirectory:
     """Rebuild a clean sharded LeRobot v3.0+ dataset directory from active ``curated_episodes``."""
     snapshot = load_export_snapshot(dataset_id, session=session)
-    src_root = snapshot.dataset_root
     curated_rows = snapshot.episodes
     source_by_id = snapshot.sources
-    info = json.loads((src_root / INFO_REL_PATH).read_text(encoding="utf-8"))
-
-    shards = build_export_shards(curated_rows, info, episodes_per_shard)
-    total_episodes = len(curated_rows)
-    num_shards = len(shards)
-
-    if on_progress is not None:
-        on_progress("writing_parquet", 0, total_episodes, num_shards)
+    backend = get_storage_backend()
+    is_s3 = isinstance(backend, S3StorageBackend)
 
     temp_dir = Path(tempfile.mkdtemp(prefix="rovon_export_"))
     try:
+        if is_s3:
+            # Download only referenced source files directly into temp_dir (bypassing LRU cache).
+            s3_src_root = temp_dir / "_s3_src"
+            root_key = snapshot.dataset_root.as_posix()
+            backend.download_to_file(
+                join_storage_key(root_key, INFO_REL_PATH.as_posix()),
+                s3_src_root / INFO_REL_PATH,
+            )
+            for optional_rel in ("meta/tasks.parquet", STATS_REL_PATH.as_posix()):
+                opt_key = join_storage_key(root_key, optional_rel)
+                try:
+                    backend.download_to_file(opt_key, s3_src_root / optional_rel)
+                except FileNotFoundError:
+                    pass
+            referenced_rels: set[str] = set()
+            for ep in source_by_id.values():
+                if ep.data_relative_path:
+                    referenced_rels.add(ep.data_relative_path)
+                try:
+                    for seg in json.loads(ep.video_segments_json):
+                        rel_v = seg.get("relative_path")
+                        if rel_v:
+                            referenced_rels.add(str(rel_v))
+                except json.JSONDecodeError:
+                    continue
+            for rel in sorted(referenced_rels):
+                backend.download_to_file(join_storage_key(root_key, rel), s3_src_root / rel)
+            src_root = s3_src_root
+        else:
+            src_root = snapshot.dataset_root
+
+        info = json.loads((src_root / INFO_REL_PATH).read_text(encoding="utf-8"))
+        shards = build_export_shards(curated_rows, info, episodes_per_shard)
+        total_episodes = len(curated_rows)
+        num_shards = len(shards)
+
+        if on_progress is not None:
+            on_progress("writing_parquet", 0, total_episodes, num_shards)
+
         safe_stem = "".join(
             ch if (ch.isalnum() or ch in "._-") else "_"
             for ch in (snapshot.dataset_name or dataset_id).strip()

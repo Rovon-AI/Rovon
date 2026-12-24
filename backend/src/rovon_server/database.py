@@ -794,6 +794,130 @@ class TeamAuditLog(Base):
     )
 
 
+class ExportJob(Base):
+    """Persistent async export job state shared across App server instances."""
+
+    __tablename__ = "export_jobs"
+    __table_args__ = (
+        Index("idx_export_jobs_dataset_created", "dataset_id", "created_at"),
+        Index("idx_export_jobs_status_expires", "status", "expires_at"),
+        Index("idx_export_jobs_team_status", "team_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    dataset_id: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey("datasets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    team_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("teams.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    target: Mapped[str] = mapped_column(Text, nullable=False)  # "zip" | "huggingface"
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
+    stage: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
+    progress_percent: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    processed_episodes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_episodes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_shards: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    download_filename: Mapped[str | None] = mapped_column(Text, nullable=True)
+    artifact_backend: Mapped[str | None] = mapped_column(Text, nullable=True)
+    artifact_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    artifact_size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    hf_repo_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hf_repo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hf_commit_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hf_pr_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cancel_requested: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    worker_id: Mapped[str] = mapped_column(Text, nullable=False)
+    heartbeat_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class HfImportJob(Base):
+    """Persistent async Hugging Face import job state shared across App server instances."""
+
+    __tablename__ = "hf_import_jobs"
+    __table_args__ = (
+        Index("idx_hf_import_jobs_team_status", "team_id", "status"),
+        Index("idx_hf_import_jobs_status_expires", "status", "expires_at"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    team_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("teams.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    repo_id: Mapped[str] = mapped_column(Text, nullable=False)
+    revision: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dataset_name: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
+    stage: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
+    progress_percent: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    downloaded_files: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_files: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    result_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cancel_requested: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    worker_id: Mapped[str] = mapped_column(Text, nullable=False)
+    heartbeat_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 def get_engine(database_url: str | None = None) -> Engine:
     """Return a lazily initialized SQLAlchemy Engine for PostgreSQL."""
     global _engine, _engine_url, _session_factory

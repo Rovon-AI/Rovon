@@ -307,31 +307,44 @@ class S3StorageBackend:
             )
 
         deleted_any = False
-        continuation_token: str | None = None
+        last_batch_keys: list[str] | None = None
         while True:
-            kwargs: dict[str, Any] = {"Bucket": self._profile.bucket, "Prefix": full_prefix}
-            if continuation_token:
-                kwargs["ContinuationToken"] = continuation_token
-            resp = self._client.list_objects_v2(**kwargs)
+            resp = self._client.list_objects_v2(
+                Bucket=self._profile.bucket,
+                Prefix=full_prefix,
+            )
             batch_keys = [
                 {"Key": str(item["Key"])}
                 for item in (resp.get("Contents") or [])
                 if item.get("Key")
             ]
-            if batch_keys:
-                deleted_any = True
-                for start in range(0, len(batch_keys), DELETE_BATCH_SIZE):
-                    chunk = batch_keys[start : start + DELETE_BATCH_SIZE]
-                    self._client.delete_objects(
-                        Bucket=self._profile.bucket,
-                        Delete={"Objects": chunk, "Quiet": True},
-                    )
+            if not batch_keys:
+                break
+            current_key_names = [entry["Key"] for entry in batch_keys]
+            if last_batch_keys is not None and current_key_names == last_batch_keys:
+                raise RuntimeError(
+                    f"S3 delete_prefix stalled with unchanged keys under '{full_prefix}'."
+                )
+            last_batch_keys = current_key_names
+            deleted_any = True
+            for start in range(0, len(batch_keys), DELETE_BATCH_SIZE):
+                chunk = batch_keys[start : start + DELETE_BATCH_SIZE]
+                del_resp = self._client.delete_objects(
+                    Bucket=self._profile.bucket,
+                    Delete={"Objects": chunk, "Quiet": True},
+                )
+                errors = del_resp.get("Errors") if isinstance(del_resp, dict) else None
+                if errors:
+                    raise RuntimeError(f"Failed to delete S3 objects under '{full_prefix}': {errors[:3]}")
             if not resp.get("IsTruncated"):
                 break
-            continuation_token = resp.get("NextContinuationToken")
-            if not continuation_token:
-                break
         return deleted_any
+
+    def download_to_file(self, key: str, dest_path: Path) -> int:
+        """Stream an S3 object directly to ``dest_path`` bypassing the local LRU cache."""
+        full_key = self._full_key(key)
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        return self._download_to_path(full_key, dest_path)
 
     def _download_to_path(self, full_key: str, target_path: Path) -> int:
         try:

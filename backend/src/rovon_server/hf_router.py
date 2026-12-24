@@ -192,14 +192,17 @@ def post_start_hf_import_job(
         )
 
     try:
-        return hf_import_job_manager.start_job(
+        job = hf_import_job_manager.start_job(
             repo_id=repo_id,
             revision=revision,
             dataset_name=candidate_name,
             team_id=target_ctx.team.id,
             created_by=current_user.id,
             token=effective_token,
+            session=db,
         )
+        db.commit()
+        return job
     except ImportValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -216,12 +219,13 @@ def get_hf_import_job_status(
 ) -> HfImportJobStatus:
     """Poll progress and completion status of an asynchronous HF dataset import job."""
     _apply_no_store(response)
-    team_id_str = hf_import_job_manager.get_job_team_id(job_id)
+    team_id_str = hf_import_job_manager.get_job_team_id(job_id, session=db)
     allow_admin = _can_manage_job_team(db, current_user, team_id_str)
     status_resp, _ = hf_import_job_manager.get_status(
         job_id,
         requester_user_id=str(current_user.id),
         allow_team_admin=allow_admin,
+        session=db,
     )
     if status_resp is None:
         raise HTTPException(status_code=404, detail=f"HF import job '{job_id}' not found")
@@ -238,12 +242,13 @@ def post_cancel_hf_import_job(
     db: Session = Depends(get_db),
 ) -> HfImportJobStatus:
     """Cancel an in-flight Hugging Face dataset import job."""
-    team_id_str = hf_import_job_manager.get_job_team_id(job_id)
+    team_id_str = hf_import_job_manager.get_job_team_id(job_id, session=db)
     allow_admin = _can_manage_job_team(db, current_user, team_id_str)
     status_resp = hf_import_job_manager.cancel_job(
         job_id,
         requester_user_id=str(current_user.id),
         allow_team_admin=allow_admin,
+        session=db,
     )
     if status_resp is None:
         raise HTTPException(status_code=404, detail=f"HF import job '{job_id}' not found")
@@ -308,7 +313,7 @@ def post_start_hf_export_job(
         )
 
     try:
-        return export_job_manager.start_hf_job(
+        job = export_job_manager.start_hf_job(
             dataset_id,
             repo_id=repo_id,
             repo_mode=payload.repo_mode,
@@ -321,6 +326,8 @@ def post_start_hf_export_job(
             created_by_user_id=str(auth_ctx.user.id),
             session=db,
         )
+        db.commit()
+        return job
     except ExportNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ExportValidationError as exc:

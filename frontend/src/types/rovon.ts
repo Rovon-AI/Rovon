@@ -635,6 +635,7 @@ export interface TeamStorageBreakdown {
   linked_dataset_count: number;
   unmeasured_dataset_count?: number;
   managed_dataset_bytes: number;
+  export_artifact_bytes?: number;
   sprite_cache_bytes: number;
   sprite_cache_files: number;
   telemetry_cache_bytes: number;
@@ -652,10 +653,13 @@ export interface StorageSummaryResponse {
   linked_dataset_count: number;
   unmeasured_dataset_count?: number;
   managed_dataset_bytes: number;
+  export_artifact_bytes?: number;
   sprite_cache_bytes: number;
   sprite_cache_files: number;
   telemetry_cache_bytes: number;
   telemetry_cache_files: number;
+  object_cache_bytes?: number;
+  object_cache_files?: number;
   total_cache_bytes: number;
   clearable_sprite_cache_bytes: number;
   clearable_sprite_cache_files: number;

@@ -542,7 +542,7 @@ class LeRobotV21ConverterTests(unittest.TestCase):
                 mock_db.scalar.return_value = None
                 yield mock_db
 
-            manager = HfImportJobManager()
+            manager = HfImportJobManager(persist_to_db=False)
             orig_update = manager._update
 
             def _spy_update(job_id: str, **kwargs: object) -> None:

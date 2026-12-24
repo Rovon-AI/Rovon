@@ -13,11 +13,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .authorization import resolve_member_permissions
-from .database import Dataset, Team, TeamMember
+from .database import Dataset, ExportJob, Team, TeamMember
 from .models import StorageVolumeUsage
 
 CACHE_TEMP_ENTRY_PREFIX = ".tmp_"
@@ -56,6 +56,7 @@ class TeamStorageSnapshot:
     my_role: str
     can_clear_cache: bool
     datasets: tuple[DatasetStorageSnapshot, ...]
+    export_artifact_bytes: int = 0
 
 
 def _parse_camera_keys(cameras_json: str) -> tuple[str, ...]:
@@ -112,6 +113,19 @@ def load_user_storage_snapshots(db: Session, user_id: uuid.UUID) -> list[TeamSto
             )
         )
 
+    export_bytes_by_team: dict[uuid.UUID, int] = {
+        row[0]: max(0, int(row[1] or 0))
+        for row in db.execute(
+            select(ExportJob.team_id, func.coalesce(func.sum(ExportJob.artifact_size), 0))
+            .where(
+                ExportJob.team_id.in_(team_ids),
+                ExportJob.artifact_key.is_not(None),
+                ExportJob.artifact_size.is_not(None),
+            )
+            .group_by(ExportJob.team_id)
+        ).all()
+    }
+
     snapshots: list[TeamStorageSnapshot] = []
     for team, member in team_rows:
         perms = resolve_member_permissions(member.role, member.permissions_json)
@@ -123,6 +137,7 @@ def load_user_storage_snapshots(db: Session, user_id: uuid.UUID) -> list[TeamSto
                 my_role=str(member.role),
                 can_clear_cache=bool(perms.can_edit),
                 datasets=tuple(datasets_by_team.get(team.id, ())),
+                export_artifact_bytes=export_bytes_by_team.get(team.id, 0),
             )
         )
     return snapshots

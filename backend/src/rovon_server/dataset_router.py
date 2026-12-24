@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -70,6 +70,8 @@ from .services import (
     list_datasets,
 )
 from .storage_backend import get_storage_backend
+from .storage_s3 import RangeNotSatisfiableError, S3StorageBackend
+from .storage_s3_profiles import build_content_disposition
 from .team_router import _raise_team_http_error
 from .teams import (
     TeamConflictError,
@@ -263,7 +265,7 @@ def delete_dataset_endpoint(
     db: Session = Depends(get_db),
 ) -> DeleteDatasetResponse:
     """Delete a dataset from the team (unlinking symlinks safely without deleting link targets)."""
-    res = delete_dataset(db, auth_ctx, delete_files=delete_files)
+    res = delete_dataset(db, auth_ctx, delete_files=delete_files, defer_storage_cleanup=True)
     db.commit()
     return res
 
@@ -317,12 +319,21 @@ async def post_import_dataset(
             team_id=resolved_team_id,
             unlink_source_zip=True,
         )
-        return await _index_staged_dataset(
-            request.app,
-            staged,
-            team_id=resolved_team_id,
-            created_by=current_user.id,
-        )
+        try:
+            return await _index_staged_dataset(
+                request.app,
+                staged,
+                team_id=resolved_team_id,
+                created_by=current_user.id,
+            )
+        except BaseException:
+            # Guard the gap between S3 upload completion and index_staged_dataset_import().
+            if staged.storage_key:
+                backend = get_storage_backend()
+                if backend.backend_name == "s3":
+                    with suppress(Exception):
+                        await run_in_threadpool(backend.delete_prefix, staged.storage_key)
+            raise
     except ImportCancelledError:
         return Response(status_code=CLIENT_CLOSED_REQUEST_STATUS)
     except DatasetConflictError as exc:
@@ -350,12 +361,20 @@ async def post_import_local_dataset(
             dataset_name=payload.dataset_name,
             team_id=resolved_team_id,
         )
-        return await _index_staged_dataset(
-            request.app,
-            staged,
-            team_id=resolved_team_id,
-            created_by=current_user.id,
-        )
+        try:
+            return await _index_staged_dataset(
+                request.app,
+                staged,
+                team_id=resolved_team_id,
+                created_by=current_user.id,
+            )
+        except BaseException:
+            if staged.storage_key:
+                backend = get_storage_backend()
+                if backend.backend_name == "s3":
+                    with suppress(Exception):
+                        await run_in_threadpool(backend.delete_prefix, staged.storage_key)
+            raise
     except ImportCancelledError:
         return Response(status_code=CLIENT_CLOSED_REQUEST_STATUS)
     except DatasetConflictError as exc:
@@ -420,12 +439,14 @@ def post_start_export_job(
 ) -> ExportJobStatus:
     """Start an asynchronous sharded export job for ``dataset_id``."""
     try:
-        return export_job_manager.start_job(
+        job = export_job_manager.start_job(
             dataset_id,
             episodes_per_shard=payload.episodes_per_shard if payload else None,
             created_by_user_id=str(auth_ctx.user.id),
             session=db,
         )
+        db.commit()
+        return job
     except ExportNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ExportValidationError as exc:
@@ -443,12 +464,18 @@ async def get_export_job_status(
     perms = await authorize_dataset_access_short_lived(
         request.app, current_user, dataset_id, "can_export"
     )
-    job_status = export_job_manager.get_status(
-        dataset_id,
-        job_id,
-        requester_user_id=str(current_user.id),
-        allow_team_admin=perms.can_manage_members,
-    )
+    user_id_str = str(current_user.id)
+
+    def _load(db: Session) -> ExportJobStatus | None:
+        return export_job_manager.get_status(
+            dataset_id,
+            job_id,
+            requester_user_id=user_id_str,
+            allow_team_admin=perms.can_manage_members,
+            session=db,
+        )
+
+    job_status = await run_with_short_lived_db(request.app, _load)
     if job_status is None:
         raise HTTPException(status_code=404, detail=f"Export job '{job_id}' not found")
     return job_status
@@ -465,12 +492,18 @@ async def post_cancel_export_job(
     perms = await authorize_dataset_access_short_lived(
         request.app, current_user, dataset_id, "can_export"
     )
-    job_status = export_job_manager.cancel_job(
-        dataset_id,
-        job_id,
-        requester_user_id=str(current_user.id),
-        allow_team_admin=perms.can_manage_members,
-    )
+    user_id_str = str(current_user.id)
+
+    def _cancel(db: Session) -> ExportJobStatus | None:
+        return export_job_manager.cancel_job(
+            dataset_id,
+            job_id,
+            requester_user_id=user_id_str,
+            allow_team_admin=perms.can_manage_members,
+            session=db,
+        )
+
+    job_status = await run_with_short_lived_db(request.app, _cancel)
     if job_status is None:
         raise HTTPException(status_code=404, detail=f"Export job '{job_id}' not found")
     return job_status
@@ -482,28 +515,66 @@ async def download_export_job(
     job_id: str,
     request: Request,
     current_user: User = Depends(require_authenticated_user),
-) -> FileResponse:
-    """Stream the completed ZIP archive produced by an asynchronous export job."""
+) -> Response:
+    """Stream or redirect to the completed ZIP archive produced by an async export job."""
     perms = await authorize_dataset_access_short_lived(
         request.app, current_user, dataset_id, "can_export"
     )
-    try:
-        artifact = export_job_manager.get_download_artifact(
+    user_id_str = str(current_user.id)
+
+    def _resolve(db: Session):
+        return export_job_manager.get_download_target(
             dataset_id,
             job_id,
-            requester_user_id=str(current_user.id),
+            requester_user_id=user_id_str,
             allow_team_admin=perms.can_manage_members,
+            session=db,
         )
+
+    try:
+        target = await run_with_short_lived_db(request.app, _resolve)
     except ExportJobNotReadyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    if artifact is None:
+    if target is None:
         raise HTTPException(status_code=404, detail=f"Export job '{job_id}' not found")
 
-    zip_path, download_filename = artifact
+    if target.backend == "s3" and target.artifact_key:
+        backend = get_storage_backend()
+        if not isinstance(backend, S3StorageBackend):
+            raise HTTPException(
+                status_code=503,
+                detail="Export artifact resides in S3 storage but active backend is not S3.",
+            )
+        if backend.profile.media_delivery_mode == "presigned":
+            url = backend.generate_presigned_get_url(
+                target.artifact_key,
+                content_type="application/zip",
+                download_filename=target.filename,
+            )
+            return RedirectResponse(
+                url=url,
+                status_code=302,
+                headers={"Cache-Control": "private, no-store"},
+            )
+        try:
+            status_code, headers, body_iter = backend.open_range_stream(
+                target.artifact_key,
+                request.headers.get("range"),
+                content_type="application/zip",
+            )
+        except RangeNotSatisfiableError as exc:
+            raise HTTPException(status_code=416, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=f"Export job '{job_id}' artifact not found") from exc
+        headers["Cache-Control"] = "no-store"
+        headers["Content-Disposition"] = build_content_disposition(target.filename)
+        return StreamingResponse(body_iter, status_code=status_code, headers=headers)
+
+    assert target.local_path is not None
     return FileResponse(
-        path=zip_path,
+        path=target.local_path,
         media_type="application/zip",
-        filename=download_filename,
+        filename=target.filename,
         headers={"Cache-Control": "no-store"},
     )
 

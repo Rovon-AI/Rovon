@@ -13,7 +13,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .authorization import AuthorizedDatasetContext, authorize_team_access, parse_team_uuid
-from .database import CuratedEpisode, Dataset, Team, get_cache_dir, get_datasets_dir
+from .database import CuratedEpisode, Dataset, ExportJob, Team, get_cache_dir, get_datasets_dir
+from .export_artifacts import delete_export_artifact
 from .models import CameraInfo, DatasetSummary, DeleteDatasetResponse
 from .realtime import emit_access_change_in_tx
 from .storage_backend import StorageKeyError, get_storage_backend
@@ -242,14 +243,31 @@ def delete_dataset(
     auth_ctx: AuthorizedDatasetContext,
     *,
     delete_files: bool = True,
+    defer_storage_cleanup: bool = False,
 ) -> DeleteDatasetResponse:
-    """Delete a dataset's database records (and optionally local files/symlink)."""
+    """Delete a dataset's database records (and optionally local/S3 files and export ZIPs).
+
+    When ``defer_storage_cleanup=True`` (used by HTTP routes), physical file and export
+    artifact deletion runs via ``tx_hooks.defer_after_commit`` and is discarded on rollback.
+    """
+    from .tx_hooks import defer_after_commit
+
     dataset_id = auth_ctx.dataset.id
     dataset_name = auth_ctx.dataset.name
     total_episodes = int(auth_ctx.dataset.total_episodes or 0)
     team_id = auth_ctx.team.id
     stored_root_path = auth_ctx.dataset.root_path
     cameras_json = auth_ctx.dataset.cameras_json
+
+    # Collect export artifact keys before CASCADE deletes export_jobs rows to avoid orphan ZIPs.
+    export_artifacts = list(
+        db.execute(
+            select(ExportJob.artifact_backend, ExportJob.artifact_key).where(
+                ExportJob.dataset_id == dataset_id,
+                ExportJob.artifact_key.is_not(None),
+            )
+        ).all()
+    )
 
     db.delete(auth_ctx.dataset)
     emit_access_change_in_tx(
@@ -260,12 +278,22 @@ def delete_dataset(
     )
     db.flush()
 
-    deleted_files = cleanup_dataset_storage(
-        dataset_id,
-        cameras_json,
-        stored_root_path,
-        delete_files=delete_files,
-    )
+    def _run_cleanup() -> bool:
+        for artifact_backend, artifact_key in export_artifacts:
+            delete_export_artifact(artifact_backend, artifact_key)
+        return cleanup_dataset_storage(
+            dataset_id,
+            cameras_json,
+            stored_root_path,
+            delete_files=delete_files,
+        )
+
+    if defer_storage_cleanup:
+        deleted_files = bool(delete_files)
+        defer_after_commit(db, _run_cleanup)
+    else:
+        deleted_files = _run_cleanup()
+
     record_team_audit_log(
         db,
         team_id=team_id,

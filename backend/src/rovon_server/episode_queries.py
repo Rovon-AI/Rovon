@@ -41,7 +41,9 @@ from .models import (
     ResolvedDatasetEpisodesResponse,
 )
 from .profile import build_avatar_url
-from .storage_backend import resolve_dataset_root_via_backend
+from .s3_virtual_root import materialize_s3_virtual_root
+from .storage_backend import StorageKeyError, get_storage_backend, resolve_dataset_root_via_backend
+from .storage_s3 import S3StorageBackend
 from .telemetry_queries import (
     _BoundedLruCache,
     _clips_fingerprint,
@@ -208,9 +210,12 @@ def _get_cached_parquet_preview(
     raw_clips: Sequence[dict[str, Any]],
     source_by_id: dict[str, Episode],
     fps: int,
+    *,
+    cache_key_prefix: str | None = None,
 ) -> tuple[list[ParquetColumnInfo], list[dict[str, object]]]:
     """Return cached or freshly sliced Data-tab Parquet preview for a curated episode."""
-    cache_key = (episode_id, f"{dataset_root}:{_clips_fingerprint(raw_clips)}", fps)
+    key_root = cache_key_prefix if cache_key_prefix is not None else str(dataset_root)
+    cache_key = (episode_id, f"{key_root}:{_clips_fingerprint(raw_clips)}", fps)
     cached = _preview_cache.get(cache_key)
     if cached is not None:
         return cached
@@ -507,18 +512,45 @@ def get_episode_detail(
         raw_subtasks = list(ce.subtasks) if ce.subtasks else []
 
     if include_preview:
-        try:
-            dataset_root = resolve_dataset_root_via_backend(dataset_root_path)
-        except ValueError:
-            return None
+        backend = get_storage_backend()
+        if isinstance(backend, S3StorageBackend):
+            try:
+                root_key = backend.normalize_dataset_root_key(dataset_root_path)
+            except StorageKeyError:
+                return None
+            s3_cache_prefix = f"s3:{root_key}"
+            cache_key = (ce_id_str, f"{s3_cache_prefix}:{_clips_fingerprint(raw_clips)}", dataset_fps)
+            cached_preview = _preview_cache.get(cache_key)
+            if cached_preview is not None:
+                parquet_columns, preview_rows = cached_preview
+            else:
+                rel_paths = [
+                    str(source_by_id[str(c["source_episode_id"])].data_relative_path)
+                    for c in raw_clips
+                    if str(c["source_episode_id"]) in source_by_id
+                ]
+                with materialize_s3_virtual_root(backend, root_key, rel_paths) as view_root:
+                    parquet_columns, preview_rows = _get_cached_parquet_preview(
+                        dataset_root=view_root,
+                        episode_id=ce_id_str,
+                        raw_clips=raw_clips,
+                        source_by_id=source_by_id,
+                        fps=dataset_fps,
+                        cache_key_prefix=s3_cache_prefix,
+                    )
+        else:
+            try:
+                dataset_root = resolve_dataset_root_via_backend(dataset_root_path)
+            except ValueError:
+                return None
 
-        parquet_columns, preview_rows = _get_cached_parquet_preview(
-            dataset_root=dataset_root,
-            episode_id=ce_id_str,
-            raw_clips=raw_clips,
-            source_by_id=source_by_id,
-            fps=dataset_fps,
-        )
+            parquet_columns, preview_rows = _get_cached_parquet_preview(
+                dataset_root=dataset_root,
+                episode_id=ce_id_str,
+                raw_clips=raw_clips,
+                source_by_id=source_by_id,
+                fps=dataset_fps,
+            )
     else:
         parquet_columns, preview_rows = [], []
     resolved_clips, clip_boundaries, is_trimmed = _resolve_clips_metadata(
