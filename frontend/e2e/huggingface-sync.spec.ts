@@ -214,7 +214,7 @@ test("cancels in-flight Hugging Face push via Cancel button and closes modal", a
   await installMockRovonApi(page);
 
   let cancelCalled = false;
-  await page.route("**/api/integrations/huggingface", async (route) => {
+  await page.route("**/api/users/me/integrations/huggingface", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -320,7 +320,7 @@ test("prompts overwrite confirmation when creating a new HF repository that alre
   await installMockRovonApi(page);
 
   let overwriteSent = false;
-  await page.route("**/api/integrations/huggingface", async (route) => {
+  await page.route("**/api/users/me/integrations/huggingface", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -397,7 +397,7 @@ test("shows missing HF token error proactively and disables Push until token is 
 }) => {
   await installMockRovonApi(page);
 
-  await page.route("**/api/integrations/huggingface", async (route) => {
+  await page.route("**/api/users/me/integrations/huggingface", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
