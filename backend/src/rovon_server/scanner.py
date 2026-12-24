@@ -141,6 +141,7 @@ def _upsert_dataset_and_episodes(
     *,
     preloaded_info: dict[str, Any] | None = None,
     preloaded_episode_rows: list[dict[str, Any]] | None = None,
+    preloaded_task_lookup: dict[int, str] | None = None,
     default_team_id: uuid.UUID | None = None,
     created_by: uuid.UUID | None = None,
     dataset_id: str | None = None,
@@ -180,7 +181,11 @@ def _upsert_dataset_and_episodes(
     data_path_template = str(info_raw.get("data_path") or DEFAULT_DATA_PATH)
     video_path_template = info_raw.get("video_path")
 
-    task_lookup = load_task_lookup(dataset_root)
+    task_lookup = (
+        preloaded_task_lookup
+        if preloaded_task_lookup is not None
+        else load_task_lookup(dataset_root)
+    )
     episode_rows = (
         sorted(preloaded_episode_rows, key=lambda r: int(r["episode_index"]))
         if preloaded_episode_rows is not None
@@ -399,6 +404,7 @@ def index_single_dataset(
     *,
     preloaded_info: dict[str, Any] | None = None,
     preloaded_episode_rows: list[dict[str, Any]] | None = None,
+    preloaded_task_lookup: dict[int, str] | None = None,
     team_id: uuid.UUID | None = None,
     created_by: uuid.UUID | None = None,
     dataset_id: str | None = None,
@@ -418,6 +424,7 @@ def index_single_dataset(
                 target_dir,
                 preloaded_info=preloaded_info,
                 preloaded_episode_rows=preloaded_episode_rows,
+                preloaded_task_lookup=preloaded_task_lookup,
                 default_team_id=team_id,
                 created_by=created_by,
                 dataset_id=dataset_id,
@@ -434,6 +441,7 @@ def index_single_dataset(
             target_dir,
             preloaded_info=preloaded_info,
             preloaded_episode_rows=preloaded_episode_rows,
+            preloaded_task_lookup=preloaded_task_lookup,
             default_team_id=team_id,
             created_by=created_by,
             dataset_id=dataset_id,

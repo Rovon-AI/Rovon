@@ -21,12 +21,21 @@ RUN groupadd --gid 1000 rovon \
     && useradd --uid 1000 --gid 1000 --create-home --shell /usr/sbin/nologin rovon
 
 # 1. Install third-party dependencies first so source edits reuse this cached layer
+ARG ROVON_S3_EXTRA=1
 COPY backend/pyproject.toml backend/uv.lock backend/README.md ./backend/
-RUN uv sync --project backend --frozen --no-dev --no-install-project --no-cache
+RUN if [ "$ROVON_S3_EXTRA" = "1" ]; then \
+        uv sync --project backend --frozen --no-dev --no-install-project --no-cache --extra s3; \
+    else \
+        uv sync --project backend --frozen --no-dev --no-install-project --no-cache; \
+    fi
 
 # 2. Install the Rovon package itself without re-resolving or downloading dependencies
 COPY backend/src ./backend/src
-RUN uv sync --project backend --frozen --no-dev --no-cache
+RUN if [ "$ROVON_S3_EXTRA" = "1" ]; then \
+        uv sync --project backend --frozen --no-dev --no-cache --extra s3; \
+    else \
+        uv sync --project backend --frozen --no-dev --no-cache; \
+    fi
 
 # Copy built frontend SPA
 COPY --from=frontend-builder /frontend/dist ./frontend/dist

@@ -56,6 +56,49 @@ def resolve_dataset_video_key(
         return None
 
 
+def resolve_episode_video_key(
+    episode_id: str,
+    camera_key: str,
+    session: Session | None = None,
+) -> str | None:
+    """Resolve the portable relative storage key for a curated or source episode MP4 shard."""
+    with session_scope(session) as db:
+        source_ep: Episode | None = None
+        try:
+            curated_uuid = parse_curated_id(episode_id)
+            ce = db.get(CuratedEpisode, curated_uuid)
+            if ce is not None and ce.clips:
+                first_src_id = str(ce.clips[0]["source_episode_id"])
+                source_ep = db.scalar(
+                    select(Episode)
+                    .options(joinedload(Episode.dataset))
+                    .where(Episode.id == first_src_id)
+                )
+        except EditNotFoundError:
+            source_ep = db.scalar(
+                select(Episode)
+                .options(joinedload(Episode.dataset))
+                .where(Episode.id == episode_id)
+            )
+
+        if source_ep is None:
+            return None
+        dataset_root_path = source_ep.dataset.root_path
+        video_segments_json = source_ep.video_segments_json
+
+    segments: list[dict[str, Any]] = json.loads(video_segments_json)
+    matched = next((seg for seg in segments if str(seg["camera_key"]) == camera_key), None)
+    if matched is None:
+        return None
+
+    backend = get_storage_backend()
+    try:
+        root_key = backend.normalize_dataset_root_key(dataset_root_path)
+        return join_storage_key(root_key, str(matched["relative_path"]))
+    except StorageKeyError:
+        return None
+
+
 def _resolve_root(root_path: str) -> Path:
     return resolve_dataset_root_via_backend(root_path)
 
