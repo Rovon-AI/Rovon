@@ -157,10 +157,11 @@ class HfIntegrationApiTests(PostgreSQLTransactionTestCase):
         status, _, _ = self.request("POST", "/api/datasets/ds-any/export/jobs/job-1/cancel")
         self.assertEqual(status, 401)
 
-        alice_id = self.authenticate_test_user("hfcan01")
+        self.authenticate_test_user("hfcan01")
+        alice_id = uuid.UUID(self.authenticated_user_id)
         personal_team = (
             self.db.query(Team)
-            .filter(Team.owner_user_id == alice_id, Team.is_personal.is_(True))
+            .filter(Team.is_personal.is_(True), Team.created_by == alice_id)
             .one()
         )
         self.db.add(
@@ -208,10 +209,11 @@ class HfIntegrationApiTests(PostgreSQLTransactionTestCase):
             self.assertEqual(json.loads(body)["status"], "cancelled")
 
     def test_hf_export_repo_mode_existence_checks(self) -> None:
-        alice_id = self.authenticate_test_user("hfmode01")
+        self.authenticate_test_user("hfmode01")
+        alice_id = uuid.UUID(self.authenticated_user_id)
         personal_team = (
             self.db.query(Team)
-            .filter(Team.owner_user_id == alice_id, Team.is_personal.is_(True))
+            .filter(Team.is_personal.is_(True), Team.created_by == alice_id)
             .one()
         )
         self.db.add(
