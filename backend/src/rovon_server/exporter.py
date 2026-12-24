@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .database import CuratedEpisode, Dataset, Episode, resolve_dataset_root, session_scope
+from .database import CuratedEpisode, Dataset, Episode, session_scope
 from .editor import compute_total_frames
 from .export_parquet import (
     compute_dataset_stats,
@@ -49,6 +49,7 @@ from .export_types import (
     resolve_export_fps,
 )
 from .scanner import DEFAULT_VIDEO_PATH, INFO_REL_PATH
+from .storage_backend import resolve_dataset_root_via_backend
 from .video_export import (
     VideoClipExtractionError,
     VideoClipSpec,
@@ -80,7 +81,7 @@ def validate_exportable_dataset(
             "Cannot export dataset because all episodes are marked as deleted."
         )
     try:
-        dataset_root = resolve_dataset_root(root_path)
+        dataset_root = resolve_dataset_root_via_backend(root_path)
     except ValueError as exc:
         raise ExportValidationError(str(exc)) from exc
     if not (dataset_root / INFO_REL_PATH).is_file():
@@ -157,7 +158,7 @@ def load_export_snapshot(
         )
 
     try:
-        dataset_root = resolve_dataset_root(root_path)
+        dataset_root = resolve_dataset_root_via_backend(root_path)
     except ValueError as exc:
         raise ExportValidationError(str(exc)) from exc
 

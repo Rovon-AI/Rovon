@@ -43,6 +43,7 @@ class DatasetStorageSnapshot:
     team_id: uuid.UUID
     root_path: str
     camera_keys: tuple[str, ...]
+    storage_bytes: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +108,7 @@ def load_user_storage_snapshots(db: Session, user_id: uuid.UUID) -> list[TeamSto
                 team_id=ds.team_id,
                 root_path=str(ds.root_path),
                 camera_keys=_parse_camera_keys(ds.cameras_json),
+                storage_bytes=int(ds.storage_bytes) if ds.storage_bytes is not None else None,
             )
         )
 

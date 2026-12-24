@@ -16,6 +16,7 @@ from .authorization import AuthorizedDatasetContext, authorize_team_access, pars
 from .database import CuratedEpisode, Dataset, Team, get_cache_dir, get_datasets_dir
 from .models import CameraInfo, DatasetSummary, DeleteDatasetResponse
 from .realtime import emit_access_change_in_tx
+from .storage_backend import StorageKeyError, get_storage_backend
 from .team_activity import record_team_audit_log
 from .team_common import TeamConflictError, TeamValidationError
 from .telemetry_blocks import get_telemetry_cache_namespace
@@ -105,22 +106,28 @@ def move_dataset_to_team(
             f"A dataset named '{auth_ctx.dataset.name}' already exists in '{target_ctx.team.name}'."
         )
 
-    base_dir = get_datasets_dir().resolve()
-    src_entry = _resolve_existing_dataset_entry_path(auth_ctx.dataset.root_path)
+    # Ownership is always determined by Dataset.team_id, never inferred from root_path prefix.
+    # Only local storage physically relocates directories/symlinks on team transfer;
+    # object storage (Phase 2) keeps root_path unchanged for O(1) metadata-only moves.
+    backend = get_storage_backend()
+    src_entry: Path | None = None
     dest_entry: Path | None = None
     new_root_path = auth_ctx.dataset.root_path
-    if src_entry is not None:
-        target_team_dir = Path(os.path.normpath(base_dir / str(target_ctx.team.id)))
-        if not target_team_dir.is_relative_to(base_dir) or target_team_dir == base_dir:
-            raise TeamValidationError("Invalid destination team directory.")
-        dest_entry = Path(os.path.normpath(target_team_dir / auth_ctx.dataset.id))
-        if not dest_entry.is_relative_to(target_team_dir):
-            raise TeamValidationError("Invalid destination dataset path.")
-        if dest_entry != src_entry and (dest_entry.exists() or dest_entry.is_symlink()):
-            raise TeamConflictError(
-                f"Destination path already exists for dataset '{auth_ctx.dataset.id}'."
-            )
-        new_root_path = f"{target_ctx.team.id}/{auth_ctx.dataset.id}"
+    if backend.backend_name == "local":
+        base_dir = get_datasets_dir().resolve()
+        src_entry = _resolve_existing_dataset_entry_path(auth_ctx.dataset.root_path)
+        if src_entry is not None:
+            target_team_dir = Path(os.path.normpath(base_dir / str(target_ctx.team.id)))
+            if not target_team_dir.is_relative_to(base_dir) or target_team_dir == base_dir:
+                raise TeamValidationError("Invalid destination team directory.")
+            dest_entry = Path(os.path.normpath(target_team_dir / auth_ctx.dataset.id))
+            if not dest_entry.is_relative_to(target_team_dir):
+                raise TeamValidationError("Invalid destination dataset path.")
+            if dest_entry != src_entry and (dest_entry.exists() or dest_entry.is_symlink()):
+                raise TeamConflictError(
+                    f"Destination path already exists for dataset '{auth_ctx.dataset.id}'."
+                )
+            new_root_path = f"{target_ctx.team.id}/{auth_ctx.dataset.id}"
 
     old_team_id = auth_ctx.dataset.team_id
     old_team_name = auth_ctx.team.name
@@ -189,30 +196,13 @@ def _cleanup_dataset_caches(dataset_id: str, cameras_json: str) -> None:
 
 
 def _remove_dataset_entry_safely(stored_root_path: str) -> bool:
-    """Remove a dataset directory or unlink a symlink inside ``datasets_dir`` without deleting link targets."""
-    base_dir = get_datasets_dir().resolve()
-    stored = Path(stored_root_path)
-    if stored.is_absolute():
-        lexical = Path(os.path.normpath(stored))
-        if not lexical.is_relative_to(base_dir):
-            lexical = Path(os.path.normpath(base_dir / stored.name))
-    else:
-        lexical = Path(os.path.normpath(base_dir / stored))
-
-    if not lexical.is_relative_to(base_dir) or lexical == base_dir:
+    """Remove a dataset directory or unlink a symlink via ``StorageBackend`` without deleting link targets."""
+    backend = get_storage_backend()
+    try:
+        key = backend.normalize_dataset_root_key(stored_root_path)
+        return backend.delete_prefix(key)
+    except (StorageKeyError, ValueError):
         return False
-
-    if lexical.is_symlink():
-        lexical.unlink(missing_ok=True)
-        return True
-
-    if lexical.is_dir():
-        resolved = lexical.resolve()
-        if resolved.is_relative_to(base_dir) and resolved != base_dir:
-            shutil.rmtree(resolved, ignore_errors=True)
-            return True
-
-    return False
 
 
 def cleanup_dataset_storage(
@@ -228,7 +218,13 @@ def cleanup_dataset_storage(
 
 
 def remove_empty_team_dir_safely(team_id: uuid.UUID) -> None:
-    """Remove an empty team directory strictly inside ``datasets_dir`` without following symlinks."""
+    """Remove an empty team directory strictly inside ``datasets_dir`` in local mode only.
+
+    Never performs prefix-based deletion: datasets are always deleted individually
+    via each ``Dataset.root_path`` because team transfers do not relocate S3 prefixes.
+    """
+    if get_storage_backend().backend_name != "local":
+        return
     base_dir = get_datasets_dir().resolve()
     team_dir = Path(os.path.normpath(base_dir / str(team_id)))
     if not team_dir.is_relative_to(base_dir) or team_dir == base_dir:

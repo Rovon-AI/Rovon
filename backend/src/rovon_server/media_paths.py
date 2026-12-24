@@ -10,12 +10,54 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from .database import CuratedEpisode, Dataset, Episode, resolve_dataset_root, session_scope
+from .database import CuratedEpisode, Dataset, Episode, session_scope
 from .editor import EditNotFoundError, parse_curated_id
 from .models import AxisGroupInfo
 from .scanner import resolve_video_rel_path
+from .storage_backend import (
+    StorageConfigurationError,
+    StorageKeyError,
+    get_storage_backend,
+    join_storage_key,
+    resolve_dataset_root_via_backend,
+)
 from .telemetry_blocks import TELEMETRY_BLOCK_SIZE, TelemetrySlotSpec
 from .video_sprites import SPRITE_BLOCK_SIZE, SpriteSlotSpec
+
+
+def resolve_dataset_video_key(
+    dataset_id: str,
+    camera_key: str,
+    chunk_index: int,
+    file_index: int,
+    session: Session | None = None,
+) -> str | None:
+    """Resolve the portable relative storage key for a dataset camera MP4 shard."""
+    if chunk_index < 0 or file_index < 0:
+        return None
+    with session_scope(session) as db:
+        dataset = db.get(Dataset, dataset_id)
+        if dataset is None:
+            return None
+        root_path = dataset.root_path
+        video_path_template = dataset.video_path_template
+        cameras_json = dataset.cameras_json
+
+    registered_cameras = json.loads(cameras_json)
+    if not any(str(cam.get("key")) == camera_key for cam in registered_cameras):
+        return None
+
+    rel_path = resolve_video_rel_path(video_path_template, camera_key, chunk_index, file_index)
+    backend = get_storage_backend()
+    try:
+        root_key = backend.normalize_dataset_root_key(root_path)
+        return join_storage_key(root_key, rel_path)
+    except StorageKeyError:
+        return None
+
+
+def _resolve_root(root_path: str) -> Path:
+    return resolve_dataset_root_via_backend(root_path)
 
 
 def _parse_axis_info(raw_json: str | None) -> AxisGroupInfo | None:
@@ -60,8 +102,8 @@ def resolve_episode_video_path(
         return None
 
     try:
-        dataset_root = resolve_dataset_root(dataset_root_path)
-    except ValueError:
+        dataset_root = _resolve_root(dataset_root_path)
+    except (ValueError, StorageConfigurationError):
         return None
     candidate = (dataset_root / str(matched["relative_path"])).resolve()
     if not candidate.is_relative_to(dataset_root) or not candidate.is_file():
@@ -93,8 +135,8 @@ def resolve_dataset_video_path(
         return None
 
     try:
-        dataset_root = resolve_dataset_root(root_path)
-    except ValueError:
+        dataset_root = _resolve_root(root_path)
+    except (ValueError, StorageConfigurationError):
         return None
 
     rel_path = resolve_video_rel_path(
@@ -148,8 +190,8 @@ def resolve_episode_first_frame_target(
         return None
 
     try:
-        dataset_root = resolve_dataset_root(dataset_root_path)
-    except ValueError:
+        dataset_root = _resolve_root(dataset_root_path)
+    except (ValueError, StorageConfigurationError):
         return None
 
     candidate = (dataset_root / str(matched["relative_path"])).resolve()
@@ -194,8 +236,8 @@ def resolve_dataset_sprite_block_specs(
         )
 
     try:
-        dataset_root = resolve_dataset_root(root_path)
-    except ValueError:
+        dataset_root = _resolve_root(root_path)
+    except (ValueError, StorageConfigurationError):
         return None
 
     specs: list[SpriteSlotSpec] = []
@@ -260,8 +302,8 @@ def resolve_dataset_telemetry_block_specs(
         )
 
     try:
-        dataset_root = resolve_dataset_root(root_path)
-    except ValueError:
+        dataset_root = _resolve_root(root_path)
+    except (ValueError, StorageConfigurationError):
         return None
 
     slot_specs: list[TelemetrySlotSpec] = []
