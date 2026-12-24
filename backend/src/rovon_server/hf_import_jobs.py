@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from .database import Dataset, HfImportJob, get_session
@@ -490,17 +490,23 @@ class HfImportJobManager:
                 snapshot = self._to_status(record)
                 executor = self._get_executor()
 
-        executor.submit(
-            self._run_job,
-            job_id,
-            repo_id=repo_id,
-            revision=revision,
-            dataset_name=final_name,
-            team_id=team_id,
-            created_by=created_by,
-            token=token,
-            cancel_event=cancel_event,
-        )
+        def _submit() -> None:
+            executor.submit(
+                self._run_job,
+                job_id,
+                repo_id=repo_id,
+                revision=revision,
+                dataset_name=final_name,
+                team_id=team_id,
+                created_by=created_by,
+                token=token,
+                cancel_event=cancel_event,
+            )
+
+        if self._persist_to_db and session is not None:
+            event.listen(session, "after_commit", lambda _s: _submit(), once=True)
+        else:
+            _submit()
         return snapshot
 
     @staticmethod

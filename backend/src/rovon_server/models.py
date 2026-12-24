@@ -948,7 +948,7 @@ class DeleteDatasetResponse(BaseModel):
     deleted_files: bool
 
 
-CacheClearTarget = Literal["all", "sprites", "telemetry"]
+CacheClearTarget = Literal["all", "sprites", "telemetry", "objects"]
 
 
 class StorageVolumeUsage(BaseModel):
@@ -1047,6 +1047,8 @@ class ClearPreviewCacheResponse(BaseModel):
     sprite_deleted_files: int = Field(ge=0)
     telemetry_deleted_bytes: int = Field(ge=0)
     telemetry_deleted_files: int = Field(ge=0)
+    objects_deleted_bytes: int = Field(default=0, ge=0)
+    objects_deleted_files: int = Field(default=0, ge=0)
     summary: StorageSummaryResponse
 
 

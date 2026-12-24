@@ -71,6 +71,18 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             "Skipping startup local scan because storage backend '%s' uses DB as source of truth.",
             backend.backend_name,
         )
+    try:
+        stale_exp, cleaned_exp = export_job_manager.sweep_stale_and_expired_jobs()
+        stale_hf = hf_import_job_manager.sweep_stale_jobs()
+        if stale_exp or cleaned_exp or stale_hf:
+            logger.info(
+                "Startup job sweep: %d stale export jobs, %d expired export artifacts, %d stale HF import jobs",
+                stale_exp,
+                cleaned_exp,
+                stale_hf,
+            )
+    except Exception:
+        logger.warning("Startup job sweep failed", exc_info=True)
     dataset_event_hub.start()
     try:
         yield

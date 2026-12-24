@@ -14,6 +14,8 @@ from .models import (
     TeamStorageBreakdown,
 )
 from .storage_backend import get_storage_backend
+from .storage_object_cache import clear_object_cache
+from .storage_s3 import S3StorageBackend
 from .storage_stats import (
     CACHE_TEMP_ENTRY_PREFIX,
     DatasetStorageSnapshot,
@@ -203,7 +205,7 @@ def clear_preview_cache(
     cache_dir: Path | None = None,
 ) -> ClearPreviewCacheResponse:
     """Delete preview cache files for authorized teams and return freed totals plus fresh summary."""
-    if target not in ("all", "sprites", "telemetry"):
+    if target not in ("all", "sprites", "telemetry", "objects"):
         raise StorageValidationError(f"Unsupported cache target '{target}'.")
 
     target_teams = resolve_clear_target_teams(snapshots, team_id)
@@ -214,11 +216,14 @@ def clear_preview_cache(
 
     clear_sprites = target in ("all", "sprites")
     clear_telemetry = target in ("all", "telemetry")
+    clear_objects = target in ("all", "objects")
 
     sprite_deleted_bytes = 0
     sprite_deleted_files = 0
     telemetry_deleted_bytes = 0
     telemetry_deleted_files = 0
+    objects_deleted_bytes = 0
+    objects_deleted_files = 0
 
     seen_sprite_dirs: set[Path] = set()
     seen_telemetry_dirs: set[Path] = set()
@@ -242,6 +247,17 @@ def clear_preview_cache(
                         sprite_deleted_bytes += d_bytes
                         sprite_deleted_files += d_files
 
+    if clear_objects:
+        if cache_dir is not None:
+            objects_deleted_bytes, objects_deleted_files = clear_object_cache(cache_dir=active_cache_dir)
+        else:
+            backend = get_storage_backend(datasets_dir=active_datasets_dir)
+            if isinstance(backend, S3StorageBackend):
+                # Use the shared backend cache instance so actively pinned files are skipped.
+                objects_deleted_bytes, objects_deleted_files = backend.object_cache.clear()
+            else:
+                objects_deleted_bytes, objects_deleted_files = clear_object_cache(cache_dir=active_cache_dir)
+
     summary = compute_storage_summary(
         snapshots,
         datasets_dir=active_datasets_dir,
@@ -253,12 +269,14 @@ def clear_preview_cache(
         target=target,
         team_id=normalized_team_id,
         cleared_team_count=len(target_teams),
-        deleted_bytes=sprite_deleted_bytes + telemetry_deleted_bytes,
-        deleted_files=sprite_deleted_files + telemetry_deleted_files,
+        deleted_bytes=sprite_deleted_bytes + telemetry_deleted_bytes + objects_deleted_bytes,
+        deleted_files=sprite_deleted_files + telemetry_deleted_files + objects_deleted_files,
         sprite_deleted_bytes=sprite_deleted_bytes,
         sprite_deleted_files=sprite_deleted_files,
         telemetry_deleted_bytes=telemetry_deleted_bytes,
         telemetry_deleted_files=telemetry_deleted_files,
+        objects_deleted_bytes=objects_deleted_bytes,
+        objects_deleted_files=objects_deleted_files,
         summary=summary,
     )
 

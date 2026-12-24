@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from .database import Dataset, ExportJob, get_session
@@ -774,7 +774,15 @@ class ExportJobManager:
             with self._lock:
                 self._cancel_events[job_id] = threading.Event()
                 executor = self._get_executor()
-            executor.submit(self._run_job_db, job_id, dataset_id, episodes_per_shard)
+
+            def _submit() -> None:
+                executor.submit(self._run_job_db, job_id, dataset_id, episodes_per_shard)
+
+            if session is not None:
+                # Defer worker start until the caller's transaction commits so the worker sees the row.
+                event.listen(session, "after_commit", lambda _s: _submit(), once=True)
+            else:
+                _submit()
             return status_snapshot
 
         now_iso = datetime.now(UTC).isoformat()
@@ -838,19 +846,26 @@ class ExportJobManager:
             with self._lock:
                 self._cancel_events[job_id] = threading.Event()
                 executor = self._get_executor()
-            executor.submit(
-                self._run_hf_job,
-                job_id,
-                dataset_id,
-                repo_id=repo_id,
-                repo_mode=repo_mode,
-                overwrite_existing=overwrite_existing,
-                private=private,
-                create_pr=create_pr,
-                commit_message=commit_message,
-                episodes_per_shard=episodes_per_shard,
-                token=token,
-            )
+
+            def _submit_hf() -> None:
+                executor.submit(
+                    self._run_hf_job,
+                    job_id,
+                    dataset_id,
+                    repo_id=repo_id,
+                    repo_mode=repo_mode,
+                    overwrite_existing=overwrite_existing,
+                    private=private,
+                    create_pr=create_pr,
+                    commit_message=commit_message,
+                    episodes_per_shard=episodes_per_shard,
+                    token=token,
+                )
+
+            if session is not None:
+                event.listen(session, "after_commit", lambda _s: _submit_hf(), once=True)
+            else:
+                _submit_hf()
             return status_snapshot
 
         now_iso = datetime.now(UTC).isoformat()

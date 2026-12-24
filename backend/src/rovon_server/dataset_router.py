@@ -70,7 +70,7 @@ from .services import (
     list_datasets,
 )
 from .storage_backend import get_storage_backend
-from .storage_s3 import S3StorageBackend
+from .storage_s3 import RangeNotSatisfiableError, S3StorageBackend
 from .storage_s3_profiles import build_content_disposition
 from .team_router import _raise_team_http_error
 from .teams import (
@@ -265,7 +265,7 @@ def delete_dataset_endpoint(
     db: Session = Depends(get_db),
 ) -> DeleteDatasetResponse:
     """Delete a dataset from the team (unlinking symlinks safely without deleting link targets)."""
-    res = delete_dataset(db, auth_ctx, delete_files=delete_files)
+    res = delete_dataset(db, auth_ctx, delete_files=delete_files, defer_storage_cleanup=True)
     db.commit()
     return res
 
@@ -422,12 +422,14 @@ def post_start_export_job(
 ) -> ExportJobStatus:
     """Start an asynchronous sharded export job for ``dataset_id``."""
     try:
-        return export_job_manager.start_job(
+        job = export_job_manager.start_job(
             dataset_id,
             episodes_per_shard=payload.episodes_per_shard if payload else None,
             created_by_user_id=str(auth_ctx.user.id),
             session=db,
         )
+        db.commit()
+        return job
     except ExportNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ExportValidationError as exc:
@@ -543,6 +545,8 @@ async def download_export_job(
                 request.headers.get("range"),
                 content_type="application/zip",
             )
+        except RangeNotSatisfiableError as exc:
+            raise HTTPException(status_code=416, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=f"Export job '{job_id}' artifact not found") from exc
         headers["Cache-Control"] = "no-store"

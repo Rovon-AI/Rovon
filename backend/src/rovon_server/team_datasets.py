@@ -243,8 +243,16 @@ def delete_dataset(
     auth_ctx: AuthorizedDatasetContext,
     *,
     delete_files: bool = True,
+    defer_storage_cleanup: bool = False,
 ) -> DeleteDatasetResponse:
-    """Delete a dataset's database records (and optionally local files/symlink)."""
+    """Delete a dataset's database records (and optionally local/S3 files and export ZIPs).
+
+    When ``defer_storage_cleanup=True`` (used by HTTP routes), physical file and export
+    artifact deletion runs strictly via SQLAlchemy ``after_commit`` so a transaction
+    rollback can never destroy live files referenced by surviving DB rows.
+    """
+    from sqlalchemy import event
+
     dataset_id = auth_ctx.dataset.id
     dataset_name = auth_ctx.dataset.name
     total_episodes = int(auth_ctx.dataset.total_episodes or 0)
@@ -271,15 +279,26 @@ def delete_dataset(
     )
     db.flush()
 
-    for artifact_backend, artifact_key in export_artifacts:
-        delete_export_artifact(artifact_backend, artifact_key)
+    def _run_cleanup() -> bool:
+        for artifact_backend, artifact_key in export_artifacts:
+            delete_export_artifact(artifact_backend, artifact_key)
+        return cleanup_dataset_storage(
+            dataset_id,
+            cameras_json,
+            stored_root_path,
+            delete_files=delete_files,
+        )
 
-    deleted_files = cleanup_dataset_storage(
-        dataset_id,
-        cameras_json,
-        stored_root_path,
-        delete_files=delete_files,
-    )
+    if defer_storage_cleanup:
+        deleted_files = bool(delete_files)
+
+        def _after_commit(_session: Session) -> None:
+            _run_cleanup()
+
+        event.listen(db, "after_commit", _after_commit, once=True)
+    else:
+        deleted_files = _run_cleanup()
+
     record_team_audit_log(
         db,
         team_id=team_id,

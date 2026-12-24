@@ -20,7 +20,9 @@ from sqlalchemy.orm import Session, joinedload
 from .database import CuratedEpisode, Episode, session_scope
 from .editor import EditNotFoundError, parse_curated_id
 from .models import AxisGroupInfo, EpisodeTelemetryResponse
-from .storage_backend import resolve_dataset_root_via_backend
+from .s3_virtual_root import materialize_s3_virtual_root
+from .storage_backend import StorageKeyError, get_storage_backend, resolve_dataset_root_via_backend
+from .storage_s3 import S3StorageBackend
 
 TELEMETRY_CACHE_CAPACITY = 128
 EPISODE_TELEMETRY_CACHE_CAPACITY = 256
@@ -359,10 +361,18 @@ def _load_curated_episode_source_snapshot(
         ce_id_str = str(ce.id)
         raw_clips = list(ce.clips)
 
-    try:
-        dataset_root = resolve_dataset_root_via_backend(dataset_root_path)
-    except ValueError:
-        return None
+    backend = get_storage_backend()
+    if isinstance(backend, S3StorageBackend):
+        try:
+            root_key = backend.normalize_dataset_root_key(dataset_root_path)
+        except StorageKeyError:
+            return None
+        dataset_root = Path(root_key)
+    else:
+        try:
+            dataset_root = resolve_dataset_root_via_backend(dataset_root_path)
+        except ValueError:
+            return None
 
     return _CuratedEpisodeSourceSnapshot(
         episode_id=ce_id_str,
@@ -384,23 +394,45 @@ def get_episode_telemetry(
     if snapshot is None:
         return None
 
+    backend = get_storage_backend()
+    is_s3 = isinstance(backend, S3StorageBackend)
+    cache_prefix = f"s3:{snapshot.dataset_root.as_posix()}" if is_s3 else str(snapshot.dataset_root)
     cache_key = (
         snapshot.episode_id,
-        f"{snapshot.dataset_root}:{_clips_fingerprint(snapshot.raw_clips)}",
+        f"{cache_prefix}:{_clips_fingerprint(snapshot.raw_clips)}",
         snapshot.fps,
     )
     cached = _telemetry_cache.get(cache_key)
     if cached is not None:
         return cached
 
-    telemetry = _load_curated_telemetry(
-        dataset_root=snapshot.dataset_root,
-        episode_id=snapshot.episode_id,
-        raw_clips=snapshot.raw_clips,
-        source_by_id=snapshot.source_by_id,
-        fps=snapshot.fps,
-        state_info=snapshot.state_info,
-        action_info=snapshot.action_info,
-    )
+    if is_s3:
+        rel_paths = [
+            str(snapshot.source_by_id[str(c["source_episode_id"])].data_relative_path)
+            for c in snapshot.raw_clips
+            if str(c["source_episode_id"]) in snapshot.source_by_id
+        ]
+        with materialize_s3_virtual_root(
+            backend, snapshot.dataset_root.as_posix(), rel_paths
+        ) as view_root:
+            telemetry = _load_curated_telemetry(
+                dataset_root=view_root,
+                episode_id=snapshot.episode_id,
+                raw_clips=snapshot.raw_clips,
+                source_by_id=snapshot.source_by_id,
+                fps=snapshot.fps,
+                state_info=snapshot.state_info,
+                action_info=snapshot.action_info,
+            )
+    else:
+        telemetry = _load_curated_telemetry(
+            dataset_root=snapshot.dataset_root,
+            episode_id=snapshot.episode_id,
+            raw_clips=snapshot.raw_clips,
+            source_by_id=snapshot.source_by_id,
+            fps=snapshot.fps,
+            state_info=snapshot.state_info,
+            action_info=snapshot.action_info,
+        )
     _telemetry_cache.set(cache_key, telemetry)
     return telemetry

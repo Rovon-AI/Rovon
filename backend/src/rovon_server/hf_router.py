@@ -192,14 +192,17 @@ def post_start_hf_import_job(
         )
 
     try:
-        return hf_import_job_manager.start_job(
+        job = hf_import_job_manager.start_job(
             repo_id=repo_id,
             revision=revision,
             dataset_name=candidate_name,
             team_id=target_ctx.team.id,
             created_by=current_user.id,
             token=effective_token,
+            session=db,
         )
+        db.commit()
+        return job
     except ImportValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -310,7 +313,7 @@ def post_start_hf_export_job(
         )
 
     try:
-        return export_job_manager.start_hf_job(
+        job = export_job_manager.start_hf_job(
             dataset_id,
             repo_id=repo_id,
             repo_mode=payload.repo_mode,
@@ -323,6 +326,8 @@ def post_start_hf_export_job(
             created_by_user_id=str(auth_ctx.user.id),
             session=db,
         )
+        db.commit()
+        return job
     except ExportNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ExportValidationError as exc:

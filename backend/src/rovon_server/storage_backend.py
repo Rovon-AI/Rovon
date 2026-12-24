@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
@@ -231,21 +232,51 @@ def get_storage_backend_name() -> StorageBackendName:
     )
 
 
-def get_storage_backend(*, datasets_dir: Path | None = None) -> StorageBackend:
-    """Instantiate the active storage backend from environment configuration.
+_s3_backend_lock = threading.Lock()
+_cached_s3_backend_key: tuple[object, ...] | None = None
+_cached_s3_backend: StorageBackend | None = None
 
-    Why no singleton caching for ``local``: backend tests override ``ROVON_DATASETS_DIR``
+
+def reset_storage_backend_cache() -> None:
+    """Clear the cached ``S3StorageBackend`` instance (intended for tests or config reloads)."""
+    global _cached_s3_backend_key, _cached_s3_backend
+    with _s3_backend_lock:
+        _cached_s3_backend_key = None
+        _cached_s3_backend = None
+
+
+def get_storage_backend(*, datasets_dir: Path | None = None) -> StorageBackend:
+    """Instantiate or reuse the active storage backend from environment configuration.
+
+    Why cache ``S3StorageBackend`` by resolved profile + cache dir:
+    - Reuses boto3 clients across requests instead of recreating TLS pools per request.
+    - Shares ``LocalObjectCache`` reference-counted pins and per-key download locks
+      across concurrent requests in the same process so eviction cannot delete in-use files.
+
+    Why no caching for ``local``: backend tests override ``ROVON_DATASETS_DIR``
     dynamically per test case; ``LocalStorageBackend`` resolves ``get_datasets_dir()``
     at call time when ``datasets_dir`` is omitted.
     """
+    global _cached_s3_backend_key, _cached_s3_backend
     name = get_storage_backend_name()
     if name == "local":
         from .storage_local import LocalStorageBackend
 
         return LocalStorageBackend(datasets_dir=datasets_dir)
-    from .storage_s3 import S3StorageBackend
 
-    return S3StorageBackend.from_env()
+    from .database import get_cache_dir
+    from .storage_s3 import S3StorageBackend
+    from .storage_s3_profiles import load_s3_profile_from_env
+
+    profile = load_s3_profile_from_env()
+    cache_key = (profile, str(get_cache_dir().resolve()))
+    with _s3_backend_lock:
+        if _cached_s3_backend is not None and _cached_s3_backend_key == cache_key:
+            return _cached_s3_backend
+        instance = S3StorageBackend(profile)
+        _cached_s3_backend_key = cache_key
+        _cached_s3_backend = instance
+        return instance
 
 
 def resolve_dataset_root_via_backend(
