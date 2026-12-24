@@ -69,6 +69,7 @@ from .services import (
     get_workspace_bootstrap,
     list_datasets,
 )
+from .storage_backend import get_storage_backend
 from .team_router import _raise_team_http_error
 from .teams import (
     TeamConflictError,
@@ -191,6 +192,11 @@ def post_scan(
     db: Session = Depends(get_db),
 ) -> ScanResult:
     """Scan local datasets directory and synchronize PostgreSQL index."""
+    if not get_storage_backend().supports_local_scan:
+        raise HTTPException(
+            status_code=400,
+            detail="Local directory scan is not supported when ROVON_STORAGE_BACKEND=s3. Import datasets via the API instead.",
+        )
     target_ctx = resolve_import_target_team(db, current_user, team_id, prefer_default=True)
     result = scan_datasets(
         session=db,

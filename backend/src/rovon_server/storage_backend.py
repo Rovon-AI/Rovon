@@ -243,9 +243,9 @@ def get_storage_backend(*, datasets_dir: Path | None = None) -> StorageBackend:
         from .storage_local import LocalStorageBackend
 
         return LocalStorageBackend(datasets_dir=datasets_dir)
-    raise StorageConfigurationError(
-        "S3 storage backend ('ROVON_STORAGE_BACKEND=s3') is not enabled in this build yet."
-    )
+    from .storage_s3 import S3StorageBackend
+
+    return S3StorageBackend.from_env()
 
 
 def resolve_dataset_root_via_backend(

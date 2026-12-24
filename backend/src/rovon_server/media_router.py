@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -20,6 +20,7 @@ from .authorization import (
     run_with_short_lived_db,
 )
 from .database import User, get_db
+from .media_paths import resolve_dataset_video_key, resolve_episode_video_key
 from .services import (
     resolve_dataset_sprite_block_specs,
     resolve_dataset_telemetry_block_specs,
@@ -27,6 +28,8 @@ from .services import (
     resolve_episode_first_frame_target,
     resolve_episode_video_path,
 )
+from .storage_backend import get_storage_backend
+from .storage_s3 import RangeNotSatisfiableError, S3StorageBackend
 from .telemetry_blocks import (
     TelemetryBlockError,
     compute_telemetry_block_fingerprint,
@@ -73,6 +76,54 @@ def _build_video_stream_response(video_path: Path, request: Request) -> Response
             },
         )
     return file_response
+
+
+def _build_s3_video_stream_response(
+    backend: S3StorageBackend,
+    key: str,
+    request: Request,
+    *,
+    not_found_detail: str,
+) -> Response:
+    """Serve an S3-backed MP4 shard via presigned 302 redirect or App Range proxy."""
+    try:
+        target = backend.resolve_media_target(key, content_type="video/mp4")
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=not_found_detail) from exc
+
+    if target.mode == "presigned" and target.url:
+        return RedirectResponse(
+            url=target.url,
+            status_code=302,
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+    if request.method == "HEAD":
+        obj_stat = backend.stat(key)
+        if obj_stat is None:
+            raise HTTPException(status_code=404, detail=not_found_detail)
+        headers: dict[str, str] = {
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "private, max-age=3600",
+            "Content-Length": str(obj_stat.size),
+            "Content-Type": "video/mp4",
+        }
+        if obj_stat.etag:
+            headers["ETag"] = obj_stat.etag
+        return Response(status_code=200, headers=headers)
+
+    try:
+        status_code, headers, body_iter = backend.open_range_stream(
+            key,
+            request.headers.get("range"),
+            content_type="video/mp4",
+        )
+    except RangeNotSatisfiableError as exc:
+        raise HTTPException(status_code=416, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=not_found_detail) from exc
+
+    return StreamingResponse(body_iter, status_code=status_code, headers=headers)
 
 
 @router.get("/datasets/{dataset_id}/videos/{camera_key}/{chunk_index}/{file_index}/frame")
@@ -330,17 +381,24 @@ def stream_dataset_video(
     db: Session = Depends(get_db),
 ) -> Response:
     """Stream a physical dataset camera MP4 shard with bounded HTTP Range support."""
+    not_found_detail = (
+        f"Video stream not found for dataset '{dataset_id}' camera '{camera_key}' "
+        f"(chunk {chunk_index}, file {file_index})"
+    )
+    backend = get_storage_backend()
+    if isinstance(backend, S3StorageBackend):
+        key = resolve_dataset_video_key(dataset_id, camera_key, chunk_index, file_index, session=db)
+        if key is None:
+            raise HTTPException(status_code=404, detail=not_found_detail)
+        return _build_s3_video_stream_response(
+            backend, key, request, not_found_detail=not_found_detail
+        )
+
     video_path = resolve_dataset_video_path(
         dataset_id, camera_key, chunk_index, file_index, session=db
     )
     if video_path is None:
-        raise HTTPException(
-            status_code=404,
-            detail=(
-                f"Video stream not found for dataset '{dataset_id}' camera '{camera_key}' "
-                f"(chunk {chunk_index}, file {file_index})"
-            ),
-        )
+        raise HTTPException(status_code=404, detail=not_found_detail)
     return _build_video_stream_response(video_path, request)
 
 
@@ -353,10 +411,17 @@ def stream_episode_video(
     db: Session = Depends(get_db),
 ) -> Response:
     """Stream an episode's MP4 file with bounded HTTP Range (206 Partial Content) support."""
+    not_found_detail = f"Video stream not found for episode '{episode_id}' camera '{camera_key}'"
+    backend = get_storage_backend()
+    if isinstance(backend, S3StorageBackend):
+        key = resolve_episode_video_key(episode_id, camera_key, session=db)
+        if key is None:
+            raise HTTPException(status_code=404, detail=not_found_detail)
+        return _build_s3_video_stream_response(
+            backend, key, request, not_found_detail=not_found_detail
+        )
+
     video_path = resolve_episode_video_path(episode_id, camera_key, session=db)
     if video_path is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Video stream not found for episode '{episode_id}' camera '{camera_key}'",
-        )
+        raise HTTPException(status_code=404, detail=not_found_detail)
     return _build_video_stream_response(video_path, request)

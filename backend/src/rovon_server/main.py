@@ -21,6 +21,7 @@ from .realtime import dataset_event_hub
 from .routers import router
 from .scanner import scan_datasets
 from .static_frontend import register_frontend_routes
+from .storage_backend import get_storage_backend
 from .storage_router import storage_router
 from .team_router import team_router
 
@@ -57,12 +58,19 @@ def _is_docs_enabled() -> bool:
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Initialize PostgreSQL schema and scan local LeRobot datasets on server startup."""
     init_db()
-    result = scan_datasets()
-    logger.info(
-        "Startup scan completed: %d datasets, %d episodes",
-        result.datasets_scanned,
-        result.episodes_indexed,
-    )
+    backend = get_storage_backend()
+    if backend.supports_local_scan:
+        result = scan_datasets()
+        logger.info(
+            "Startup scan completed: %d datasets, %d episodes",
+            result.datasets_scanned,
+            result.episodes_indexed,
+        )
+    else:
+        logger.info(
+            "Skipping startup local scan because storage backend '%s' uses DB as source of truth.",
+            backend.backend_name,
+        )
     dataset_event_hub.start()
     try:
         yield

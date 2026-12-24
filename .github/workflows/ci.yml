@@ -43,7 +43,7 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: backend
-        run: uv sync --frozen
+        run: uv sync --frozen --extra s3
 
       - name: Run Ruff lint checks
         working-directory: backend
@@ -165,7 +165,7 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: backend
-        run: uv sync --frozen
+        run: uv sync --frozen --extra s3
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v7

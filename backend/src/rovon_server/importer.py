@@ -47,6 +47,8 @@ from .import_validation import (
 from .lerobot_v21_converter import convert_v21_to_v3
 from .models import ImportDatasetResult, LocalImportMode
 from .scanner import index_single_dataset
+from .scanner_metadata import load_task_lookup
+from .storage_backend import StorageKeyError, get_storage_backend
 from .teams import ensure_default_team
 
 CONVERTED_SUBDIR_NAME = "converted_v3"
@@ -64,6 +66,9 @@ class StagedDatasetImport:
     episode_rows: list[dict[str, Any]]
     hf_repo_id: str | None = None
     hf_revision: str | None = None
+    storage_bytes: int | None = None
+    storage_key: str | None = None
+    preloaded_task_lookup: dict[int, str] | None = None
 
 
 def prepare_staged_zip_import(
@@ -115,7 +120,17 @@ def prepare_staged_zip_import(
             promote_root = source_root
 
         check_cancelled(cancel_event)
-        atomic_promote_from_staging(promote_root, destination, final_id)
+        storage_backend = get_storage_backend()
+        storage_bytes: int | None = None
+        storage_key: str | None = None
+        task_lookup: dict[int, str] | None = None
+        if storage_backend.backend_name == "s3":
+            # Load tasks lookup before staging cleanup deletes meta/tasks.parquet.
+            task_lookup = load_task_lookup(promote_root)
+            storage_key = f"{team_id}/{final_id}" if team_id else final_id
+            storage_bytes = storage_backend.upload_directory(promote_root, storage_key)
+        else:
+            atomic_promote_from_staging(promote_root, destination, final_id)
         return StagedDatasetImport(
             target_datasets_dir=target_datasets_dir,
             destination=destination,
@@ -123,6 +138,9 @@ def prepare_staged_zip_import(
             dataset_name=final_name,
             info=info,
             episode_rows=episode_rows,
+            storage_bytes=storage_bytes,
+            storage_key=storage_key,
+            preloaded_task_lookup=task_lookup,
         )
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
@@ -166,6 +184,18 @@ def index_staged_dataset_import(
 ) -> ImportDatasetResult:
     """Register an atomically promoted dataset in PostgreSQL without full rescan."""
     resolved_team_id: uuid.UUID | None = team_id
+
+    def _rollback_staged() -> None:
+        if staged.storage_key:
+            backend = get_storage_backend()
+            if backend.backend_name == "s3":
+                try:
+                    backend.delete_prefix(staged.storage_key)
+                except (StorageKeyError, Exception):
+                    pass
+                return
+        rollback_destination(staged.destination)
+
     try:
         if session is not None:
             resolved_team_id = resolved_team_id or ensure_default_team(session).id
@@ -176,12 +206,14 @@ def index_staged_dataset_import(
                 session=session,
                 preloaded_info=staged.info,
                 preloaded_episode_rows=staged.episode_rows,
+                preloaded_task_lookup=staged.preloaded_task_lookup,
                 team_id=resolved_team_id,
                 created_by=created_by,
                 dataset_id=staged.dataset_id,
                 dataset_name=staged.dataset_name,
                 hf_repo_id=staged.hf_repo_id,
                 hf_revision=staged.hf_revision,
+                storage_bytes=staged.storage_bytes,
             )
         else:
             init_db()
@@ -194,20 +226,22 @@ def index_staged_dataset_import(
                     session=db,
                     preloaded_info=staged.info,
                     preloaded_episode_rows=staged.episode_rows,
+                    preloaded_task_lookup=staged.preloaded_task_lookup,
                     team_id=resolved_team_id,
                     created_by=created_by,
                     dataset_id=staged.dataset_id,
                     dataset_name=staged.dataset_name,
                     hf_repo_id=staged.hf_repo_id,
                     hf_revision=staged.hf_revision,
+                    storage_bytes=staged.storage_bytes,
                 )
     except IntegrityError as exc:
-        rollback_destination(staged.destination)
+        _rollback_staged()
         raise DatasetConflictError(
             f"Dataset '{staged.dataset_name}' already exists in this team. Provide a different dataset name."
         ) from exc
     except Exception as exc:
-        rollback_destination(staged.destination)
+        _rollback_staged()
         if isinstance(exc, (ImportValidationError, DatasetConflictError)):
             raise
         raise ImportValidationError(f"Dataset failed database indexing: {exc}") from exc
@@ -361,6 +395,14 @@ def prepare_local_dataset_import(
     destination = check_destination_available(target_datasets_dir, final_id, team_id=team_id)
 
     check_cancelled(cancel_event)
+    storage_backend = get_storage_backend()
+    if mode == "link" and not storage_backend.supports_local_link:
+        raise ImportValidationError(
+            "Local 'link' mode is not supported when ROVON_STORAGE_BACKEND=s3; use 'copy' mode instead."
+        )
+    storage_bytes: int | None = None
+    storage_key: str | None = None
+    task_lookup: dict[int, str] | None = None
     if mode == "link":
         try:
             os.symlink(resolved_source, destination, target_is_directory=True)
@@ -394,7 +436,12 @@ def prepare_local_dataset_import(
                     copy_function=_cancellable_copy2,
                 )
             check_cancelled(cancel_event)
-            atomic_promote_from_staging(staged_copy, destination, final_id)
+            if storage_backend.backend_name == "s3":
+                task_lookup = load_task_lookup(staged_copy)
+                storage_key = f"{team_id}/{final_id}" if team_id else final_id
+                storage_bytes = storage_backend.upload_directory(staged_copy, storage_key)
+            else:
+                atomic_promote_from_staging(staged_copy, destination, final_id)
         finally:
             shutil.rmtree(staging_dir, ignore_errors=True)
 
@@ -405,6 +452,9 @@ def prepare_local_dataset_import(
         dataset_name=final_name,
         info=info,
         episode_rows=episode_rows or [],
+        storage_bytes=storage_bytes,
+        storage_key=storage_key,
+        preloaded_task_lookup=task_lookup,
     )
 
 
