@@ -13,6 +13,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     Double,
@@ -231,6 +232,8 @@ class Dataset(Base):
     action_info_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     hf_repo_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     hf_revision: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Measured total byte size of managed dataset files; NULL means unmeasured (e.g. legacy DB or link mode).
+    storage_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)
 
     team: Mapped[Team] = relationship("Team", back_populates="datasets")

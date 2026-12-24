@@ -13,6 +13,7 @@ from .models import (
     StorageSummaryResponse,
     TeamStorageBreakdown,
 )
+from .storage_backend import get_storage_backend
 from .storage_stats import (
     CACHE_TEMP_ENTRY_PREFIX,
     DatasetStorageSnapshot,
@@ -43,6 +44,7 @@ def compute_storage_summary(
     """Compute volume capacity and per-team dataset/cache breakdowns for ``snapshots``."""
     active_datasets_dir = (datasets_dir or get_datasets_dir()).resolve()
     active_cache_dir = (cache_dir or get_cache_dir()).resolve()
+    storage_backend_name = get_storage_backend(datasets_dir=active_datasets_dir).backend_name
 
     datasets_volume, cache_volume, cache_on_same_volume = read_volume_info(
         active_datasets_dir,
@@ -55,6 +57,7 @@ def compute_storage_summary(
     total_dataset_count = 0
     managed_dataset_count = 0
     linked_dataset_count = 0
+    unmeasured_dataset_count = 0
     managed_dataset_bytes = 0
     sprite_cache_bytes = 0
     sprite_cache_files = 0
@@ -69,6 +72,7 @@ def compute_storage_summary(
     for team in snapshots:
         team_managed_count = 0
         team_linked_count = 0
+        team_unmeasured_count = 0
         team_managed_bytes = 0
         team_sprite_bytes = 0
         team_sprite_files = 0
@@ -79,13 +83,23 @@ def compute_storage_summary(
         seen_telemetry_dirs: set[Path] = set()
 
         for ds in team.datasets:
-            kind, resolved_dir = classify_dataset_entry(ds.root_path, active_datasets_dir)
-            if kind == "managed" and resolved_dir is not None:
+            if storage_backend_name == "local":
+                kind, resolved_dir = classify_dataset_entry(ds.root_path, active_datasets_dir)
+                if kind == "managed" and resolved_dir is not None:
+                    team_managed_count += 1
+                    ds_bytes, _ = compute_directory_stats(resolved_dir)
+                    team_managed_bytes += ds_bytes
+                elif kind == "linked":
+                    team_linked_count += 1
+                elif ds.storage_bytes is None:
+                    team_unmeasured_count += 1
+            else:
                 team_managed_count += 1
-                ds_bytes, _ = compute_directory_stats(resolved_dir)
-                team_managed_bytes += ds_bytes
-            elif kind == "linked":
-                team_linked_count += 1
+                if ds.storage_bytes is None:
+                    # Keep NULL distinct from 0 bytes so legacy/unmeasured datasets are surfaced clearly.
+                    team_unmeasured_count += 1
+                else:
+                    team_managed_bytes += max(0, int(ds.storage_bytes))
 
             tel_dir = telemetry_root / get_telemetry_cache_namespace(ds.dataset_id)
             if tel_dir not in seen_telemetry_dirs:
@@ -115,6 +129,7 @@ def compute_storage_summary(
                 dataset_count=team_dataset_count,
                 managed_dataset_count=team_managed_count,
                 linked_dataset_count=team_linked_count,
+                unmeasured_dataset_count=team_unmeasured_count,
                 managed_dataset_bytes=team_managed_bytes,
                 sprite_cache_bytes=team_sprite_bytes,
                 sprite_cache_files=team_sprite_files,
@@ -127,6 +142,7 @@ def compute_storage_summary(
         total_dataset_count += team_dataset_count
         managed_dataset_count += team_managed_count
         linked_dataset_count += team_linked_count
+        unmeasured_dataset_count += team_unmeasured_count
         managed_dataset_bytes += team_managed_bytes
         sprite_cache_bytes += team_sprite_bytes
         sprite_cache_files += team_sprite_files
@@ -141,12 +157,14 @@ def compute_storage_summary(
             clearable_telemetry_cache_files += team_telemetry_files
 
     return StorageSummaryResponse(
+        storage_backend=storage_backend_name,
         datasets_volume=datasets_volume,
         cache_volume=cache_volume,
         cache_on_same_volume=cache_on_same_volume,
         total_dataset_count=total_dataset_count,
         managed_dataset_count=managed_dataset_count,
         linked_dataset_count=linked_dataset_count,
+        unmeasured_dataset_count=unmeasured_dataset_count,
         managed_dataset_bytes=managed_dataset_bytes,
         sprite_cache_bytes=sprite_cache_bytes,
         sprite_cache_files=sprite_cache_files,

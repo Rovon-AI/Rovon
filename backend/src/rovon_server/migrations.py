@@ -119,6 +119,10 @@ def ensure_team_schema_migrations(conn: Any, inspector: Any) -> None:
                 text("CREATE UNIQUE INDEX IF NOT EXISTS uq_datasets_team_name ON datasets (team_id, name)")
             )
 
+        if "storage_bytes" not in ds_columns:
+            # Keep existing rows NULL (unmeasured) rather than backfilling 0 bytes.
+            conn.execute(text("ALTER TABLE datasets ADD COLUMN storage_bytes BIGINT"))
+
         if "hf_repo_id" not in ds_columns:
             conn.execute(text("ALTER TABLE datasets ADD COLUMN hf_repo_id TEXT"))
         if "hf_revision" not in ds_columns:

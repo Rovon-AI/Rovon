@@ -960,7 +960,12 @@ class StorageVolumeUsage(BaseModel):
 
 
 class TeamStorageBreakdown(BaseModel):
-    """Per-team dataset storage and preview cache usage summary."""
+    """Per-team dataset storage and preview cache usage summary.
+
+    Note: ``managed_dataset_bytes`` reflects recorded/measured dataset file bytes and
+    may differ from cloud bucket billing (incomplete multipart uploads, versioning)
+    or per-server local preview caches (``ROVON_CACHE_DIR``).
+    """
 
     team_id: str
     team_name: str
@@ -970,6 +975,7 @@ class TeamStorageBreakdown(BaseModel):
     dataset_count: int = Field(ge=0)
     managed_dataset_count: int = Field(ge=0)
     linked_dataset_count: int = Field(ge=0)
+    unmeasured_dataset_count: int = Field(default=0, ge=0)
     managed_dataset_bytes: int = Field(ge=0)
     sprite_cache_bytes: int = Field(ge=0)
     sprite_cache_files: int = Field(ge=0)
@@ -979,14 +985,21 @@ class TeamStorageBreakdown(BaseModel):
 
 
 class StorageSummaryResponse(BaseModel):
-    """User-scoped dataset volume capacity and preview cache breakdown."""
+    """User-scoped dataset volume capacity and preview cache breakdown.
 
+    Note: ``managed_dataset_bytes`` reflects recorded/measured dataset file bytes and
+    may differ from cloud bucket billing (incomplete multipart uploads, versioning)
+    or per-server local preview caches (``ROVON_CACHE_DIR``).
+    """
+
+    storage_backend: Literal["local", "s3"] = "local"
     datasets_volume: StorageVolumeUsage
     cache_volume: StorageVolumeUsage
     cache_on_same_volume: bool
     total_dataset_count: int = Field(ge=0)
     managed_dataset_count: int = Field(ge=0)
     linked_dataset_count: int = Field(ge=0)
+    unmeasured_dataset_count: int = Field(default=0, ge=0)
     managed_dataset_bytes: int = Field(ge=0)
     sprite_cache_bytes: int = Field(ge=0)
     sprite_cache_files: int = Field(ge=0)

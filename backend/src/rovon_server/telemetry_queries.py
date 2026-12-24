@@ -17,9 +17,10 @@ import pyarrow.parquet as pq
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from .database import CuratedEpisode, Episode, resolve_dataset_root, session_scope
+from .database import CuratedEpisode, Episode, session_scope
 from .editor import EditNotFoundError, parse_curated_id
 from .models import AxisGroupInfo, EpisodeTelemetryResponse
+from .storage_backend import resolve_dataset_root_via_backend
 
 TELEMETRY_CACHE_CAPACITY = 128
 EPISODE_TELEMETRY_CACHE_CAPACITY = 256
@@ -359,7 +360,7 @@ def _load_curated_episode_source_snapshot(
         raw_clips = list(ce.clips)
 
     try:
-        dataset_root = resolve_dataset_root(dataset_root_path)
+        dataset_root = resolve_dataset_root_via_backend(dataset_root_path)
     except ValueError:
         return None
 

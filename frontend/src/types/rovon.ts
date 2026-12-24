@@ -633,6 +633,7 @@ export interface TeamStorageBreakdown {
   dataset_count: number;
   managed_dataset_count: number;
   linked_dataset_count: number;
+  unmeasured_dataset_count?: number;
   managed_dataset_bytes: number;
   sprite_cache_bytes: number;
   sprite_cache_files: number;
@@ -642,12 +643,14 @@ export interface TeamStorageBreakdown {
 }
 
 export interface StorageSummaryResponse {
+  storage_backend?: "local" | "s3";
   datasets_volume: StorageVolumeUsage;
   cache_volume: StorageVolumeUsage;
   cache_on_same_volume: boolean;
   total_dataset_count: number;
   managed_dataset_count: number;
   linked_dataset_count: number;
+  unmeasured_dataset_count?: number;
   managed_dataset_bytes: number;
   sprite_cache_bytes: number;
   sprite_cache_files: number;

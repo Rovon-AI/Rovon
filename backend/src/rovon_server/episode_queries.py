@@ -17,7 +17,7 @@ import pyarrow.parquet as pq
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from .database import CuratedEpisode, Dataset, Episode, User, resolve_dataset_root, session_scope
+from .database import CuratedEpisode, Dataset, Episode, User, session_scope
 from .editor import (
     EditNotFoundError,
     compute_episode_ordinal_index,
@@ -41,6 +41,7 @@ from .models import (
     ResolvedDatasetEpisodesResponse,
 )
 from .profile import build_avatar_url
+from .storage_backend import resolve_dataset_root_via_backend
 from .telemetry_queries import (
     _BoundedLruCache,
     _clips_fingerprint,
@@ -507,7 +508,7 @@ def get_episode_detail(
 
     if include_preview:
         try:
-            dataset_root = resolve_dataset_root(dataset_root_path)
+            dataset_root = resolve_dataset_root_via_backend(dataset_root_path)
         except ValueError:
             return None
 

@@ -40,6 +40,8 @@ from .scanner_metadata import (
     resolve_data_rel_path,
     resolve_video_rel_path,
 )
+from .storage_backend import normalize_dataset_root_key
+from .storage_stats import compute_directory_stats
 from .teams import ensure_default_team
 
 logger = logging.getLogger(__name__)
@@ -145,13 +147,25 @@ def _upsert_dataset_and_episodes(
     dataset_name: str | None = None,
     hf_repo_id: str | None = None,
     hf_revision: str | None = None,
+    storage_bytes: int | None = None,
 ) -> tuple[str, int]:
     """Parse one dataset directory and upsert its source + initial curated records."""
     resolved_id = dataset_id or dataset_root.name
     resolved_name = dataset_name or dataset_root.name
     resolved_team_id = default_team_id or ensure_default_team(session).id
     # Preserve lexical path under datasets_dir so top-level or team-scoped symlink imports resolve cleanly.
-    relative_root = Path(os.path.abspath(dataset_root)).relative_to(Path(os.path.abspath(datasets_dir))).as_posix()
+    lexical_root = Path(os.path.abspath(dataset_root))
+    relative_root = normalize_dataset_root_key(
+        lexical_root.relative_to(Path(os.path.abspath(datasets_dir))).as_posix(),
+        datasets_dir=datasets_dir,
+    )
+    if storage_bytes is not None:
+        resolved_storage_bytes: int | None = max(0, int(storage_bytes))
+    elif lexical_root.is_symlink():
+        # Linked datasets live outside managed storage; keep storage_bytes NULL (unmeasured).
+        resolved_storage_bytes = None
+    else:
+        resolved_storage_bytes, _ = compute_directory_stats(dataset_root)
     info_raw = (
         preloaded_info
         if preloaded_info is not None
@@ -194,6 +208,7 @@ def _upsert_dataset_and_episodes(
         "action_info_json": action_info.model_dump_json() if action_info else None,
         "hf_repo_id": hf_repo_id,
         "hf_revision": hf_revision,
+        "storage_bytes": resolved_storage_bytes,
         "updated_at": now_iso,
     }
     ds_stmt = pg_insert(Dataset).values(**dataset_values)
@@ -390,6 +405,7 @@ def index_single_dataset(
     dataset_name: str | None = None,
     hf_repo_id: str | None = None,
     hf_revision: str | None = None,
+    storage_bytes: int | None = None,
 ) -> tuple[str, int]:
     """Index only a single validated dataset directory without rescanning sibling datasets."""
     target_dir = (datasets_dir or get_datasets_dir()).resolve()
@@ -408,6 +424,7 @@ def index_single_dataset(
                 dataset_name=dataset_name,
                 hf_repo_id=hf_repo_id,
                 hf_revision=hf_revision,
+                storage_bytes=storage_bytes,
             )
 
     with session.begin_nested():
@@ -423,6 +440,7 @@ def index_single_dataset(
             dataset_name=dataset_name,
             hf_repo_id=hf_repo_id,
             hf_revision=hf_revision,
+            storage_bytes=storage_bytes,
         )
     session.flush()
     return ds_id, ep_count
