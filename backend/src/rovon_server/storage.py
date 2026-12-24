@@ -52,6 +52,10 @@ def compute_storage_summary(
     )
     sprites_root = active_cache_dir / "sprites"
     telemetry_root = active_cache_dir / "telemetry"
+    objects_root = active_cache_dir / "objects"
+    object_cache_bytes, object_cache_files = compute_directory_stats(
+        objects_root, ignore_tmp_prefix=True
+    )
 
     team_breakdowns: list[TeamStorageBreakdown] = []
     total_dataset_count = 0
@@ -59,6 +63,7 @@ def compute_storage_summary(
     linked_dataset_count = 0
     unmeasured_dataset_count = 0
     managed_dataset_bytes = 0
+    export_artifact_bytes = 0
     sprite_cache_bytes = 0
     sprite_cache_files = 0
     telemetry_cache_bytes = 0
@@ -131,6 +136,7 @@ def compute_storage_summary(
                 linked_dataset_count=team_linked_count,
                 unmeasured_dataset_count=team_unmeasured_count,
                 managed_dataset_bytes=team_managed_bytes,
+                export_artifact_bytes=max(0, int(team.export_artifact_bytes)),
                 sprite_cache_bytes=team_sprite_bytes,
                 sprite_cache_files=team_sprite_files,
                 telemetry_cache_bytes=team_telemetry_bytes,
@@ -144,6 +150,7 @@ def compute_storage_summary(
         linked_dataset_count += team_linked_count
         unmeasured_dataset_count += team_unmeasured_count
         managed_dataset_bytes += team_managed_bytes
+        export_artifact_bytes += max(0, int(team.export_artifact_bytes))
         sprite_cache_bytes += team_sprite_bytes
         sprite_cache_files += team_sprite_files
         telemetry_cache_bytes += team_telemetry_bytes
@@ -166,10 +173,13 @@ def compute_storage_summary(
         linked_dataset_count=linked_dataset_count,
         unmeasured_dataset_count=unmeasured_dataset_count,
         managed_dataset_bytes=managed_dataset_bytes,
+        export_artifact_bytes=export_artifact_bytes,
         sprite_cache_bytes=sprite_cache_bytes,
         sprite_cache_files=sprite_cache_files,
         telemetry_cache_bytes=telemetry_cache_bytes,
         telemetry_cache_files=telemetry_cache_files,
+        object_cache_bytes=object_cache_bytes,
+        object_cache_files=object_cache_files,
         total_cache_bytes=sprite_cache_bytes + telemetry_cache_bytes,
         clearable_sprite_cache_bytes=clearable_sprite_cache_bytes,
         clearable_sprite_cache_files=clearable_sprite_cache_files,

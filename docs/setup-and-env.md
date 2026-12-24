@@ -102,3 +102,49 @@ All environment variables referenced in `.env.example`, Backend, and Frontend:
 | `ROVON_COOKIE_SECURE` | `auto` | `auth.py` | Cookie `Secure` flag (`auto` uses `true` on HTTPS / `X-Forwarded-Proto: https`) |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | `teams.py`, `database.py` | When `true`, new users automatically join the shared `Default` team as `viewer` |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | `teams.py`, `database.py` | Designates the specified username (case-insensitive) as `Default` team `owner` when none is set |
+| `ROVON_SECRET_KEY` | Auto-generated file (`data/.rovon_secret_key`) | `hf_crypto.py` | Master key for encrypting per-user HF tokens. **Must be set to the same value on every App server** in multi-server deployments |
+
+### Object Storage (Optional S3-Compatible Mode)
+
+Install the optional dependency before enabling `ROVON_STORAGE_BACKEND=s3`:
+
+```bash
+uv sync --project backend --extra s3
+# or with pip:
+pip install "rovon[s3]"
+```
+
+| Variable | Default | Referenced In | Description |
+| :--- | :--- | :--- | :--- |
+| `ROVON_STORAGE_BACKEND` | `local` | `storage_backend.py` | `local` (default filesystem) or `s3` (S3, R2, MinIO, SeaweedFS, custom) |
+| `ROVON_S3_PROVIDER` | `s3` | `storage_s3_profiles.py` | Provider preset: `s3`, `r2`, `minio`, `seaweedfs`, or `custom` |
+| `ROVON_S3_BUCKET` | *(required for `s3`)* | `storage_s3_profiles.py` | Target bucket name |
+| `ROVON_S3_PREFIX` | `""` | `storage_s3_profiles.py` | Optional key prefix (leading/trailing slashes are normalized) |
+| `ROVON_S3_ENDPOINT_URL` | *(required for `r2`, `minio`, `seaweedfs`)* | `storage_s3_profiles.py` | Internal S3 API endpoint used by the backend |
+| `ROVON_S3_PUBLIC_ENDPOINT_URL` | Same as `ROVON_S3_ENDPOINT_URL` | `storage_s3_profiles.py` | Public endpoint used by a separate client solely to sign browser-facing Presigned URLs (essential for Docker-internal SeaweedFS/MinIO) |
+| `ROVON_S3_REGION` | `auto` (`r2`), `us-east-1` (`minio`/`seaweedfs`) | `storage_s3_profiles.py` | Signing region (falls back to `AWS_DEFAULT_REGION`) |
+| `ROVON_S3_ACCESS_KEY_ID` | *(IAM / env default)* | `storage_s3_profiles.py` | S3 access key ID (optional when using IAM roles) |
+| `ROVON_S3_SECRET_ACCESS_KEY` | *(IAM / env default)* | `storage_s3_profiles.py` | S3 secret access key |
+| `ROVON_S3_SESSION_TOKEN` | `""` | `storage_s3_profiles.py` | Optional temporary session token |
+| `ROVON_S3_ADDRESSING_STYLE` | `virtual` (`s3`), `path` (others) | `storage_s3_profiles.py` | `virtual`, `path`, or `auto` |
+| `ROVON_MEDIA_DELIVERY_MODE` | `presigned` | `storage_s3_profiles.py`, `media_router.py` | `presigned` (`302` redirect to signed URL) or `proxy` (Range `206` streaming through FastAPI) |
+| `ROVON_S3_PRESIGN_TTL_SECONDS` | `900` | `storage_s3_profiles.py` | Presigned URL expiry in seconds (`60`–`86400`) |
+| `ROVON_OBJECT_CACHE_MAX_BYTES` | `5368709120` (5 GiB) | `storage_s3_profiles.py`, `storage_object_cache.py` | Per-server LRU disk cache limit under `ROVON_CACHE_DIR/objects/` (`0` disables persistent object caching) |
+
+---
+
+## 5. Migrating from Local Storage to S3 / R2 / MinIO / SeaweedFS
+
+Because `local` and `s3` share the exact same relative key layout (`<team_id>/<dataset_id>/...`), no dedicated migration CLI is required:
+
+1. Copy the contents of `data/datasets/` into your bucket/prefix using `aws s3 sync` or `rclone copy`.
+2. **Keep and migrate your existing PostgreSQL database** — startup local scanning (`scan_datasets()`) is disabled in `s3` mode, so pointing to a brand-new empty DB will show no datasets even after files are copied.
+3. Datasets registered via `import-local` with `mode="link"` live outside `data/datasets/` and **will be skipped** by a folder sync. Move them inside `data/datasets/` before syncing or re-import them using `mode="copy"` after switching.
+4. Set `ROVON_STORAGE_BACKEND=s3` and provider variables in `.env` (plus identical `ROVON_SECRET_KEY` on all App servers) and restart.
+
+### Operational Notes
+
+- **CORS for split-origin `presigned` delivery**: When `VITE_API_URL` is set (`crossOrigin="use-credentials"`), bucket CORS **cannot** use `AllowedOrigins: ["*"]`. Explicitly allow your frontend origin with `Access-Control-Allow-Credentials: true`, permit the `Range` request header, and expose `Content-Range`, `Accept-Ranges`, `Content-Length`, and `ETag` (or use `ROVON_MEDIA_DELIVERY_MODE=proxy`).
+- **Storage summary accounting**: `datasets.storage_bytes` reflects measured/imported file bytes only and may differ from cloud bucket billing (incomplete multipart uploads, versioning) or local server caches (`ROVON_CACHE_DIR`). Temporary export ZIPs under `<prefix>/_exports/` are tracked separately in `export_jobs.artifact_size`.
+- **Lifecycle rule for `_exports/`**: Configure a bucket lifecycle expiration rule (e.g., 1–3 days) on `<prefix>/_exports/` as a safety net alongside Rovon's TTL cleanup.
+- **Cache clear scope**: `POST /api/storage/cache/clear` clears only the local preview cache on the **single App server instance** that handles the request.

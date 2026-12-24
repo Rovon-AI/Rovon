@@ -34,7 +34,7 @@ class ExportJobManagerTests(unittest.TestCase):
         self.assertEqual(_compute_stage_progress("unknown", 1, 1), 0)
 
     def test_job_lifecycle_completion_access_control_and_shutdown_cleanup(self) -> None:
-        manager = ExportJobManager()
+        manager = ExportJobManager(persist_to_db=False)
         temp_dir = Path(tempfile.mkdtemp(prefix="rovon-export-test-"))
         zip_path = temp_dir / "demo_exported.zip"
         zip_path.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
@@ -94,7 +94,7 @@ class ExportJobManagerTests(unittest.TestCase):
         self.assertIsNone(manager.get_status("demo_ds", initial.job_id))
 
     def test_failed_job_propagates_error_and_rejects_download(self) -> None:
-        manager = ExportJobManager()
+        manager = ExportJobManager(persist_to_db=False)
         with (
             patch("rovon_server.export_jobs.validate_exportable_dataset", return_value=1),
             patch(
@@ -120,7 +120,7 @@ class ExportJobManagerTests(unittest.TestCase):
         manager.shutdown()
 
     def test_concurrent_worker_cap_and_ttl_pruning(self) -> None:
-        manager = ExportJobManager()
+        manager = ExportJobManager(persist_to_db=False)
         active_workers = 0
         peak_workers = 0
         counter_lock = threading.Lock()
@@ -179,7 +179,7 @@ class ExportJobManagerTests(unittest.TestCase):
         manager.shutdown()
 
     def test_cancel_hf_job_aborts_before_push(self) -> None:
-        manager = ExportJobManager()
+        manager = ExportJobManager(persist_to_db=False)
         started_event = threading.Event()
         release_event = threading.Event()
 

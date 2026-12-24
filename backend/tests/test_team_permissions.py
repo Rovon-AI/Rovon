@@ -183,21 +183,22 @@ class TestTeamPermissionsAndIsolation(PostgreSQLTransactionTestCase):
             f"/api/teams/{team_id}/members/{viewer_id}",
             json_body={"role": "viewer", "custom_permissions": {"can_export": True}},
         )
-        st_job, _, body_job = self._req_as(
-            viewer_headers, "POST", f"/api/datasets/{ds_id}/export/jobs", json_body={}
-        )
-        self.assertEqual(st_job, 202)
-        job_id = json.loads(body_job)["job_id"]
-        # Editor (not creator and not admin) cannot inspect Viewer's export job -> 404
-        self.assertEqual(
-            self._req_as(editor_headers, "GET", f"/api/datasets/{ds_id}/export/jobs/{job_id}")[0],
-            404,
-        )
-        # Admin/Owner Alice can inspect Viewer's export job -> 200
-        self.assertEqual(
-            self._req_as(alice_headers, "GET", f"/api/datasets/{ds_id}/export/jobs/{job_id}")[0],
-            200,
-        )
+        with patch.object(export_job_manager, "_persist_to_db", False):
+            st_job, _, body_job = self._req_as(
+                viewer_headers, "POST", f"/api/datasets/{ds_id}/export/jobs", json_body={}
+            )
+            self.assertEqual(st_job, 202)
+            job_id = json.loads(body_job)["job_id"]
+            # Editor (not creator and not admin) cannot inspect Viewer's export job -> 404
+            self.assertEqual(
+                self._req_as(editor_headers, "GET", f"/api/datasets/{ds_id}/export/jobs/{job_id}")[0],
+                404,
+            )
+            # Admin/Owner Alice can inspect Viewer's export job -> 200
+            self.assertEqual(
+                self._req_as(alice_headers, "GET", f"/api/datasets/{ds_id}/export/jobs/{job_id}")[0],
+                200,
+            )
         self.assertEqual(
             self._req_as(
                 viewer_headers,

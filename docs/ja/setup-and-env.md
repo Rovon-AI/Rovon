@@ -100,3 +100,49 @@ uv run --project backend python -m rovon_server.team_cli set-default-owner <user
 | `ROVON_COOKIE_SECURE` | `auto` | `auth.py` | セッション Cookie の `Secure` 属性（`auto` / `true` / `false`） |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | `teams.py`, `database.py` | `true` の場合、新規ユーザーを共有 `Default` チームへ `viewer` として自動参加 |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | `teams.py`, `database.py` | `Default` チームに Owner が未設定のとき、指定ユーザー名（大小文字非区別）を `owner` に設定 |
+| `ROVON_SECRET_KEY` | 自動生成ファイル（`data/.rovon_secret_key`） | `hf_crypto.py` | ユーザー別 HF トークン暗号化用マスター鍵。**複数 App サーバー運用時は全サーバーで同一値を必ず指定** |
+
+### オブジェクトストレージ（S3 互換モード・任意）
+
+`ROVON_STORAGE_BACKEND=s3` を有効化する前に、オプション依存を導入してください：
+
+```bash
+uv sync --project backend --extra s3
+# pip の場合:
+pip install "rovon[s3]"
+```
+
+| 変数名 | 既定値 | 参照元 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `ROVON_STORAGE_BACKEND` | `local` | `storage_backend.py` | `local`（既定ローカル FS）または `s3`（S3, R2, MinIO, SeaweedFS, custom） |
+| `ROVON_S3_PROVIDER` | `s3` | `storage_s3_profiles.py` | プロバイダプリセット：`s3`, `r2`, `minio`, `seaweedfs`, `custom` |
+| `ROVON_S3_BUCKET` | *（`s3` 時は必須）* | `storage_s3_profiles.py` | 対象バケット名 |
+| `ROVON_S3_PREFIX` | `""` | `storage_s3_profiles.py` | 任意のキープレフィックス（前後 `/` は自動正規化） |
+| `ROVON_S3_ENDPOINT_URL` | *（`r2`, `minio`, `seaweedfs` 時は必須）* | `storage_s3_profiles.py` | バックエンド内部通信用の S3 API エンドポイント |
+| `ROVON_S3_PUBLIC_ENDPOINT_URL` | `ROVON_S3_ENDPOINT_URL` と同じ | `storage_s3_profiles.py` | ブラウザ向け Presigned URL 署名専用エンドポイント（Docker 内の SeaweedFS / MinIO 等で正しい Host 署名に使用） |
+| `ROVON_S3_REGION` | `auto`（`r2`）, `us-east-1`（`minio`/`seaweedfs`） | `storage_s3_profiles.py` | 署名リージョン（`AWS_DEFAULT_REGION` へフォールバック） |
+| `ROVON_S3_ACCESS_KEY_ID` | *（IAM / 環境既定）* | `storage_s3_profiles.py` | S3 アクセスキー ID（IAM ロール利用時は省略可） |
+| `ROVON_S3_SECRET_ACCESS_KEY` | *（IAM / 環境既定）* | `storage_s3_profiles.py` | S3 シークレットアクセスキー |
+| `ROVON_S3_SESSION_TOKEN` | `""` | `storage_s3_profiles.py` | 任意の一時セッショントークン |
+| `ROVON_S3_ADDRESSING_STYLE` | `virtual`（`s3`）, `path`（その他） | `storage_s3_profiles.py` | `virtual`, `path`, `auto` |
+| `ROVON_MEDIA_DELIVERY_MODE` | `presigned` | `storage_s3_profiles.py`, `media_router.py` | `presigned`（署名付き URL へ `302` リダイレクト）または `proxy`（FastAPI 経由で Range `206` 中継） |
+| `ROVON_S3_PRESIGN_TTL_SECONDS` | `900` | `storage_s3_profiles.py` | Presigned URL の有効秒数（`60`–`86400`） |
+| `ROVON_OBJECT_CACHE_MAX_BYTES` | `5368709120`（5 GiB） | `storage_s3_profiles.py`, `storage_object_cache.py` | 各サーバーの `ROVON_CACHE_DIR/objects/` LRU ディスクキャッシュ上限（`0` で永続キャッシュ無効） |
+
+---
+
+## 5. ローカル → S3 / R2 / MinIO / SeaweedFS 移行手順
+
+`local` と `s3` は完全に同一の相対キー構造（`<team_id>/<dataset_id>/...`）を使うため、専用移行 CLI は不要です：
+
+1. `data/datasets/` の中身を `aws s3 sync` または `rclone copy` でバケット／プレフィックスへそのままコピーします。
+2. **既存の PostgreSQL DB も必ず一緒に引き継ぎます**。S3 モードでは起動時自動スキャン（`scan_datasets()`）が無効なため、空の DB のままファイルだけコピーしても一覧には表示されません。
+3. `import-local` の `mode="link"` で登録したデータセットは管理フォルダ外にあり、**丸ごとコピーから漏れます**。事前に管理フォルダ内へ移すか、移行後に `mode="copy"` 等で取り込み直してください。
+4. `.env` で `ROVON_STORAGE_BACKEND=s3` と各プロバイダ変数（複数サーバー時は共通の `ROVON_SECRET_KEY` も）を設定し再起動します。
+
+### 運用上の注意点
+
+- **分離オリジン × `presigned` 時の CORS 設定**: `VITE_API_URL` 指定時（`crossOrigin="use-credentials"`）はバケット側 CORS で `AllowedOrigins: ["*"]` が使えません。フロントオリジンを明示し、`Access-Control-Allow-Credentials: true`・`Range` リクエスト許可・`Content-Range` / `Accept-Ranges` / `Content-Length` / `ETag` の公開が必須です（または `ROVON_MEDIA_DELIVERY_MODE=proxy` を使用）。
+- **ストレージ使用量集計**: `datasets.storage_bytes` はインポート／計測時のファイル合計サイズであり、バケット側の課金サイズ（未完了マルチパートアップロード・バージョニング等）やローカルキャッシュ（`ROVON_CACHE_DIR`）とは一致しない場合があります。エクスポート一時 ZIP（`<prefix>/_exports/`）は `export_jobs.artifact_size` として別枠集計されます。
+- **`_exports/` のライフサイクルルール**: Rovon 側の TTL 掃除と併用し、バケット側にも `<prefix>/_exports/` を 1〜3 日で自動削除するライフサイクルルールを設定することを推奨します。
+- **`cache/clear` の対象範囲**: `POST /api/storage/cache/clear` が削除するのは、**そのリクエストを受けた単一 App サーバーのローカルキャッシュのみ**です。

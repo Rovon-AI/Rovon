@@ -13,7 +13,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .authorization import AuthorizedDatasetContext, authorize_team_access, parse_team_uuid
-from .database import CuratedEpisode, Dataset, Team, get_cache_dir, get_datasets_dir
+from .database import CuratedEpisode, Dataset, ExportJob, Team, get_cache_dir, get_datasets_dir
+from .export_artifacts import delete_export_artifact
 from .models import CameraInfo, DatasetSummary, DeleteDatasetResponse
 from .realtime import emit_access_change_in_tx
 from .storage_backend import StorageKeyError, get_storage_backend
@@ -251,6 +252,16 @@ def delete_dataset(
     stored_root_path = auth_ctx.dataset.root_path
     cameras_json = auth_ctx.dataset.cameras_json
 
+    # Collect export artifact keys before CASCADE deletes export_jobs rows to avoid orphan ZIPs.
+    export_artifacts = list(
+        db.execute(
+            select(ExportJob.artifact_backend, ExportJob.artifact_key).where(
+                ExportJob.dataset_id == dataset_id,
+                ExportJob.artifact_key.is_not(None),
+            )
+        ).all()
+    )
+
     db.delete(auth_ctx.dataset)
     emit_access_change_in_tx(
         db,
@@ -259,6 +270,9 @@ def delete_dataset(
         reason="dataset_deleted",
     )
     db.flush()
+
+    for artifact_backend, artifact_key in export_artifacts:
+        delete_export_artifact(artifact_backend, artifact_key)
 
     deleted_files = cleanup_dataset_storage(
         dataset_id,
