@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildInviteUrl,
+  copyTextToClipboard,
   extractInviteTokenFromHash,
   isInviteTokenWellFormed,
 } from "@/lib/inviteToken";
@@ -43,5 +44,10 @@ describe("inviteToken", () => {
     expect(sanitizeNextPath("/\\evil.example")).toBe("/home");
     expect(sanitizeNextPath("https://evil.example")).toBe("/home");
     expect(sanitizeNextPath("/login")).toBe("/home");
+  });
+
+  it("handles copyTextToClipboard safely without throwing in non-browser contexts", async () => {
+    expect(await copyTextToClipboard("")).toBe(false);
+    expect(await copyTextToClipboard("https://example.com/invites#abc")).toBe(false);
   });
 });

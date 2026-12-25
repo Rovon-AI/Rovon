@@ -13,16 +13,26 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   createTeamInvite,
   fetchTeamInvites,
+  isAbortError,
   revealTeamInviteLink,
   revokeTeamInvite,
 } from "@/lib/api";
 import { formatMessage, useLocale } from "@/lib/i18n";
-import { buildInviteUrl } from "@/lib/inviteToken";
+import { buildInviteUrl, copyTextToClipboard } from "@/lib/inviteToken";
 import type { TeamInviteSummary, TeamSummary } from "@/types/rovon";
 
 const MAX_ACTIVE_INVITES = 25;
@@ -47,26 +57,38 @@ export function TeamInviteLinksSection({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [dialogOpen, setDialogOpen] = useState<boolean>(false);
+  const [manualCopyUrl, setManualCopyUrl] = useState<string>("");
 
   const teamAllowsLinks = team.allow_invite_links !== false;
   const invitesEnabled = serverInviteLinksEnabled && teamAllowsLinks;
   const canGrantEditor = Boolean(team.my_permissions.can_edit);
 
-  const loadInvites = useCallback(async () => {
+  const loadInvites = useCallback(async (signal?: AbortSignal) => {
     setIsLoading(true);
     setErrorMessage("");
     try {
-      const list = await fetchTeamInvites(team.id, true);
-      setInvites(list);
+      const list = await fetchTeamInvites(team.id, true, signal);
+      if (!signal?.aborted) {
+        setInvites(list);
+      }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : String(err));
+      if (!signal?.aborted && !isAbortError(err)) {
+        setErrorMessage(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted) {
+        setIsLoading(false);
+      }
     }
   }, [team.id]);
 
   useEffect(() => {
-    void loadInvites();
+    setShowInactive(false);
+    setErrorMessage("");
+    setManualCopyUrl("");
+    const controller = new AbortController();
+    void loadInvites(controller.signal);
+    return () => controller.abort();
   }, [loadInvites]);
 
   const activeCount = useMemo(
@@ -85,11 +107,15 @@ export function TeamInviteLinksSection({
     try {
       const res = await revealTeamInviteLink(team.id, invite.id);
       const url = buildInviteUrl(res.invite_path, res.invite_url);
-      await navigator.clipboard.writeText(url);
-      setCopiedId(invite.id);
-      window.setTimeout(() => {
-        setCopiedId((prev) => (prev === invite.id ? null : prev));
-      }, 2000);
+      const ok = await copyTextToClipboard(url);
+      if (ok) {
+        setCopiedId(invite.id);
+        window.setTimeout(() => {
+          setCopiedId((prev) => (prev === invite.id ? null : prev));
+        }, 2000);
+      } else {
+        setManualCopyUrl(url);
+      }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : ti.copyFailed);
     } finally {
@@ -314,6 +340,34 @@ export function TeamInviteLinksSection({
           return res;
         }}
       />
+
+      <Dialog
+        open={Boolean(manualCopyUrl)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setManualCopyUrl("");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{ti.createdTitle}</DialogTitle>
+            <DialogDescription>{ti.createdHint}</DialogDescription>
+          </DialogHeader>
+          <Input
+            readOnly
+            value={manualCopyUrl}
+            aria-label="Invite link URL"
+            className="font-mono text-xs"
+            onFocus={(e) => e.currentTarget.select()}
+          />
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setManualCopyUrl("")}>
+              {ti.doneButton}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .authorization import AuthorizedTeamContext
-from .database import TeamBan, TeamMember, User
+from .database import Team, TeamBan, TeamMember, User
 from .models import TeamBanSummary
 from .presence import sync_member_presence_permissions
 from .profile import build_avatar_url
@@ -104,6 +104,17 @@ def ban_team_user(
 
     if target_user.id == auth_ctx.user.id:
         raise TeamValidationError("You cannot ban yourself from a team.")
+
+    # Lock Team row first (matching accept_team_invitation / add_team_member / update_team)
+    # so a concurrent invite redemption cannot slip past the ban check.
+    locked_team = db.scalar(
+        select(Team)
+        .where(Team.id == auth_ctx.team.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_team is None:
+        raise TeamNotFoundError("Team not found.")
 
     existing_member = db.scalar(
         select(TeamMember).where(

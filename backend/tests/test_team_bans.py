@@ -245,18 +245,22 @@ class TestTeamBansAndMemberAudit(PostgreSQLTransactionTestCase):
         )
         self.assertEqual(st_personal, 400)
 
-        # Cross-site CSRF blocked -> 403
-        st_csrf, _, _ = self._req_as(
-            self.auth_headers,
-            "POST",
-            f"/api/teams/{team_id}/bans",
-            json_body={"user_id": viewer_id},
-            extra_headers={
-                "origin": "https://evil.example",
-                "sec-fetch-site": "cross-site",
-            },
-        )
-        self.assertEqual(st_csrf, 403)
+        # Cross-site CSRF blocked on both ban and existing member endpoints -> 403
+        for method, path, payload in (
+            ("POST", f"/api/teams/{team_id}/bans", {"user_id": viewer_id}),
+            ("POST", f"/api/teams/{team_id}/members", {"username": "NoSuch", "role": "viewer"}),
+        ):
+            st_csrf, _, _ = self._req_as(
+                self.auth_headers,
+                method,
+                path,
+                json_body=payload,
+                extra_headers={
+                    "origin": "https://evil.example",
+                    "sec-fetch-site": "cross-site",
+                },
+            )
+            self.assertEqual(st_csrf, 403)
 
         # Owner can ban admin
         st_ok, _, _ = self.request(

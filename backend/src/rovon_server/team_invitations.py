@@ -34,6 +34,7 @@ from .models import (
     InviteRole,
     InviteStatus,
     TeamInviteSummary,
+    TeamRole,
 )
 from .realtime import emit_access_change_in_tx
 from .team_activity import record_team_audit_log
@@ -429,6 +430,8 @@ def revoke_team_invitation(
     now = datetime.now(UTC)
     invite.revoked_at = now
     invite.revoked_by = auth_ctx.user.id
+    # Clear encrypted copy envelope on revocation so revoked secrets are not retained.
+    invite.token_encrypted = None
     record_team_audit_log(
         db,
         team_id=auth_ctx.team.id,
@@ -491,6 +494,8 @@ def preview_team_invitation(
     role_val: InviteRole = "editor" if invite.role == "editor" else "viewer"
     return InvitePreviewResponse(
         team_name=team.name,
+        # Expose team_id only when the authenticated caller is already a member.
+        team_id=str(team.id) if already_member else None,
         role=role_val,
         expires_at=as_utc_iso(invite.expires_at) if invite.expires_at is not None else None,
         authenticated=current_user is not None,
@@ -512,11 +517,34 @@ def accept_team_invitation(
     if not is_invite_links_enabled():
         raise InviteInvalidError()
 
-    found = _find_invite_by_token(db, raw_token, for_update=True)
+    found = _find_invite_by_token(db, raw_token, for_update=False)
     if found is None:
         raise InviteInvalidError()
 
-    invite, team = found
+    invite_ref, team_ref = found
+    invite_id = invite_ref.id
+    team_id = team_ref.id
+    # Lock Team row BEFORE TeamInvitation row (same lock order as create_team_invitation,
+    # ban_team_user, add_team_member, and update_team) to prevent deadlocks and TOCTOU races.
+    # Why populate_existing=True: refresh SQLAlchemy's identity map with the latest committed
+    # row values visible after acquiring the PostgreSQL FOR UPDATE lock.
+    team = db.scalar(
+        select(Team)
+        .where(Team.id == team_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if team is None:
+        raise InviteInvalidError()
+    invite = db.scalar(
+        select(TeamInvitation)
+        .where(TeamInvitation.id == invite_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if invite is None:
+        raise InviteInvalidError()
+
     now = datetime.now(UTC)
     if team.is_personal or not team.allow_invite_links:
         raise InviteInvalidError()
@@ -533,11 +561,16 @@ def accept_team_invitation(
         )
     )
     if existing_member is not None:
+        existing_role: TeamRole = (
+            existing_member.role
+            if existing_member.role in ("owner", "admin", "editor", "viewer", "custom")
+            else role_val
+        )  # type: ignore[assignment]
         return AcceptInviteResponse(
             ok=True,
             team_id=str(team.id),
             team_name=team.name,
-            role="editor" if existing_member.role == "editor" else role_val,
+            role=existing_role,
             already_member=True,
         )
 

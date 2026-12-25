@@ -831,6 +831,7 @@ export interface RevokeTeamInviteResponse {
 
 export interface InvitePreviewResponse {
   team_name: string;
+  team_id?: string | null;
   role: InviteRole;
   expires_at: string | null;
   authenticated: boolean;
@@ -842,7 +843,7 @@ export interface AcceptInviteResponse {
   ok: boolean;
   team_id: string;
   team_name: string;
-  role: InviteRole;
+  role: TeamRole;
   already_member: boolean;
 }
 

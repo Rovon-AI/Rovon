@@ -41,7 +41,8 @@ interface TeamMembersTabProps {
     customPermissions: Partial<Record<OverridablePermissionKey, boolean>> | null,
   ) => Promise<void>;
   onRemoveMember: (userId: string) => Promise<void>;
-  onBanMember: (userId: string, reason: string | null) => Promise<void>;
+  onBanMember: (userId: string, reason: string | null) => Promise<boolean>;
+  onBanChanged: () => Promise<void>;
 }
 
 export function TeamMembersTab({
@@ -54,6 +55,7 @@ export function TeamMembersTab({
   onUpdateMember,
   onRemoveMember,
   onBanMember,
+  onBanChanged,
 }: TeamMembersTabProps) {
   const { messages } = useLocale();
   const t = messages.team;
@@ -318,9 +320,11 @@ export function TeamMembersTab({
                                   onClick={() => {
                                     const reason = banReasonDraft.trim() || null;
                                     setBanReasonDraft("");
-                                    void onBanMember(member.user_id, reason).then(() =>
-                                      setBanRefreshNonce((prev) => prev + 1),
-                                    );
+                                    void onBanMember(member.user_id, reason).then((succeeded) => {
+                                      if (succeeded) {
+                                        setBanRefreshNonce((prev) => prev + 1);
+                                      }
+                                    });
                                   }}
                                   className="bg-rose-600 text-white hover:bg-rose-700"
                                 >
@@ -354,7 +358,11 @@ export function TeamMembersTab({
             team={team}
             serverInviteLinksEnabled={serverInviteLinksEnabled}
           />
-          <TeamBanListSection teamId={team.id} refreshNonce={banRefreshNonce} />
+          <TeamBanListSection
+            teamId={team.id}
+            refreshNonce={banRefreshNonce}
+            onBanChanged={onBanChanged}
+          />
         </>
       )}
 

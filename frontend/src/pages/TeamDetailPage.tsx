@@ -74,13 +74,15 @@ export default function TeamDetailPage() {
     void loadTeamData();
   }, [loadTeamData]);
 
-  const runMutation = async (fn: () => Promise<void>) => {
+  const runMutation = async (fn: () => Promise<void>): Promise<boolean> => {
     setIsBusy(true);
     setErrorMessage("");
     try {
       await fn();
+      return true;
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setIsBusy(false);
     }
@@ -218,11 +220,14 @@ export default function TeamDetailPage() {
                   await Promise.all([loadTeamData(), refreshTeams(team.id)]);
                 });
               }}
-              onBanMember={async (userId, reason) => {
-                await runMutation(async () => {
+              onBanMember={async (userId, reason) =>
+                runMutation(async () => {
                   await banTeamUser(team.id, { user_id: userId, reason });
                   await Promise.all([loadTeamData(), refreshTeams(team.id)]);
-                });
+                })
+              }
+              onBanChanged={async () => {
+                await Promise.all([loadTeamData(), refreshTeams(team.id)]);
               }}
             />
           </TabsContent>

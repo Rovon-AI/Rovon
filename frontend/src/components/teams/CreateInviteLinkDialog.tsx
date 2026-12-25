@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useLocale } from "@/lib/i18n";
-import { buildInviteUrl } from "@/lib/inviteToken";
+import { buildInviteUrl, copyTextToClipboard } from "@/lib/inviteToken";
 import type {
   CreateTeamInvitePayload,
   CreateTeamInviteResponse,
@@ -103,11 +103,12 @@ export function CreateInviteLinkDialog({
     if (!createdUrl) {
       return;
     }
-    try {
-      await navigator.clipboard.writeText(createdUrl);
+    const ok = await copyTextToClipboard(createdUrl);
+    if (ok) {
       setCopied(true);
+      setErrorMessage("");
       window.setTimeout(() => setCopied(false), 2000);
-    } catch {
+    } else {
       setErrorMessage(ti.copyFailed);
     }
   };

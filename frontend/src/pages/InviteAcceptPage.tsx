@@ -262,7 +262,17 @@ export default function InviteAcceptPage() {
                   </p>
                   <Button
                     type="button"
-                    onClick={() => void handleAccept(state.token)}
+                    onClick={() => {
+                      if (state.data.team_id) {
+                        clearPendingInviteToken();
+                        selectTeam(state.data.team_id);
+                        navigate(`/teams/${encodeURIComponent(state.data.team_id)}`, {
+                          replace: true,
+                        });
+                        return;
+                      }
+                      void handleAccept(state.token);
+                    }}
                     disabled={isAccepting}
                     className="w-full bg-[#0a4c95] text-white hover:bg-[#083c78] dark:bg-blue-600 dark:hover:bg-blue-500"
                   >

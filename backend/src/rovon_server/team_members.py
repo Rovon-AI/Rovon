@@ -165,18 +165,27 @@ def update_team(
     if allow_invite_links is not None:
         if auth_ctx.team.is_personal:
             raise TeamValidationError("Cannot modify invite settings on a Personal team.")
-        previous_allow = bool(auth_ctx.team.allow_invite_links)
+        # Lock Team row to serialize policy changes against concurrent invite redemptions.
+        locked_team = db.scalar(
+            select(Team)
+            .where(Team.id == auth_ctx.team.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked_team is None:
+            raise TeamNotFoundError("Team not found.")
+        previous_allow = bool(locked_team.allow_invite_links)
         if allow_invite_links != previous_allow:
-            auth_ctx.team.allow_invite_links = allow_invite_links
+            locked_team.allow_invite_links = allow_invite_links
             record_team_audit_log(
                 db,
-                team_id=auth_ctx.team.id,
+                team_id=locked_team.id,
                 category="team",
                 action="team.settings_updated",
                 actor=auth_ctx.user,
                 target_type="team",
-                target_id=str(auth_ctx.team.id),
-                target_name=auth_ctx.team.name,
+                target_id=str(locked_team.id),
+                target_name=locked_team.name,
                 details={
                     "setting": "allow_invite_links",
                     "previous_value": previous_allow,
@@ -187,14 +196,12 @@ def update_team(
     auth_ctx.team.updated_at = datetime.now(UTC)
     db.flush()
     member_counts, dataset_counts = load_team_counts(db, [auth_ctx.team.id])
-    summary = build_team_summary(
+    return build_team_summary(
         auth_ctx.team,
         auth_ctx.member,
         member_count=member_counts.get(auth_ctx.team.id, 0),
         dataset_count=dataset_counts.get(auth_ctx.team.id, 0),
     )
-    db.commit()
-    return summary
 
 
 def delete_team(db: Session, auth_ctx: AuthorizedTeamContext) -> str:
@@ -264,7 +271,17 @@ def add_team_member(
     if target_user is None:
         raise TeamNotFoundError(f"User '{username}' not found.")
 
-    if is_user_banned_from_team(db, auth_ctx.team.id, target_user.id):
+    # Lock Team row first to serialize direct username addition against concurrent bans.
+    locked_team = db.scalar(
+        select(Team)
+        .where(Team.id == auth_ctx.team.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_team is None:
+        raise TeamNotFoundError("Team not found.")
+
+    if is_user_banned_from_team(db, locked_team.id, target_user.id):
         raise TeamConflictError(
             f"User '{target_user.username}' is banned from this team. Unban them first."
         )

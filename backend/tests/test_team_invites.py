@@ -154,9 +154,28 @@ class TestTeamInviteLinksSecurity(PostgreSQLTransactionTestCase):
         self.assertEqual(prev_data["team_name"], "Alpha Robotics")
         self.assertEqual(prev_data["role"], "editor")
         self.assertFalse(prev_data["authenticated"])
-        self.assertNotIn("team_id", prev_data)
+        self.assertIsNone(prev_data.get("team_id"))
         self.assertNotIn("slug", prev_data)
         self.assertNotIn("created_by_username", prev_data)
+
+        # Owner preview exposes team_id (already a member) and accept preserves owner role
+        st_owner_prev, _, body_owner_prev = self._req_as(
+            self.auth_headers, "POST", "/api/invites/preview", json_body={"token": raw_token}
+        )
+        self.assertEqual(st_owner_prev, 200)
+        owner_prev = json.loads(body_owner_prev)
+        self.assertTrue(owner_prev["already_member"])
+        self.assertEqual(owner_prev["team_id"], team_id)
+
+        st_owner_acc, _, body_owner_acc = self._req_as(
+            self.auth_headers, "POST", "/api/invites/accept", json_body={"token": raw_token}
+        )
+        self.assertEqual(st_owner_acc, 200)
+        owner_acc = json.loads(body_owner_acc)
+        self.assertTrue(owner_acc["already_member"])
+        self.assertEqual(owner_acc["role"], "owner")
+        self.db.refresh(row)
+        self.assertEqual(row.use_count, 0)
 
         # Authenticated user accepts invite
         joiner_id, joiner_headers = self.register_extra_user("InvJoiner")
@@ -260,6 +279,9 @@ class TestTeamInviteLinksSecurity(PostgreSQLTransactionTestCase):
         rev_id = str(rev_res["invite"]["id"])  # type: ignore[index]
         st_rev, _, _ = self.request("DELETE", f"/api/teams/{team_id}/invites/{rev_id}")
         self.assertEqual(st_rev, 200)
+        rev_row = self.db.get(TeamInvitation, uuid.UUID(rev_id))
+        assert rev_row is not None
+        self.assertIsNone(rev_row.token_encrypted)
 
         # Expired invite
         _, _, exp_res = self._create_invite(team_id, role="viewer", max_uses=5)

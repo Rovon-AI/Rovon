@@ -1043,9 +1043,10 @@ class InviteTokenRequest(BaseModel):
 
 
 class InvitePreviewResponse(BaseModel):
-    """Minimal preview returned for a valid invite link (omits internal IDs when unauthenticated)."""
+    """Minimal preview returned for a valid invite link (omits internal IDs unless already a member)."""
 
     team_name: str
+    team_id: str | None = None
     role: InviteRole
     expires_at: str | None = None
     authenticated: bool
@@ -1059,7 +1060,7 @@ class AcceptInviteResponse(BaseModel):
     ok: bool = True
     team_id: str
     team_name: str
-    role: InviteRole
+    role: TeamRole
     already_member: bool = False
 
 

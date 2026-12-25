@@ -191,10 +191,12 @@ def delete_team_endpoint(
 )
 def post_add_team_member(
     payload: AddTeamMemberRequest,
+    request: Request,
     auth_ctx: AuthorizedTeamContext = Depends(require_team_permission("can_manage_members")),
     db: Session = Depends(get_db),
 ) -> TeamMemberSummary:
     """Add an existing user to a team by username with a role and optional custom flags."""
+    verify_same_origin_request(request)
     try:
         res = add_team_member(
             db,
@@ -213,10 +215,12 @@ def post_add_team_member(
 def patch_update_team_member(
     user_id: str,
     payload: UpdateTeamMemberRequest,
+    request: Request,
     auth_ctx: AuthorizedTeamContext = Depends(require_team_permission("can_manage_members")),
     db: Session = Depends(get_db),
 ) -> TeamMemberSummary:
     """Update a team member's role and/or partial permission overrides."""
+    verify_same_origin_request(request)
     try:
         res = update_team_member(
             db,
@@ -234,10 +238,12 @@ def patch_update_team_member(
 @team_router.delete("/{team_id}/members/{user_id}", response_model=RemoveTeamMemberResponse)
 def delete_remove_team_member(
     user_id: str,
+    request: Request,
     auth_ctx: AuthorizedTeamContext = Depends(require_team_permission("can_view")),
     db: Session = Depends(get_db),
 ) -> RemoveTeamMemberResponse:
     """Remove a member (requires ``can_manage_members``) or leave the team voluntarily."""
+    verify_same_origin_request(request)
     try:
         remove_team_member(db, auth_ctx, user_id)
         resp = RemoveTeamMemberResponse(ok=True, team_id=str(auth_ctx.team.id), user_id=user_id)
@@ -250,10 +256,12 @@ def delete_remove_team_member(
 @team_router.post("/{team_id}/transfer-ownership", response_model=TeamDetailResponse)
 def post_transfer_ownership(
     payload: TransferOwnershipRequest,
+    request: Request,
     auth_ctx: AuthorizedTeamContext = Depends(require_team_permission("can_manage_team")),
     db: Session = Depends(get_db),
 ) -> TeamDetailResponse:
     """Transfer team ownership to another existing team member (owner only)."""
+    verify_same_origin_request(request)
     try:
         res = transfer_team_ownership(db, auth_ctx, payload.target_user_id)
         db.commit()

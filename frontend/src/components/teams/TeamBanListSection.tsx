@@ -15,16 +15,21 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { UserAvatar } from "@/components/UserAvatar";
-import { banTeamUser, fetchTeamBans, unbanTeamUser } from "@/lib/api";
+import { banTeamUser, fetchTeamBans, isAbortError, unbanTeamUser } from "@/lib/api";
 import { formatMessage, useLocale } from "@/lib/i18n";
 import type { TeamBanSummary } from "@/types/rovon";
 
 interface TeamBanListSectionProps {
   teamId: string;
   refreshNonce?: number;
+  onBanChanged?: () => Promise<void> | void;
 }
 
-export function TeamBanListSection({ teamId, refreshNonce = 0 }: TeamBanListSectionProps) {
+export function TeamBanListSection({
+  teamId,
+  refreshNonce = 0,
+  onBanChanged,
+}: TeamBanListSectionProps) {
   const { messages } = useLocale();
   const tb = messages.teamsPage.bans;
   const t = messages.team;
@@ -37,21 +42,30 @@ export function TeamBanListSection({ teamId, refreshNonce = 0 }: TeamBanListSect
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>("");
 
-  const loadBans = useCallback(async () => {
+  const loadBans = useCallback(async (signal?: AbortSignal) => {
     setIsLoading(true);
     setErrorMessage("");
     try {
-      const list = await fetchTeamBans(teamId);
-      setBans(list);
+      const list = await fetchTeamBans(teamId, signal);
+      if (!signal?.aborted) {
+        setBans(list);
+      }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : String(err));
+      if (!signal?.aborted && !isAbortError(err)) {
+        setErrorMessage(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted) {
+        setIsLoading(false);
+      }
     }
   }, [teamId]);
 
   useEffect(() => {
-    void loadBans();
+    setErrorMessage("");
+    const controller = new AbortController();
+    void loadBans(controller.signal);
+    return () => controller.abort();
   }, [loadBans, refreshNonce]);
 
   const handleBanSubmit = async (event: FormEvent) => {
@@ -70,6 +84,7 @@ export function TeamBanListSection({ teamId, refreshNonce = 0 }: TeamBanListSect
       setUsernameInput("");
       setReasonInput("");
       await loadBans();
+      await onBanChanged?.();
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
@@ -83,6 +98,7 @@ export function TeamBanListSection({ teamId, refreshNonce = 0 }: TeamBanListSect
     try {
       await unbanTeamUser(teamId, userId);
       await loadBans();
+      await onBanChanged?.();
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
