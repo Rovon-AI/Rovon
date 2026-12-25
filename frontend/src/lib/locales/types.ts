@@ -680,6 +680,36 @@ export interface AppMessages {
       hfTokenRequiredError: string;
     };
   };
+  importModal: {
+    title: string;
+    description: string;
+    tabZip: string;
+    tabLocal: string;
+    cancelButton: string;
+    importingButton: string;
+    submitZipButton: string;
+    submitLocalButton: string;
+    invalidZipError: string;
+    zipRequiredError: string;
+    zipImportError: string;
+    hfImportError: string;
+    localPathRequiredError: string;
+    localImportError: string;
+    datasetIdLabel: string;
+    zip: {
+      dropzoneTitle: string;
+      dropzoneHint: string;
+      datasetIdPlaceholder: string;
+      processing: string;
+      uploading: string;
+    };
+    local: {
+      pathLabel: string;
+      copyNotice: string;
+      datasetIdPlaceholder: string;
+      validating: string;
+    };
+  };
   huggingface: {
     importTabLabel: string;
     repoIdLabel: string;

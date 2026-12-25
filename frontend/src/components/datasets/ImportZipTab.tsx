@@ -2,6 +2,7 @@ import { FileArchive, Loader2 } from "lucide-react";
 import type { DragEvent, KeyboardEvent, RefObject } from "react";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import { formatMessage, useLocale } from "@/lib/i18n";
 import type { ImportUploadProgress } from "@/types/rovon";
 
 const BYTES_PER_MB = 1024 * 1024;
@@ -48,6 +49,9 @@ export function ImportZipTab({
   onDragLeave,
   onDrop,
 }: ImportZipTabProps) {
+  const { messages } = useLocale();
+  const m = messages.importModal;
+
   return (
     <div className="space-y-3.5 pt-3">
       <input
@@ -103,10 +107,10 @@ export function ImportZipTab({
         ) : (
           <span className="flex flex-col items-center gap-0.5">
             <span className="text-xs font-medium text-slate-700 dark:text-neutral-200">
-              .zip ファイルをドラッグ＆ドロップ、またはクリックして選択
+              {m.zip.dropzoneTitle}
             </span>
             <span className="text-[11px] text-slate-400 dark:text-neutral-500">
-              同一ボリューム上で高速ストリーミング展開します
+              {m.zip.dropzoneHint}
             </span>
           </span>
         )}
@@ -117,7 +121,7 @@ export function ImportZipTab({
           htmlFor="rovon-import-zip-name"
           className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
         >
-          データセット ID（任意）
+          {m.datasetIdLabel}
         </label>
         <Input
           id="rovon-import-zip-name"
@@ -125,7 +129,7 @@ export function ImportZipTab({
           value={zipDatasetName}
           disabled={isImporting}
           onChange={(event) => onZipDatasetNameChange(event.target.value)}
-          placeholder="例: so101_run_01"
+          placeholder={m.zip.datasetIdPlaceholder}
           className="h-8 border-slate-200 bg-slate-50 text-xs text-slate-900 placeholder:text-slate-400 focus-visible:bg-white dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus-visible:bg-neutral-950"
         />
       </div>
@@ -136,13 +140,15 @@ export function ImportZipTab({
             {isPhaseTwoProcessing ? (
               <span className="flex items-center gap-1.5 font-medium text-blue-700 dark:text-blue-300">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>サーバーで展開・メタデータ検証中...</span>
+                <span>{m.zip.processing}</span>
               </span>
             ) : (
               <span className="font-medium tabular-nums">
-                アップロード中... {uploadProgress.percent}% (
-                {formatByteSize(uploadProgress.loaded)} /{" "}
-                {formatByteSize(uploadProgress.total || selectedFile?.size || 0)})
+                {formatMessage(m.zip.uploading, {
+                  percent: uploadProgress.percent,
+                  loaded: formatByteSize(uploadProgress.loaded),
+                  total: formatByteSize(uploadProgress.total || selectedFile?.size || 0),
+                })}
               </span>
             )}
           </div>
