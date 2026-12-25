@@ -68,6 +68,7 @@ export function ImportDatasetModal({
   onImported,
 }: ImportDatasetModalProps) {
   const { messages } = useLocale();
+  const m = messages.importModal;
   const hfLabels = messages.huggingface;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragCounterRef = useRef<number>(0);
@@ -171,7 +172,7 @@ export function ImportDatasetModal({
         return;
       }
       if (!isZipFileCandidate(file)) {
-        setErrorMessage("無効なファイル形式です。.zip 拡張子のファイルを選択してください。");
+        setErrorMessage(m.invalidZipError);
         return;
       }
       setSelectedFile(file);
@@ -179,7 +180,7 @@ export function ImportDatasetModal({
         setZipDatasetName(file.name.replace(/\.zip$/i, ""));
       }
     },
-    [zipDatasetName],
+    [m.invalidZipError, zipDatasetName],
   );
 
   const handleDragEnter = (event: React.DragEvent<HTMLDivElement>) => {
@@ -242,7 +243,7 @@ export function ImportDatasetModal({
 
     if (activeTab === "zip") {
       if (!selectedFile) {
-        setErrorMessage("LeRobot v2.1 / v3.0+ の .zip ファイルを選択またはドロップしてください。");
+        setErrorMessage(m.zipRequiredError);
         return;
       }
 
@@ -269,7 +270,7 @@ export function ImportDatasetModal({
       } catch (err) {
         activeUploadRef.current = null;
         if (!isAbortError(err)) {
-          setErrorMessage(err instanceof Error ? err.message : "ZIP のインポートに失敗しました。");
+          setErrorMessage(err instanceof Error ? err.message : m.zipImportError);
           setIsImporting(false);
           setUploadProgress(INITIAL_PROGRESS);
         }
@@ -311,7 +312,7 @@ export function ImportDatasetModal({
         hfAbortRef.current = null;
         if (!isAbortError(err)) {
           setErrorMessage(
-            err instanceof Error ? err.message : "Hugging Face からのインポートに失敗しました。",
+            err instanceof Error ? err.message : m.hfImportError,
           );
           setIsImporting(false);
         }
@@ -321,7 +322,7 @@ export function ImportDatasetModal({
 
     const trimmedSource = localSourcePath.trim();
     if (!trimmedSource) {
-      setErrorMessage("取り込むローカルデータセットのフォルダパスを入力してください。");
+      setErrorMessage(m.localPathRequiredError);
       return;
     }
 
@@ -349,7 +350,7 @@ export function ImportDatasetModal({
       localAbortRef.current = null;
       if (!isAbortError(err)) {
         setErrorMessage(
-          err instanceof Error ? err.message : "ローカルディレクトリのインポートに失敗しました。",
+          err instanceof Error ? err.message : m.localImportError,
         );
         setIsImporting(false);
       }
@@ -364,7 +365,7 @@ export function ImportDatasetModal({
       <DialogContent className="border border-slate-200 bg-white sm:max-w-lg dark:border-neutral-800 dark:bg-neutral-900">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-neutral-50">
-            <span>データセットのインポート</span>
+            <span>{m.title}</span>
             {teamName && (
               <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
                 {teamName}
@@ -372,7 +373,7 @@ export function ImportDatasetModal({
             )}
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500 dark:text-neutral-400">
-            LeRobot v2.1 / v3.0+ データセットを取り込みます（v2.1 は取り込み時に自動で v3.0 形式へ無劣化変換されます）。
+            {m.description}
           </DialogDescription>
         </DialogHeader>
 
@@ -389,10 +390,10 @@ export function ImportDatasetModal({
           >
             <TabsList className="h-9 gap-3 px-1">
               <TabsTrigger value="zip" disabled={isImporting}>
-                ZIPファイルをアップロード
+                {m.tabZip}
               </TabsTrigger>
               <TabsTrigger value="local" disabled={isImporting}>
-                ローカルフォルダパス指定
+                {m.tabLocal}
               </TabsTrigger>
               <TabsTrigger value="hf" disabled={isImporting}>
                 {hfLabels.importTabLabel}
@@ -461,7 +462,7 @@ export function ImportDatasetModal({
               onClick={handleCancelOrClose}
               className="border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
             >
-              キャンセル
+              {m.cancelButton}
             </Button>
             <Button
               type="submit"
@@ -479,17 +480,17 @@ export function ImportDatasetModal({
               {isImporting ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>インポート中...</span>
+                  <span>{m.importingButton}</span>
                 </>
               ) : activeTab === "zip" ? (
                 <>
                   <Upload className="h-3.5 w-3.5" />
-                  <span>ZIP をインポート</span>
+                  <span>{m.submitZipButton}</span>
                 </>
               ) : activeTab === "local" ? (
                 <>
                   <FolderOpen className="h-3.5 w-3.5" />
-                  <span>フォルダを取り込む</span>
+                  <span>{m.submitLocalButton}</span>
                 </>
               ) : (
                 <>
