@@ -514,6 +514,7 @@ export interface UpdateProfileRequest {
 export interface AuthConfig {
   dev_mode_enabled: boolean;
   registration_enabled: boolean;
+  invite_links_enabled?: boolean;
   password_min_length: number;
   password_max_length: number;
   username_min_length: number;
@@ -584,6 +585,7 @@ export interface TeamSummary {
   member_count: number;
   dataset_count: number;
   episode_auto_lock?: boolean;
+  allow_invite_links?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -697,11 +699,16 @@ export type TeamAuditAction =
   | "member.added"
   | "member.role_updated"
   | "member.removed"
+  | "member.banned"
+  | "member.unbanned"
+  | "invite.created"
+  | "invite.accepted"
+  | "invite.revoked"
   | "team.renamed"
   | "team.settings_updated"
   | "team.ownership_transferred";
 
-export type TeamAuditTargetType = "dataset" | "user" | "team";
+export type TeamAuditTargetType = "dataset" | "user" | "team" | "invite";
 
 export interface TeamAuditActor {
   user_id: string | null;
@@ -773,4 +780,91 @@ export interface RecentEpisodeEditItem {
 export interface TeamRecentEditsResponse {
   team_id: string;
   items: RecentEpisodeEditItem[];
+}
+
+export type InviteRole = "viewer" | "editor";
+export type InviteExpiryPreset = "1h" | "24h" | "7d" | "30d" | "never";
+export type InviteStatus = "active" | "expired" | "exhausted" | "revoked";
+
+export interface TeamInviteSummary {
+  id: string;
+  team_id: string;
+  role: InviteRole;
+  label: string | null;
+  token_hint: string;
+  max_uses: number | null;
+  use_count: number;
+  status: InviteStatus;
+  can_copy: boolean;
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_by_username: string | null;
+  created_at: string;
+}
+
+export interface CreateTeamInvitePayload {
+  role: InviteRole;
+  expires_in: InviteExpiryPreset;
+  max_uses: number | null;
+  label?: string | null;
+}
+
+export interface CreateTeamInviteResponse {
+  invite: TeamInviteSummary;
+  token: string;
+  invite_path: string;
+  invite_url: string | null;
+}
+
+export interface InviteLinkResponse {
+  invite_id: string;
+  token: string;
+  invite_path: string;
+  invite_url: string | null;
+}
+
+export interface RevokeTeamInviteResponse {
+  ok: boolean;
+  invite: TeamInviteSummary;
+}
+
+export interface InvitePreviewResponse {
+  team_name: string;
+  role: InviteRole;
+  expires_at: string | null;
+  authenticated: boolean;
+  already_member: boolean;
+  is_dev_account: boolean;
+}
+
+export interface AcceptInviteResponse {
+  ok: boolean;
+  team_id: string;
+  team_name: string;
+  role: InviteRole;
+  already_member: boolean;
+}
+
+export interface TeamBanSummary {
+  team_id: string;
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+  reason: string | null;
+  banned_by_username: string | null;
+  created_at: string;
+}
+
+export interface CreateTeamBanPayload {
+  user_id?: string;
+  username?: string;
+  reason?: string | null;
+}
+
+export interface RemoveTeamBanResponse {
+  ok: boolean;
+  team_id: string;
+  user_id: string;
 }

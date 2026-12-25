@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   addTeamMember,
+  banTeamUser,
   createTeam,
   deleteDataset,
   deleteTeam,
@@ -34,7 +35,8 @@ export default function TeamDetailPage() {
   const params = useParams<{ teamId: string }>();
   const navigate = useNavigate();
   const { messages } = useLocale();
-  const { authSession, teams, selectTeam, refreshTeams } = useAppSession();
+  const { authSession, authConfig, teams, selectTeam, refreshTeams } = useAppSession();
+  const serverInviteLinksEnabled = authConfig.invite_links_enabled !== false;
 
   const teamId = params.teamId ?? "";
 
@@ -193,6 +195,7 @@ export default function TeamDetailPage() {
               team={team}
               members={members}
               currentUserId={authSession.user.id}
+              serverInviteLinksEnabled={serverInviteLinksEnabled}
               isBusy={isBusy}
               onAddMember={async (username, role) => {
                 await runMutation(async () => {
@@ -212,6 +215,12 @@ export default function TeamDetailPage() {
               onRemoveMember={async (userId) => {
                 await runMutation(async () => {
                   await removeTeamMember(team.id, userId);
+                  await Promise.all([loadTeamData(), refreshTeams(team.id)]);
+                });
+              }}
+              onBanMember={async (userId, reason) => {
+                await runMutation(async () => {
+                  await banTeamUser(team.id, { user_id: userId, reason });
                   await Promise.all([loadTeamData(), refreshTeams(team.id)]);
                 });
               }}
@@ -254,10 +263,17 @@ export default function TeamDetailPage() {
               members={members}
               datasetCount={datasets.length}
               currentUserId={authSession.user.id}
+              serverInviteLinksEnabled={serverInviteLinksEnabled}
               isBusy={isBusy}
               onRenameTeam={async (newName) => {
                 await runMutation(async () => {
                   await updateTeam(team.id, newName);
+                  await Promise.all([loadTeamData(), refreshTeams(team.id)]);
+                });
+              }}
+              onToggleInviteLinks={async (allowInviteLinks) => {
+                await runMutation(async () => {
+                  await updateTeam(team.id, { allow_invite_links: allowInviteLinks });
                   await Promise.all([loadTeamData(), refreshTeams(team.id)]);
                 });
               }}
