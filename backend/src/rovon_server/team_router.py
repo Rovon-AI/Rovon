@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
-from .auth import require_authenticated_user
+from .auth import (
+    AuthRateLimitError,
+    check_team_ban_rate_limit,
+    require_authenticated_user,
+    verify_same_origin_request,
+)
 from .authorization import AuthorizedTeamContext, require_team_permission
 from .database import User, get_db
 from .models import (
     AddTeamMemberRequest,
+    CreateTeamBanRequest,
     CreateTeamRequest,
     DeleteTeamResponse,
+    RemoveTeamBanResponse,
     RemoveTeamMemberResponse,
     TeamActivityResponse,
     TeamAuditCategory,
+    TeamBanSummary,
     TeamDetailResponse,
     TeamMemberSummary,
     TeamRecentEditsResponse,
@@ -24,6 +32,7 @@ from .models import (
     UpdateTeamRequest,
 )
 from .team_activity import list_recent_episode_edits, list_team_activity
+from .team_bans import ban_team_user, list_team_bans, unban_team_user
 from .teams import (
     TeamConflictError,
     TeamNotFoundError,
@@ -48,6 +57,12 @@ team_router = APIRouter(
 
 
 def _raise_team_http_error(exc: Exception) -> None:
+    if isinstance(exc, AuthRateLimitError):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
     if isinstance(exc, TeamNotFoundError):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     if isinstance(exc, TeamPermissionError):
@@ -122,12 +137,19 @@ def get_team_recent_edits(
 @team_router.patch("/{team_id}", response_model=TeamSummary)
 def patch_team(
     payload: UpdateTeamRequest,
+    request: Request,
     auth_ctx: AuthorizedTeamContext = Depends(require_team_permission("can_manage_team")),
     db: Session = Depends(get_db),
 ) -> TeamSummary:
-    """Rename a user-created team workspace (owner only)."""
+    """Update a team workspace name and/or invite-link policy (owner only)."""
+    verify_same_origin_request(request)
     try:
-        res = update_team(db, auth_ctx, payload.name)
+        res = update_team(
+            db,
+            auth_ctx,
+            payload.name,
+            allow_invite_links=payload.allow_invite_links,
+        )
         db.commit()
         return res
     except (TeamNotFoundError, TeamPermissionError, TeamConflictError, TeamValidationError) as exc:
@@ -223,5 +245,66 @@ def post_transfer_ownership(
         res = transfer_team_ownership(db, auth_ctx, payload.target_user_id)
         db.commit()
         return res
+    except (TeamNotFoundError, TeamPermissionError, TeamConflictError, TeamValidationError) as exc:
+        _raise_team_http_error(exc)
+
+
+@team_router.get("/{team_id}/bans", response_model=list[TeamBanSummary])
+def get_team_bans(
+    auth_ctx: AuthorizedTeamContext = Depends(require_team_permission("can_manage_members")),
+    db: Session = Depends(get_db),
+) -> list[TeamBanSummary]:
+    """List blacklisted users for a team workspace."""
+    return list_team_bans(db, auth_ctx)
+
+
+@team_router.post(
+    "/{team_id}/bans",
+    response_model=TeamBanSummary,
+    status_code=status.HTTP_201_CREATED,
+)
+def post_ban_team_user(
+    payload: CreateTeamBanRequest,
+    request: Request,
+    auth_ctx: AuthorizedTeamContext = Depends(require_team_permission("can_manage_members")),
+    db: Session = Depends(get_db),
+) -> TeamBanSummary:
+    """Ban a user from a team, kicking them immediately if they are a member."""
+    verify_same_origin_request(request)
+    try:
+        check_team_ban_rate_limit(str(auth_ctx.team.id), str(auth_ctx.user.id))
+        res = ban_team_user(
+            db,
+            auth_ctx,
+            user_id=payload.user_id,
+            username=payload.username,
+            reason=payload.reason,
+        )
+        db.commit()
+        return res
+    except (
+        AuthRateLimitError,
+        TeamNotFoundError,
+        TeamPermissionError,
+        TeamConflictError,
+        TeamValidationError,
+    ) as exc:
+        _raise_team_http_error(exc)
+
+
+@team_router.delete("/{team_id}/bans/{user_id}", response_model=RemoveTeamBanResponse)
+def delete_unban_team_user(
+    user_id: str,
+    request: Request,
+    auth_ctx: AuthorizedTeamContext = Depends(require_team_permission("can_manage_members")),
+    db: Session = Depends(get_db),
+) -> RemoveTeamBanResponse:
+    """Remove a user from a team's blacklist."""
+    verify_same_origin_request(request)
+    try:
+        unban_team_user(db, auth_ctx, user_id)
+        resp = RemoveTeamBanResponse(ok=True, team_id=str(auth_ctx.team.id), user_id=user_id)
+        db.commit()
+        return resp
     except (TeamNotFoundError, TeamPermissionError, TeamConflictError, TeamValidationError) as exc:
         _raise_team_http_error(exc)

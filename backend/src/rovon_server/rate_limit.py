@@ -20,6 +20,9 @@ DELETE_ACCOUNT_MAX_ATTEMPTS_PER_IP = 20
 ACCOUNT_CREDENTIAL_WINDOW_SECONDS = 300
 ACCOUNT_CREDENTIAL_MAX_ATTEMPTS_PER_USER = 5
 ACCOUNT_CREDENTIAL_MAX_ATTEMPTS_PER_IP = 20
+TEAM_BAN_WINDOW_SECONDS = 300
+TEAM_BAN_MAX_ATTEMPTS_PER_TEAM = 30
+TEAM_BAN_MAX_ATTEMPTS_PER_USER = 20
 
 
 class AuthRateLimitError(PermissionError):
@@ -85,6 +88,7 @@ _register_limiter = SlidingWindowRateLimiter()
 _delete_account_limiter = SlidingWindowRateLimiter()
 _change_username_limiter = SlidingWindowRateLimiter()
 _change_password_limiter = SlidingWindowRateLimiter()
+_team_ban_limiter = SlidingWindowRateLimiter()
 
 
 def reset_rate_limiters() -> None:
@@ -96,6 +100,7 @@ def reset_rate_limiters() -> None:
     _delete_account_limiter.clear()
     _change_username_limiter.clear()
     _change_password_limiter.clear()
+    _team_ban_limiter.clear()
     reset_profile_rate_limiters()
 
 
@@ -198,3 +203,22 @@ def check_change_username_rate_limit(client_ip: str, user_id: str) -> None:
 def check_change_password_rate_limit(client_ip: str, user_id: str) -> None:
     """Enforce per-IP and per-user rate limits on password changes."""
     _check_credential_change_rate_limit(_change_password_limiter, "chpw", client_ip, user_id)
+
+
+def check_team_ban_rate_limit(team_id: str, user_id: str) -> None:
+    """Enforce per-team and per-user rate limits on blacklist mutations."""
+    allowed_team, retry_team = _team_ban_limiter.check_and_record(
+        f"ban_team:{team_id}",
+        limit=TEAM_BAN_MAX_ATTEMPTS_PER_TEAM,
+        window_seconds=TEAM_BAN_WINDOW_SECONDS,
+    )
+    if not allowed_team:
+        raise AuthRateLimitError(retry_team)
+
+    allowed_user, retry_user = _team_ban_limiter.check_and_record(
+        f"ban_user:{user_id}",
+        limit=TEAM_BAN_MAX_ATTEMPTS_PER_USER,
+        window_seconds=TEAM_BAN_WINDOW_SECONDS,
+    )
+    if not allowed_user:
+        raise AuthRateLimitError(retry_user)

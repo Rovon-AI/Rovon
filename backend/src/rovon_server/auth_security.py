@@ -105,6 +105,15 @@ def is_registration_enabled() -> bool:
     return _parse_bool_env("ROVON_ALLOW_REGISTRATION", True)
 
 
+def is_invite_links_enabled() -> bool:
+    """Return whether team invite links are enabled server-wide.
+
+    When set to false (``ROVON_ALLOW_INVITE_LINKS=false``), teams operate in
+    username-only addition mode and invite link creation/copy/accept are blocked.
+    """
+    return _parse_bool_env("ROVON_ALLOW_INVITE_LINKS", True)
+
+
 def get_session_ttl_hours(auth_mode: str) -> int:
     """Return session lifetime in hours for password or dev auth mode."""
     if auth_mode == "dev":
@@ -117,6 +126,7 @@ def get_auth_config() -> AuthConfigResponse:
     return AuthConfigResponse(
         dev_mode_enabled=is_dev_auth_mode_enabled(),
         registration_enabled=is_registration_enabled(),
+        invite_links_enabled=is_invite_links_enabled(),
         password_min_length=PASSWORD_MIN_LENGTH,
         password_max_length=PASSWORD_MAX_LENGTH,
         username_min_length=USERNAME_MIN_LENGTH,

@@ -70,6 +70,7 @@ def build_team_summary(
         member_count=member_count,
         dataset_count=dataset_count,
         episode_auto_lock=False,
+        allow_invite_links=bool(team.allow_invite_links),
         created_at=as_utc_iso(team.created_at),
         updated_at=as_utc_iso(team.updated_at),
     )

@@ -26,6 +26,12 @@ def ensure_team_schema_migrations(conn: Any, inspector: Any) -> None:
                     "ALTER TABLE teams ADD COLUMN episode_auto_lock BOOLEAN NOT NULL DEFAULT FALSE"
                 )
             )
+        if "allow_invite_links" not in team_columns:
+            conn.execute(
+                text(
+                    "ALTER TABLE teams ADD COLUMN allow_invite_links BOOLEAN NOT NULL DEFAULT TRUE"
+                )
+            )
     if inspector.has_table("team_members"):
         tm_columns = {col["name"] for col in inspector.get_columns("team_members")}
         if "permissions_json" not in tm_columns:

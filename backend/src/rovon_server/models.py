@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, StrictBool, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 LocalImportMode = Literal["link", "copy"]
 
@@ -155,6 +155,7 @@ class TeamSummary(BaseModel):
     member_count: int
     dataset_count: int
     episode_auto_lock: bool = False
+    allow_invite_links: bool = True
     created_at: str
     updated_at: str
 
@@ -685,6 +686,7 @@ class AuthConfigResponse(BaseModel):
 
     dev_mode_enabled: bool
     registration_enabled: bool
+    invite_links_enabled: bool = True
     password_min_length: int = PASSWORD_MIN_LENGTH
     password_max_length: int = PASSWORD_MAX_LENGTH
     username_min_length: int = USERNAME_MIN_LENGTH
@@ -856,14 +858,98 @@ class CreateTeamRequest(BaseModel):
 
 
 class UpdateTeamRequest(BaseModel):
-    """Payload for renaming an existing shared team workspace."""
+    """Payload for updating an existing shared team workspace."""
 
-    name: str
+    name: str | None = None
+    allow_invite_links: StrictBool | None = None
 
     @field_validator("name")
     @classmethod
-    def _validate_name(cls, value: str) -> str:
+    def _validate_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         return validate_team_name(value)
+
+    @model_validator(mode="after")
+    def _require_at_least_one_field(self) -> UpdateTeamRequest:
+        if self.name is None and self.allow_invite_links is None:
+            raise ValueError("At least one of 'name' or 'allow_invite_links' must be provided.")
+        return self
+
+
+BAN_REASON_MAX_LENGTH = 200
+
+
+def validate_optional_ban_reason(value: str | None) -> str | None:
+    """Normalize an optional team ban reason and reject control characters or excess length."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Reason must be a string.")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > BAN_REASON_MAX_LENGTH:
+        raise ValueError(f"Reason must be at most {BAN_REASON_MAX_LENGTH} characters.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError("Reason contains invalid control characters.")
+    return cleaned
+
+
+class CreateTeamBanRequest(BaseModel):
+    """Payload for banning a user from a shared team by user ID or username."""
+
+    user_id: str | None = None
+    username: str | None = Field(default=None, max_length=64)
+    reason: str | None = None
+
+    @field_validator("user_id")
+    @classmethod
+    def _strip_user_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("username")
+    @classmethod
+    def _strip_username(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("reason")
+    @classmethod
+    def _validate_reason(cls, value: str | None) -> str | None:
+        return validate_optional_ban_reason(value)
+
+    @model_validator(mode="after")
+    def _require_target(self) -> CreateTeamBanRequest:
+        if self.user_id is None and self.username is None:
+            raise ValueError("Either 'user_id' or 'username' is required.")
+        return self
+
+
+class TeamBanSummary(BaseModel):
+    """Blacklisted user record for a shared team workspace."""
+
+    team_id: str
+    user_id: str
+    username: str
+    display_name: str
+    avatar_url: str | None = None
+    reason: str | None = None
+    banned_by_username: str | None = None
+    created_at: str
+
+
+class RemoveTeamBanResponse(BaseModel):
+    """Confirmation returned after removing a user from a team blacklist."""
+
+    ok: bool = True
+    team_id: str
+    user_id: str
 
 
 def _validate_strict_custom_permissions_input(value: object) -> object:
@@ -1123,6 +1209,8 @@ TeamAuditAction = Literal[
     "member.added",
     "member.role_updated",
     "member.removed",
+    "member.banned",
+    "member.unbanned",
     "team.renamed",
     "team.settings_updated",
     "team.ownership_transferred",
