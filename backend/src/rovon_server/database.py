@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Double,
     Engine,
@@ -749,6 +750,71 @@ class EpisodePresence(Base):
     expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
+    )
+
+
+class TeamInvitation(Base):
+    """Shareable team invite link storing SHA-256 lookup hash and AES-256-GCM copy envelope."""
+
+    __tablename__ = "team_invitations"
+    __table_args__ = (
+        CheckConstraint("role IN ('viewer', 'editor')", name="ck_team_invitations_role"),
+        CheckConstraint(
+            "max_uses IS NULL OR max_uses >= 1",
+            name="ck_team_invitations_max_uses",
+        ),
+        CheckConstraint(
+            "use_count >= 0 AND (max_uses IS NULL OR use_count <= max_uses)",
+            name="ck_team_invitations_use_count",
+        ),
+        Index("idx_team_invitations_team_created", "team_id", "created_at", "id"),
+        Index(
+            "idx_team_invitations_team_revoked_expires",
+            "team_id",
+            "revoked_at",
+            "expires_at",
+        ),
+        Index("idx_team_invitations_sweep", "revoked_at", "expires_at", "last_used_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    team_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("teams.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    token_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    token_hint: Mapped[str] = mapped_column(Text, nullable=False)
+    label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    role: Mapped[str] = mapped_column(Text, nullable=False)
+    max_uses: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    use_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_by_username: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
     )
 
 
