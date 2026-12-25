@@ -395,8 +395,11 @@ export const JA_MESSAGES: AppMessages = {
     },
     bulkActions: {
       deleteSelected: "削除 ({count})",
+      restoreSelected: "復元 ({count})",
       mergeSelected: "結合 ({count})",
       clearSelection: "選択を解除",
+      restoreEpisodeTooltip: "エピソードを復元",
+      restoreEpisodeAria: "エピソード {index} を復元",
       bulkDeleteConfirmTitle: "{count} 件のエピソードを削除しますか？",
       bulkDeleteConfirmDesc:
         "これは非破壊の論理削除です。元ファイルは変更されず、1回の Undo ですべての選択エピソードをまとめて復元できます。",

@@ -52,6 +52,7 @@ __all__ = [
     "MAX_HISTORY_GENERATIONS",
     "MIN_CLIP_FRAMES",
     "bulk_delete_episodes",
+    "bulk_restore_episodes",
     "compute_episode_ordinal_index",
     "compute_total_frames",
     "get_history_state",
@@ -492,20 +493,25 @@ def set_curated_episode_deleted(
         )
 
 
-def bulk_delete_episodes(
+def _bulk_set_episodes_deleted(
     dataset_id: str,
     episode_ids: Sequence[str],
     expected_versions: Mapping[str, int],
+    *,
+    is_deleted: bool,
     actor_id: str | None = None,
     editor_user_id: uuid.UUID | None = None,
     session: Session | None = None,
 ) -> EditMutationResult:
-    """Logically delete 1+ curated episodes in a single operation reversible by one Undo."""
+    """Toggle ``is_deleted`` for 1+ curated episodes in one Undo-able operation."""
+    verb = "delete" if is_deleted else "restore"
+    verb_title = "Delete" if is_deleted else "Restore"
+    op_type = "bulk_delete" if is_deleted else "bulk_restore"
     if not episode_ids:
-        raise EditValidationError("Select at least 1 episode to delete.")
+        raise EditValidationError(f"Select at least 1 episode to {verb}.")
 
     unique_uuids = parse_unique_curated_ids(
-        episode_ids, duplicate_message="Duplicate episode IDs cannot be deleted."
+        episode_ids, duplicate_message=f"Duplicate episode IDs cannot be {verb}d."
     )
     expected_by_uuid = require_expected_versions(unique_uuids, expected_versions)
 
@@ -523,7 +529,7 @@ def bulk_delete_episodes(
         before_rows = [_serialize_curated_row(target) for target in ordered_targets]
         now_dt = datetime.now(UTC)
         for target in ordered_targets:
-            target.is_deleted = True
+            target.is_deleted = is_deleted
             target.version = int(target.version) + 1
             target.deleted_updated_version = int(target.version)
             target.updated_by = resolved_editor_id
@@ -533,12 +539,12 @@ def bulk_delete_episodes(
         after_rows = [_serialize_curated_row(target) for target in ordered_targets]
         affected_ids = [str(ep_uuid) for ep_uuid in unique_uuids]
         count = len(ordered_targets)
-        action_label = "Delete 1 Episode" if count == 1 else f"Delete {count} Episodes"
+        action_label = f"{verb_title} 1 Episode" if count == 1 else f"{verb_title} {count} Episodes"
         history = _record_operation(
             db,
             dataset_id=dataset_id,
             actor_id=actor,
-            op_type="bulk_delete",
+            op_type=op_type,
             action_label=action_label,
             affected_episode_ids=affected_ids,
             before_rows=before_rows,
@@ -548,7 +554,7 @@ def bulk_delete_episodes(
             db,
             dataset_id=dataset_id,
             actor_id=actor,
-            op_type="bulk_delete",
+            op_type=op_type,
             action_label=action_label,
             affected_episode_ids=affected_ids,
             requires_window_sync=False,
@@ -562,3 +568,43 @@ def bulk_delete_episodes(
             history=history,
             updated_versions={str(t.id): int(t.version) for t in ordered_targets},
         )
+
+
+def bulk_delete_episodes(
+    dataset_id: str,
+    episode_ids: Sequence[str],
+    expected_versions: Mapping[str, int],
+    actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
+    session: Session | None = None,
+) -> EditMutationResult:
+    """Logically delete 1+ curated episodes in a single operation reversible by one Undo."""
+    return _bulk_set_episodes_deleted(
+        dataset_id,
+        episode_ids,
+        expected_versions,
+        is_deleted=True,
+        actor_id=actor_id,
+        editor_user_id=editor_user_id,
+        session=session,
+    )
+
+
+def bulk_restore_episodes(
+    dataset_id: str,
+    episode_ids: Sequence[str],
+    expected_versions: Mapping[str, int],
+    actor_id: str | None = None,
+    editor_user_id: uuid.UUID | None = None,
+    session: Session | None = None,
+) -> EditMutationResult:
+    """Restore 1+ logically deleted curated episodes in a single Undo-able operation."""
+    return _bulk_set_episodes_deleted(
+        dataset_id,
+        episode_ids,
+        expected_versions,
+        is_deleted=False,
+        actor_id=actor_id,
+        editor_user_id=editor_user_id,
+        session=session,
+    )

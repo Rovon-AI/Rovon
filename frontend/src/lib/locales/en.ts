@@ -388,8 +388,11 @@ export const EN_MESSAGES: AppMessages = {
     },
     bulkActions: {
       deleteSelected: "Delete ({count})",
+      restoreSelected: "Restore ({count})",
       mergeSelected: "Merge ({count})",
       clearSelection: "Clear selection",
+      restoreEpisodeTooltip: "Restore episode",
+      restoreEpisodeAria: "Restore episode {index}",
       bulkDeleteConfirmTitle: "Delete {count} episodes?",
       bulkDeleteConfirmDesc:
         "This performs a non-destructive logical deletion. Source files remain untouched and all selected episodes can be restored with a single Undo.",

@@ -1,6 +1,7 @@
-import { Download, GitMerge, Loader2, Search, Trash2, Upload, X } from "lucide-react";
+import { Download, GitMerge, Loader2, RotateCcw, Search, Trash2, Upload, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EpisodeRow, type EpisodeSelectModifiers } from "@/components/studio/EpisodeRow";
+import { resolveBulkSelectionPlan } from "@/components/studio/episodeSelectionModel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { resolvePrimaryPreviewCameraKey } from "@/lib/episodeHoverPreview";
@@ -41,10 +42,12 @@ interface EpisodeSidebarProps {
   onSearchChange: (query: string) => void;
   onSelectEpisode: (episodeId: string, modifiers?: EpisodeSelectModifiers) => void;
   onDeleteEpisode: (episodeId: string) => void;
+  onRestoreEpisode: (episodeId: string) => void;
   onToggleMergeId: (episodeId: string) => void;
   onClearMergeSelection: () => void;
   onMergeSelected: () => void;
   onBulkDeleteSelected: () => void;
+  onBulkRestoreSelected: () => void;
   onOpenImport: () => void;
   onExportZip: () => void;
   onLoadMore: () => void;
@@ -85,10 +88,12 @@ function EpisodeSidebarInner({
   onSearchChange,
   onSelectEpisode,
   onDeleteEpisode,
+  onRestoreEpisode,
   onToggleMergeId,
   onClearMergeSelection,
   onMergeSelected,
   onBulkDeleteSelected,
+  onBulkRestoreSelected,
   onOpenImport,
   onExportZip,
   onLoadMore,
@@ -110,6 +115,10 @@ function EpisodeSidebarInner({
   const visibleEpisodes = useMemo(
     () => (showDeleted ? episodes : episodes.filter((ep) => !ep.is_deleted)),
     [episodes, showDeleted],
+  );
+  const bulkPlan = useMemo(
+    () => resolveBulkSelectionPlan(visibleEpisodes, selectedMergeIds),
+    [visibleEpisodes, selectedMergeIds],
   );
 
   useEffect(() => {
@@ -353,6 +362,7 @@ function EpisodeSidebarInner({
                       collaborators={presenceByEpisode?.get(ep.id)}
                       onSelectEpisode={onSelectEpisode}
                       onDeleteEpisode={onDeleteEpisode}
+                      onRestoreEpisode={onRestoreEpisode}
                       onToggleMergeId={onToggleMergeId}
                     />
                   </div>
@@ -370,38 +380,55 @@ function EpisodeSidebarInner({
         </div>
       )}
 
-      {/* Compact bulk action bar when 1+ episodes are checked */}
-      {canEdit && selectedMergeIds.length >= 1 && (() => {
-        const deleteButton = (
+      {/* Compact bulk action bar when 1+ visible episodes are checked */}
+      {canEdit && bulkPlan && (() => {
+        const isRestoreMode = bulkPlan.mode === "restore";
+        const mergeTargetCount = isRestoreMode ? 0 : bulkPlan.activeIds.length;
+        const primaryActionButton = isRestoreMode ? (
           <Button
             variant="outline"
             size="sm"
-            disabled={isMutating}
+            disabled={isMutating || bulkPlan.targetIds.length < 1}
+            onClick={onBulkRestoreSelected}
+            className="h-8 flex-1 rounded border-[#0a4c95]/30 bg-[#0a4c95]/8 px-2 text-xs font-medium text-[#0a4c95] hover:bg-[#0a4c95]/15 dark:border-blue-800/80 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>
+              {formatMessage(bulkActions.restoreSelected, {
+                count: bulkPlan.targetIds.length,
+              })}
+            </span>
+          </Button>
+        ) : (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={isMutating || bulkPlan.targetIds.length < 1}
             onClick={onBulkDeleteSelected}
             className="h-8 flex-1 rounded border-rose-200 bg-rose-50 px-2 text-xs font-medium text-rose-700 hover:bg-rose-100 hover:text-rose-800 dark:border-rose-900/80 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950"
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>
               {formatMessage(bulkActions.deleteSelected, {
-                count: selectedMergeIds.length,
+                count: bulkPlan.targetIds.length,
               })}
             </span>
           </Button>
         );
         return (
           <div className="flex select-none items-center gap-1.5 border-t border-neutral-200 bg-neutral-50 p-2.5 dark:border-neutral-800 dark:bg-neutral-950">
-            {deleteButton}
+            {primaryActionButton}
 
             <Button
               size="sm"
-              disabled={isMutating || selectedMergeIds.length < 2}
+              disabled={isMutating || isRestoreMode || mergeTargetCount < 2}
               onClick={onMergeSelected}
               className="h-8 flex-1 rounded bg-[#0a4c95] px-2 text-xs font-medium text-white hover:bg-[#083c78] dark:bg-blue-600 dark:hover:bg-blue-500"
             >
               <GitMerge className="h-3.5 w-3.5" />
               <span>
                 {formatMessage(bulkActions.mergeSelected, {
-                  count: selectedMergeIds.length,
+                  count: mergeTargetCount,
                 })}
               </span>
             </Button>

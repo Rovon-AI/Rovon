@@ -1,8 +1,10 @@
+import { RotateCcw } from "lucide-react";
 import { memo, useState } from "react";
 import { UserAvatar } from "@/components/UserAvatar";
 import { EpisodeDeleteButton } from "@/components/studio/EpisodeDeleteButton";
 import { EpisodeThumbnailPreview } from "@/components/studio/EpisodeThumbnailPreview";
-import { useLocale } from "@/lib/i18n";
+import { Button } from "@/components/ui/button";
+import { formatMessage, useLocale } from "@/lib/i18n";
 import type { EpisodeSummary, PresenceParticipant } from "@/types/rovon";
 
 export interface EpisodeSelectModifiers {
@@ -22,6 +24,7 @@ export interface EpisodeRowProps {
   collaborators?: PresenceParticipant[];
   onSelectEpisode: (episodeId: string, modifiers?: EpisodeSelectModifiers) => void;
   onDeleteEpisode: (episodeId: string) => void;
+  onRestoreEpisode: (episodeId: string) => void;
   onToggleMergeId: (episodeId: string) => void;
 }
 
@@ -41,9 +44,11 @@ function EpisodeRowInner({
   collaborators,
   onSelectEpisode,
   onDeleteEpisode,
+  onRestoreEpisode,
   onToggleMergeId,
 }: EpisodeRowProps) {
   const { messages } = useLocale();
+  const bulkActions = messages.studio.bulkActions;
   const [isHovered, setIsHovered] = useState(false);
   const c = messages.studio.collaboration;
   const visibleCollabs = collaborators ? collaborators.slice(0, 2) : [];
@@ -183,14 +188,30 @@ function EpisodeRowInner({
         </span>
       </button>
       <div className="flex h-full w-9 shrink-0 items-center justify-center">
-        {canEdit && !episode.is_deleted && (
+        {canEdit && (
           <span className="invisible opacity-0 transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
-            <EpisodeDeleteButton
-              episodeIndex={episode.episode_index}
-              disabled={isMutating}
-              compact
-              onDelete={() => onDeleteEpisode(episode.id)}
-            />
+            {episode.is_deleted ? (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={isMutating}
+                onClick={() => onRestoreEpisode(episode.id)}
+                title={bulkActions.restoreEpisodeTooltip}
+                aria-label={formatMessage(bulkActions.restoreEpisodeAria, {
+                  index: episode.episode_index,
+                })}
+                className="inline-flex items-center justify-center rounded text-slate-600 hover:bg-[#0a4c95]/10 hover:text-[#0a4c95] focus-visible:text-[#0a4c95] dark:text-neutral-400 dark:hover:bg-blue-950/60 dark:hover:text-blue-400"
+              >
+                <RotateCcw className="h-4 w-4" />
+              </Button>
+            ) : (
+              <EpisodeDeleteButton
+                episodeIndex={episode.episode_index}
+                disabled={isMutating}
+                compact
+                onDelete={() => onDeleteEpisode(episode.id)}
+              />
+            )}
           </span>
         )}
       </div>

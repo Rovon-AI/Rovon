@@ -338,7 +338,7 @@ def _apply_row_diff(
         db.flush()
 
     updated_versions: dict[str, int] = {}
-    is_deleted_op = op_type in ("delete", "restore", "bulk_delete")
+    is_deleted_op = op_type in ("delete", "restore", "bulk_delete", "bulk_restore")
     is_structure_op = op_type in ("split", "merge", "unmerge")
 
     for ep_id in update_ids:

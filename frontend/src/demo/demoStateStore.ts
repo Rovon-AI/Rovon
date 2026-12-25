@@ -1121,6 +1121,9 @@ export class DemoStateStore {
     if (selected.length !== episodeIds.length) {
       throw new ApiError("One or more episodes were not found.", 404);
     }
+    if (selected.some((ep) => ep.is_deleted)) {
+      throw new ApiError("Deleted episodes cannot be merged. Restore them first.", 400);
+    }
 
     const first = selected[0]!;
     const mergedClips = selected.flatMap((ep) => ep.clips.map((c) => ({ ...c })));
@@ -1137,17 +1140,31 @@ export class DemoStateStore {
   }
 
   bulkDeleteEpisodes(datasetId: string, episodeIds: string[]): EditMutationResult {
+    return this.bulkSetEpisodesDeleted(datasetId, episodeIds, true);
+  }
+
+  bulkRestoreEpisodes(datasetId: string, episodeIds: string[]): EditMutationResult {
+    return this.bulkSetEpisodesDeleted(datasetId, episodeIds, false);
+  }
+
+  private bulkSetEpisodesDeleted(
+    datasetId: string,
+    episodeIds: string[],
+    isDeleted: boolean,
+  ): EditMutationResult {
     const { manifest, runtime } = this.requireDataset(datasetId);
     if (episodeIds.length === 0) {
       throw new ApiError("No episodes selected.", 400);
     }
-    const label = `Delete ${episodeIds.length} episodes`;
+    const label = isDeleted
+      ? `Delete ${episodeIds.length} episodes`
+      : `Restore ${episodeIds.length} episodes`;
     this.pushUndo(runtime, label);
     const ts = nowIso();
     const affected: string[] = [];
     for (const ep of runtime.episodes) {
       if (episodeIds.includes(ep.id)) {
-        ep.is_deleted = true;
+        ep.is_deleted = isDeleted;
         ep.version += 1;
         ep.updated_at = ts;
         affected.push(ep.id);

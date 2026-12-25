@@ -110,6 +110,17 @@ export async function bulkDeleteEpisodes(
   );
 }
 
+export async function bulkRestoreEpisodes(
+  datasetId: string,
+  episodeIds: string[],
+  expectedVersions: Record<string, number>,
+): Promise<EditMutationResult> {
+  return requestJson<EditMutationResult>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/episodes/bulk-restore`,
+    jsonRequestInit("POST", { episode_ids: episodeIds, expected_versions: expectedVersions }),
+  );
+}
+
 export async function reorderEpisodeClips(
   episodeId: string,
   clipIndices: number[],

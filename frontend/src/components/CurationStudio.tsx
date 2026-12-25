@@ -17,6 +17,7 @@ import {
   moveEpisodeFocusOnly,
   resolveAdjacentEpisodeId,
   selectEpisodeRange,
+  pruneHiddenDeletedSelection,
   selectSingleEpisode,
   toggleCheckboxEpisode,
   toggleCtrlClickEpisode,
@@ -665,6 +666,13 @@ export function CurationStudio({
     setSelectedMergeIds([]);
     selectedMergeIdsRef.current = [];
   }, []);
+
+  useEffect(() => {
+    if (settings.showDeleted) {
+      return;
+    }
+    setSelectedMergeIds((prev) => pruneHiddenDeletedSelection(prev, allEpisodes, false));
+  }, [allEpisodes, settings.showDeleted]);
   const handleOpenImport = useCallback(() => {
     playbackStore.pause();
     setIsImportModalOpen(true);
@@ -857,7 +865,9 @@ export function CurationStudio({
     onClearMergeSelection: handleClearMergeSelection,
     onMergeSelected: mutations.handleMergeSelected,
     onBulkDeleteSelected: mutations.handleBulkDeleteSelected,
+    onBulkRestoreSelected: mutations.handleBulkRestoreSelected,
     onDeleteEpisode: mutations.handleDeleteEpisode,
+    onRestoreEpisode: mutations.handleRestoreEpisode,
     onExportZip: handleOpenExportModal,
     onLoadMore: handleLoadMoreEpisodes,
   };

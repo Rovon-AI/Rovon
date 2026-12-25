@@ -156,6 +156,11 @@ export type PendingConflictAction =
       episodeIds: string[];
     }
   | {
+      kind: "bulk_restore";
+      datasetId: string;
+      episodeIds: string[];
+    }
+  | {
       kind: "undo";
       datasetId: string;
       actionLabel?: string | null;
@@ -250,8 +255,14 @@ export function buildConflictSummary(
     };
   }
 
-  if (action.kind === "merge" || action.kind === "bulk_delete") {
+  if (
+    action.kind === "merge" ||
+    action.kind === "bulk_delete" ||
+    action.kind === "bulk_restore"
+  ) {
     const isBulkDelete = action.kind === "bulk_delete";
+    const isBulkRestore = action.kind === "bulk_restore";
+    const isBulkStatus = isBulkDelete || isBulkRestore;
     return {
       canOverwrite: false,
       isHistoryConflict: false,
@@ -259,12 +270,14 @@ export function buildConflictSummary(
       reason,
       diffRows: [
         {
-          field: isBulkDelete ? "status" : "clips",
+          field: isBulkStatus ? "status" : "clips",
           localValue: isBulkDelete
             ? `Delete ${action.episodeIds.length} episodes`
-            : `Merge ${action.episodeIds.length} episodes`,
+            : isBulkRestore
+              ? `Restore ${action.episodeIds.length} episodes`
+              : `Merge ${action.episodeIds.length} episodes`,
           serverValue: serverEpisode
-            ? isBulkDelete
+            ? isBulkStatus
               ? serverEpisode.is_deleted
                 ? "Deleted"
                 : "Active"

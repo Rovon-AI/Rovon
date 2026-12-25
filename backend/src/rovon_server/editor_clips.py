@@ -59,6 +59,8 @@ def merge_episodes(
         ordered_targets = [rows_by_id[ep_uuid] for ep_uuid in unique_check]
         for target in ordered_targets:
             resolve_optimistic_concurrency(target, expected_by_uuid[target.id], "structure")
+        if any(target.is_deleted for target in ordered_targets):
+            raise EditValidationError("Deleted episodes cannot be merged. Restore them first.")
 
         before_rows = [_serialize_curated_row(target) for target in ordered_targets]
 

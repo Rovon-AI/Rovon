@@ -17,6 +17,7 @@ from .editor import (
     EditNotFoundError,
     EditValidationError,
     bulk_delete_episodes,
+    bulk_restore_episodes,
     get_history_state,
     merge_episodes,
     redo_edit,
@@ -32,6 +33,7 @@ from .editor import (
 )
 from .models import (
     BulkDeleteEpisodesRequest,
+    BulkRestoreEpisodesRequest,
     CuratedEpisodeDetail,
     EditHistoryState,
     EditMutationResult,
@@ -203,6 +205,34 @@ def post_bulk_delete_episodes(
     """Logically mark 1+ curated episodes as deleted in a single undoable operation."""
     try:
         res = bulk_delete_episodes(
+            dataset_id,
+            payload.episode_ids,
+            expected_versions=payload.expected_versions,
+            actor_id=actor_id,
+            editor_user_id=auth_ctx.user.id,
+            session=db,
+        )
+        db.commit()
+        return res
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EditConflictError as exc:
+        _raise_edit_conflict_http_error(exc)
+
+
+@router.post("/datasets/{dataset_id}/episodes/bulk-restore", response_model=EditMutationResult)
+def post_bulk_restore_episodes(
+    dataset_id: str,
+    payload: BulkRestoreEpisodesRequest,
+    auth_ctx: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
+    actor_id: str = Depends(get_actor_id),
+    db: Session = Depends(get_db),
+) -> EditMutationResult:
+    """Restore 1+ logically deleted curated episodes in a single undoable operation."""
+    try:
+        res = bulk_restore_episodes(
             dataset_id,
             payload.episode_ids,
             expected_versions=payload.expected_versions,

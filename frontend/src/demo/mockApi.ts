@@ -337,6 +337,12 @@ export async function handleDemoRequest<T>(
     return store.bulkDeleteEpisodes(decodeURIComponent(match[1]!), ids) as T;
   }
 
+  match = /^\/api\/datasets\/([^/]+)\/episodes\/bulk-restore$/.exec(pathname);
+  if (match && method === "POST") {
+    const ids = Array.isArray(body.episode_ids) ? body.episode_ids.map(String) : [];
+    return store.bulkRestoreEpisodes(decodeURIComponent(match[1]!), ids) as T;
+  }
+
   match = /^\/api\/datasets\/([^/]+)\/history$/.exec(pathname);
   if (match && method === "GET") {
     return store.getHistoryState(decodeURIComponent(match[1]!)) as T;

@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import {
   bulkDeleteEpisodes,
+  bulkRestoreEpisodes,
   deleteEpisode,
   mergeEpisodes,
   redoEdit,
@@ -14,6 +15,7 @@ import {
   updateEpisodeSubtasks,
   updateEpisodeTask,
 } from "@/lib/api";
+import { resolveBulkSelectionPlan } from "@/components/studio/episodeSelectionModel";
 import type { PendingConflictAction } from "@/lib/collaboration";
 import type { PlaybackStore } from "@/lib/playbackStore";
 import type {
@@ -104,9 +106,10 @@ export function useStudioMutations({
   );
 
   const collectOrderedSelection = useCallback(
-    (minCount: number) => {
+    (targetIds: readonly string[], minCount: number) => {
+      const targetSet = new Set(targetIds);
       const orderedIds = allEpisodes
-        .filter((ep) => selectedMergeIds.includes(ep.id))
+        .filter((ep) => targetSet.has(ep.id))
         .map((ep) => ep.id);
       if (orderedIds.length < minCount) return null;
       const expectedVersions: Record<string, number> = {};
@@ -123,7 +126,7 @@ export function useStudioMutations({
         expectedVersions,
       };
     },
-    [allEpisodes, getKnownEpisodeVersion, selectedMergeIds, setErrorMessage],
+    [allEpisodes, getKnownEpisodeVersion, setErrorMessage],
   );
   const handleTrimEpisode = useCallback(
     async (episodeId: string, startFrame: number, endFrame: number) => {
@@ -448,7 +451,9 @@ export function useStudioMutations({
 
   const handleMergeSelected = useCallback(async () => {
     if (!selectedDatasetId || selectedMergeIds.length < 2 || isMutatingEpisode) return;
-    const selection = collectOrderedSelection(2);
+    const plan = resolveBulkSelectionPlan(allEpisodes, selectedMergeIds);
+    if (!plan || plan.mode !== "delete" || plan.activeIds.length < 2) return;
+    const selection = collectOrderedSelection(plan.activeIds, 2);
     if (!selection) return;
     playbackStore.pause();
     setSelectedMergeIds([]);
@@ -472,13 +477,14 @@ export function useStudioMutations({
       setIsMutatingEpisode(false);
     }
   }, [
+    allEpisodes,
     applyStructuralEditResult,
     collectOrderedSelection,
     handleEditFailure,
     isMutatingEpisode,
     playbackStore,
     selectedDatasetId,
-    selectedMergeIds.length,
+    selectedMergeIds,
     setErrorMessage,
     setIsMutatingEpisode,
     setSelectedMergeIds,
@@ -486,7 +492,9 @@ export function useStudioMutations({
 
   const handleBulkDeleteSelected = useCallback(async () => {
     if (!selectedDatasetId || selectedMergeIds.length < 1 || isMutatingEpisode) return;
-    const selection = collectOrderedSelection(1);
+    const plan = resolveBulkSelectionPlan(allEpisodes, selectedMergeIds);
+    if (!plan || plan.mode !== "delete" || plan.targetIds.length < 1) return;
+    const selection = collectOrderedSelection(plan.targetIds, 1);
     if (!selection) return;
     if (selection.orderedIds.includes(selectedEpisodeId)) {
       playbackStore.pause();
@@ -515,6 +523,7 @@ export function useStudioMutations({
       setIsMutatingEpisode(false);
     }
   }, [
+    allEpisodes,
     applyBulkEpisodeDeletionState,
     collectOrderedSelection,
     handleEditFailure,
@@ -522,7 +531,49 @@ export function useStudioMutations({
     playbackStore,
     selectedDatasetId,
     selectedEpisodeId,
-    selectedMergeIds.length,
+    selectedMergeIds,
+    setErrorMessage,
+    setIsMutatingEpisode,
+    setSelectedMergeIds,
+  ]);
+
+  const handleBulkRestoreSelected = useCallback(async () => {
+    if (!selectedDatasetId || selectedMergeIds.length < 1 || isMutatingEpisode) return;
+    const plan = resolveBulkSelectionPlan(allEpisodes, selectedMergeIds);
+    if (!plan || plan.mode !== "restore" || plan.targetIds.length < 1) return;
+    const selection = collectOrderedSelection(plan.targetIds, 1);
+    if (!selection) return;
+    setSelectedMergeIds([]);
+    setIsMutatingEpisode(true);
+    setErrorMessage("");
+    try {
+      const result = await bulkRestoreEpisodes(
+        selectedDatasetId,
+        selection.orderedIds,
+        selection.expectedVersions,
+      );
+      const versionsMap = result.updated_versions
+        ? new Map(Object.entries(result.updated_versions).map(([id, ver]) => [id, Number(ver)]))
+        : undefined;
+      applyBulkEpisodeDeletionState(result.affected_episode_ids, false, result.history, versionsMap);
+    } catch (err) {
+      await handleEditFailure(
+        err,
+        "Failed to restore selected episodes",
+        { kind: "bulk_restore", datasetId: selectedDatasetId, episodeIds: selection.orderedIds },
+        selection.orderedIds,
+      );
+    } finally {
+      setIsMutatingEpisode(false);
+    }
+  }, [
+    allEpisodes,
+    applyBulkEpisodeDeletionState,
+    collectOrderedSelection,
+    handleEditFailure,
+    isMutatingEpisode,
+    selectedDatasetId,
+    selectedMergeIds,
     setErrorMessage,
     setIsMutatingEpisode,
     setSelectedMergeIds,
@@ -680,6 +731,7 @@ export function useStudioMutations({
     handleUnmergeClip,
     handleMergeSelected,
     handleBulkDeleteSelected,
+    handleBulkRestoreSelected,
     handleUndo,
     handleRedo,
     handleDeleteEpisode,

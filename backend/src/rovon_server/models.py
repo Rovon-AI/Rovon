@@ -447,6 +447,13 @@ class BulkDeleteEpisodesRequest(BaseModel):
     expected_versions: dict[str, int]
 
 
+class BulkRestoreEpisodesRequest(BaseModel):
+    """List of 1+ curated episode IDs to restore from deletion in a single operation."""
+
+    episode_ids: list[str] = Field(min_length=1)
+    expected_versions: dict[str, int]
+
+
 class ReorderClipsRequest(BaseModel):
     """Permutation of current clip indices ``[0..N-1]``."""
 

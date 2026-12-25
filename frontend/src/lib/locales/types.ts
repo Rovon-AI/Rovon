@@ -372,8 +372,11 @@ export interface AppMessages {
     };
     bulkActions: {
       deleteSelected: string;
+      restoreSelected: string;
       mergeSelected: string;
       clearSelection: string;
+      restoreEpisodeTooltip: string;
+      restoreEpisodeAria: string;
       bulkDeleteConfirmTitle: string;
       bulkDeleteConfirmDesc: string;
       bulkDeleteConfirmAction: string;
