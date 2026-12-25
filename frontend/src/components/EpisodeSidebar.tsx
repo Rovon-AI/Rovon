@@ -48,6 +48,7 @@ interface EpisodeSidebarProps {
   onMergeSelected: () => void;
   onBulkDeleteSelected: () => void;
   onBulkRestoreSelected: () => void;
+  onResetSelected?: () => void;
   onOpenImport: () => void;
   onExportZip: () => void;
   onLoadMore: () => void;
@@ -94,6 +95,7 @@ function EpisodeSidebarInner({
   onMergeSelected,
   onBulkDeleteSelected,
   onBulkRestoreSelected,
+  onResetSelected,
   onOpenImport,
   onExportZip,
   onLoadMore,
@@ -415,34 +417,53 @@ function EpisodeSidebarInner({
             </span>
           </Button>
         );
+        const totalSelectedVisibleCount = bulkPlan.activeIds.length + bulkPlan.deletedIds.length;
         return (
-          <div className="flex select-none items-center gap-1.5 border-t border-neutral-200 bg-neutral-50 p-2.5 dark:border-neutral-800 dark:bg-neutral-950">
-            {primaryActionButton}
+          <div className="flex select-none flex-col gap-1.5 border-t border-neutral-200 bg-neutral-50 p-2.5 dark:border-neutral-800 dark:bg-neutral-950">
+            <div className="flex items-center gap-1.5">
+              {primaryActionButton}
 
-            <Button
-              size="sm"
-              disabled={isMutating || isRestoreMode || mergeTargetCount < 2}
-              onClick={onMergeSelected}
-              className="h-8 flex-1 rounded bg-[#0a4c95] px-2 text-xs font-medium text-white hover:bg-[#083c78] dark:bg-blue-600 dark:hover:bg-blue-500"
-            >
-              <GitMerge className="h-3.5 w-3.5" />
-              <span>
-                {formatMessage(bulkActions.mergeSelected, {
-                  count: mergeTargetCount,
-                })}
-              </span>
-            </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={isMutating}
-              onClick={onClearMergeSelection}
-              title={bulkActions.clearSelection}
-              aria-label={bulkActions.clearSelection}
-              className="h-8 w-8 shrink-0 rounded border-neutral-200 bg-white text-neutral-500 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800"
-            >
-              <X className="h-3.5 w-3.5" />
-            </Button>
+              <Button
+                size="sm"
+                disabled={isMutating || isRestoreMode || mergeTargetCount < 2}
+                onClick={onMergeSelected}
+                className="h-8 flex-1 rounded bg-[#0a4c95] px-2 text-xs font-medium text-white hover:bg-[#083c78] dark:bg-blue-600 dark:hover:bg-blue-500"
+              >
+                <GitMerge className="h-3.5 w-3.5" />
+                <span>
+                  {formatMessage(bulkActions.mergeSelected, {
+                    count: mergeTargetCount,
+                  })}
+                </span>
+              </Button>
+              <Button
+                variant="outline"
+                size="icon"
+                disabled={isMutating}
+                onClick={onClearMergeSelection}
+                title={bulkActions.clearSelection}
+                aria-label={bulkActions.clearSelection}
+                className="h-8 w-8 shrink-0 rounded border-neutral-200 bg-white text-neutral-500 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800"
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            {onResetSelected && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isMutating || totalSelectedVisibleCount < 1}
+                onClick={onResetSelected}
+                className="h-7 w-full gap-1.5 rounded border-rose-200 bg-rose-50/60 px-2 text-xs font-medium text-rose-700 hover:bg-rose-100 hover:text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>
+                  {formatMessage(bulkActions.resetSelected, {
+                    count: totalSelectedVisibleCount,
+                  })}
+                </span>
+              </Button>
+            )}
           </div>
         );
       })()}

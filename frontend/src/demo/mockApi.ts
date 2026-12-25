@@ -391,7 +391,7 @@ export async function handleDemoRequest<T>(
   }
 
   if (
-    /^\/api\/datasets\/[^/]+\/(export|move)/.test(pathname) ||
+    /^\/api\/datasets\/[^/]+\/(export|move|reset|episodes\/reset)/.test(pathname) ||
     (/^\/api\/datasets\/[^/]+$/.test(pathname) && method === "DELETE")
   ) {
     throw new ApiError(DEMO_UNAVAILABLE_MESSAGE, 403, { code: "demo_mode_disabled" });

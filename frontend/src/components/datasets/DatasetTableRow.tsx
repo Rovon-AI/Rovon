@@ -1,4 +1,4 @@
-import { Camera, ExternalLink, Trash2 } from "lucide-react";
+import { Camera, ExternalLink, RotateCcw, Trash2 } from "lucide-react";
 import { HfRepoLinkBadge } from "@/components/datasets/HfRepoLinkBadge";
 import { UserAvatar } from "@/components/UserAvatar";
 import {
@@ -36,6 +36,7 @@ interface DatasetTableRowProps {
   canDelete: boolean;
   isDeleting: boolean;
   onOpenStudio: (datasetId: string, teamId?: string) => void;
+  onReset?: (dataset: DatasetSummary) => void;
   onDelete: (datasetId: string) => void;
 }
 
@@ -46,6 +47,7 @@ export function DatasetTableRow({
   canDelete,
   isDeleting,
   onOpenStudio,
+  onReset,
   onDelete,
 }: DatasetTableRowProps) {
   const { messages } = useLocale();
@@ -169,6 +171,21 @@ export function DatasetTableRow({
             <span>{h.openStudio}</span>
             <ExternalLink className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" strokeWidth={1.75} />
           </Button>
+
+          {canDelete && onReset && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={isDeleting}
+              title={messages.studio.reset.datasetTrigger}
+              aria-label={messages.studio.reset.datasetTrigger}
+              onClick={() => onReset(ds)}
+              className="h-7 w-7 rounded-md text-neutral-400 hover:bg-amber-50 hover:text-amber-700 dark:text-neutral-500 dark:hover:bg-amber-950/60 dark:hover:text-amber-300"
+            >
+              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </Button>
+          )}
 
           {canDelete && (
             <AlertDialog>

@@ -454,6 +454,76 @@ class BulkRestoreEpisodesRequest(BaseModel):
     expected_versions: dict[str, int]
 
 
+class ResetFieldsSelection(BaseModel):
+    """Selective reset field flags (all enabled by default for full import-state reset)."""
+
+    reset_structure: bool = True
+    reset_trim: bool = True
+    reset_task: bool = True
+    reset_subtasks: bool = True
+    reset_deleted: bool = True
+
+
+class ResetEpisodesPreviewRequest(ResetFieldsSelection):
+    """Request payload to preview the scope and side effects of an episode-level reset."""
+
+    episode_ids: list[str] = Field(min_length=1)
+
+
+class ResetEpisodesPreviewResponse(BaseModel):
+    """Impact preview returned before executing an episode-level reset."""
+
+    dataset_id: str
+    requested_episode_ids: list[str] = Field(default_factory=list)
+    affected_episode_ids: list[str] = Field(default_factory=list)
+    extra_episode_ids: list[str] = Field(default_factory=list)
+    extra_episode_indices: list[int] = Field(default_factory=list)
+    affected_versions: dict[str, int] = Field(default_factory=dict)
+    affected_episode_count: int = Field(ge=0)
+    resulting_episode_count: int = Field(ge=0)
+    deleted_affected_count: int = Field(ge=0)
+    auto_cleared_subtasks_count: int = Field(ge=0)
+
+
+class ResetEpisodesRequest(ResetFieldsSelection):
+    """Request payload to reset 1+ curated episodes back toward their import state."""
+
+    episode_ids: list[str] = Field(min_length=1)
+    expected_versions: dict[str, int]
+
+
+class ResetDatasetRequest(ResetFieldsSelection):
+    """Request payload to reset an entire dataset back toward its import state."""
+
+
+class ResetDatasetPreviewResponse(BaseModel):
+    """Impact preview returned before executing a dataset-wide reset."""
+
+    dataset_id: str
+    total_curated_episodes: int = Field(ge=0)
+    total_source_episodes: int = Field(ge=0)
+    affected_episode_count: int = Field(ge=0)
+    resulting_episode_count: int = Field(ge=0)
+    split_or_merged_episode_count: int = Field(ge=0)
+    trimmed_episode_count: int = Field(ge=0)
+    modified_task_count: int = Field(ge=0)
+    subtask_episode_count: int = Field(ge=0)
+    deleted_episode_count: int = Field(ge=0)
+    auto_cleared_subtasks_count: int = Field(ge=0)
+    history_operations_count: int = Field(ge=0)
+
+
+class ResetDatasetResult(BaseModel):
+    """Response returned after completing a non-undoable dataset-wide reset."""
+
+    dataset_id: str
+    action_label: str
+    affected_episode_count: int = Field(ge=0)
+    resulting_episode_count: int = Field(ge=0)
+    cleared_history_operations: int = Field(ge=0)
+    history: EditHistoryState
+
+
 class ReorderClipsRequest(BaseModel):
     """Permutation of current clip indices ``[0..N-1]``."""
 

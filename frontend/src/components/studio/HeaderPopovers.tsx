@@ -1,4 +1,4 @@
-import { HelpCircle, LogOut, Settings } from "lucide-react";
+import { HelpCircle, LogOut, RotateCcw, Settings } from "lucide-react";
 import { Link } from "react-router";
 import { ThemeModeControl } from "@/components/ThemeModeControl";
 import { UserAvatar } from "@/components/UserAvatar";
@@ -76,10 +76,12 @@ interface StudioSettingsPopoverProps {
   showDeleted: boolean;
   showPresenceViewers: boolean;
   showConflictModal: boolean;
+  canDeleteDataset?: boolean;
   onToggleAutoPlay: (checked: boolean) => void;
   onToggleShowDeleted: (checked: boolean) => void;
   onToggleShowPresenceViewers?: (checked: boolean) => void;
   onToggleShowConflictModal?: (checked: boolean) => void;
+  onOpenResetDataset?: () => void;
 }
 
 export function StudioSettingsPopover({
@@ -87,10 +89,12 @@ export function StudioSettingsPopover({
   showDeleted,
   showPresenceViewers,
   showConflictModal,
+  canDeleteDataset = false,
   onToggleAutoPlay,
   onToggleShowDeleted,
   onToggleShowPresenceViewers,
   onToggleShowConflictModal,
+  onOpenResetDataset,
 }: StudioSettingsPopoverProps) {
   const { messages } = useLocale();
   return (
@@ -149,6 +153,21 @@ export function StudioSettingsPopover({
             </label>
           )}
         </div>
+
+        {canDeleteDataset && onOpenResetDataset && (
+          <div className="border-t border-zinc-100 py-2 dark:border-neutral-800">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onOpenResetDataset}
+              className="h-8 w-full justify-start gap-2 rounded border-rose-200 bg-rose-50/60 text-xs font-medium text-rose-700 hover:bg-rose-100 hover:text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70"
+            >
+              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>{messages.studio.reset.datasetMenuLabel}</span>
+            </Button>
+          </div>
+        )}
 
         <div className="border-t border-zinc-100 pt-2 dark:border-neutral-800">
           <Link

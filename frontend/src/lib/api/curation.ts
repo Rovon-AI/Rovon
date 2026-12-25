@@ -2,6 +2,10 @@ import type {
   EditHistoryState,
   EditMutationResult,
   EpisodeStatusResult,
+  ResetDatasetPreviewResponse,
+  ResetDatasetResult,
+  ResetEpisodesPreviewResponse,
+  ResetFieldsSelection,
   SubtaskItem,
 } from "@/types/rovon";
 import { jsonRequestInit, requestJson } from "./client";
@@ -176,5 +180,52 @@ export async function skipHistoryConflict(
   return requestJson<EditHistoryState>(
     `/api/datasets/${encodeURIComponent(datasetId)}/history/skip`,
     jsonRequestInit("POST", { direction }),
+  );
+}
+
+export async function previewResetEpisodes(
+  datasetId: string,
+  episodeIds: string[],
+  options: ResetFieldsSelection,
+): Promise<ResetEpisodesPreviewResponse> {
+  return requestJson<ResetEpisodesPreviewResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/episodes/reset/preview`,
+    jsonRequestInit("POST", { episode_ids: episodeIds, ...options }),
+  );
+}
+
+export async function resetEpisodes(
+  datasetId: string,
+  episodeIds: string[],
+  options: ResetFieldsSelection,
+  expectedVersions: Record<string, number>,
+): Promise<EditMutationResult> {
+  return requestJson<EditMutationResult>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/episodes/reset`,
+    jsonRequestInit("POST", {
+      episode_ids: episodeIds,
+      expected_versions: expectedVersions,
+      ...options,
+    }),
+  );
+}
+
+export async function previewResetDataset(
+  datasetId: string,
+  options: ResetFieldsSelection,
+): Promise<ResetDatasetPreviewResponse> {
+  return requestJson<ResetDatasetPreviewResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/reset/preview`,
+    jsonRequestInit("POST", { ...options }),
+  );
+}
+
+export async function resetDataset(
+  datasetId: string,
+  options: ResetFieldsSelection,
+): Promise<ResetDatasetResult> {
+  return requestJson<ResetDatasetResult>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/reset`,
+    jsonRequestInit("POST", { ...options }),
   );
 }

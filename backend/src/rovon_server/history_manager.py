@@ -339,22 +339,48 @@ def _apply_row_diff(
 
     updated_versions: dict[str, int] = {}
     is_deleted_op = op_type in ("delete", "restore", "bulk_delete", "bulk_restore")
-    is_structure_op = op_type in ("split", "merge", "unmerge")
+    is_structure_op = op_type in ("split", "merge", "unmerge", "reset_episodes")
+    is_reset_op = op_type == "reset_episodes"
+
+    # Stage temporary sort_keys when multiple updated rows change sort_key so swaps cannot
+    # violate uq_curated_episodes_dataset_sort_key during row-by-row updates.
+    sort_key_changes = [
+        ep_id
+        for ep_id in update_ids
+        if str(current_by_id[ep_id].sort_key) != str(target_by_id[ep_id]["sort_key"])
+    ]
+    if len(sort_key_changes) > 1:
+        for ep_id in sort_key_changes:
+            current_by_id[ep_id].sort_key = f"__tmp_{ep_id.hex}"
+        db.flush()
 
     for ep_id in update_ids:
         current = current_by_id[ep_id]
         target = target_by_id[ep_id]
         clips_copy = deepcopy(target["clips"])
+        next_ver = int(current.version) + 1
+        if is_reset_op:
+            if _normalize_clips(current.clips) != _normalize_clips(clips_copy):
+                current.clips_updated_version = next_ver
+            if str(current.task_text) != str(target["task_text"]):
+                current.task_updated_version = next_ver
+            if normalize_subtasks_unchecked(current.subtasks) != normalize_subtasks_unchecked(target.get("subtasks")):
+                current.subtasks_updated_version = next_ver
+            if bool(current.is_deleted) != bool(target["is_deleted"]):
+                current.deleted_updated_version = next_ver
+            if str(current.sort_key) != str(target["sort_key"]):
+                current.structure_updated_version = next_ver
+        else:
+            if is_deleted_op:
+                current.deleted_updated_version = next_ver
+            if is_structure_op:
+                current.structure_updated_version = next_ver
         current.sort_key = target["sort_key"]
         current.task_text = target["task_text"]
         current.clips = clips_copy
         current.subtasks = deepcopy(normalize_subtasks_unchecked(target.get("subtasks")))
         current.frame_count = compute_total_frames(clips_copy)
-        current.version = int(current.version) + 1
-        if is_deleted_op:
-            current.deleted_updated_version = int(current.version)
-        if is_structure_op:
-            current.structure_updated_version = int(current.version)
+        current.version = next_ver
         current.is_deleted = bool(target["is_deleted"])
         current.updated_by = editor_user_id
         current.updated_at = now_dt

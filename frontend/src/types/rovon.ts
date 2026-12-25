@@ -219,6 +219,51 @@ export interface EditMutationResult {
   episode_detail?: EpisodeDetail | null;
 }
 
+export interface ResetFieldsSelection {
+  reset_structure: boolean;
+  reset_trim: boolean;
+  reset_task: boolean;
+  reset_subtasks: boolean;
+  reset_deleted: boolean;
+}
+
+export interface ResetEpisodesPreviewResponse {
+  dataset_id: string;
+  requested_episode_ids: string[];
+  affected_episode_ids: string[];
+  extra_episode_ids: string[];
+  extra_episode_indices: number[];
+  affected_versions: Record<string, number>;
+  affected_episode_count: number;
+  resulting_episode_count: number;
+  deleted_affected_count: number;
+  auto_cleared_subtasks_count: number;
+}
+
+export interface ResetDatasetPreviewResponse {
+  dataset_id: string;
+  total_curated_episodes: number;
+  total_source_episodes: number;
+  affected_episode_count: number;
+  resulting_episode_count: number;
+  split_or_merged_episode_count: number;
+  trimmed_episode_count: number;
+  modified_task_count: number;
+  subtask_episode_count: number;
+  deleted_episode_count: number;
+  auto_cleared_subtasks_count: number;
+  history_operations_count: number;
+}
+
+export interface ResetDatasetResult {
+  dataset_id: string;
+  action_label: string;
+  affected_episode_count: number;
+  resulting_episode_count: number;
+  cleared_history_operations: number;
+  history: EditHistoryState;
+}
+
 export interface ImportDatasetResult {
   dataset_id: string;
   dataset_name: string;

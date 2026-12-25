@@ -4,8 +4,12 @@ import {
   bulkRestoreEpisodes,
   deleteEpisode,
   mergeEpisodes,
+  previewResetDataset,
+  previewResetEpisodes,
   redoEdit,
   reorderEpisodeClips,
+  resetDataset,
+  resetEpisodes,
   resetEpisodeTrim,
   restoreEpisode,
   skipHistoryConflict,
@@ -125,5 +129,44 @@ describe("curation API client", () => {
 
     expect(calls[6][0]).toMatch(/\/api\/datasets\/ds%2Fmain\/history\/skip$/);
     expect(JSON.parse(String(calls[6][1].body))).toEqual({ direction: "undo" });
+  });
+
+  it("calls episode and dataset reset preview/execute endpoints with selective flags", async () => {
+    const spy = mockFetchOk();
+    const opts = {
+      reset_structure: true,
+      reset_trim: false,
+      reset_task: true,
+      reset_subtasks: false,
+      reset_deleted: true,
+    };
+
+    await previewResetEpisodes("ds/main", ["ep-1", "ep-2"], opts);
+    await resetEpisodes("ds/main", ["ep-1"], opts, { "ep-1": 2, "ep-2": 3 });
+    await previewResetDataset("ds/main", opts);
+    await resetDataset("ds/main", opts);
+
+    expect(spy).toHaveBeenCalledTimes(4);
+    const calls = spy.mock.calls as unknown as Array<[string, RequestInit]>;
+
+    expect(calls[0][0]).toMatch(/\/api\/datasets\/ds%2Fmain\/episodes\/reset\/preview$/);
+    expect(calls[0][1].method).toBe("POST");
+    expect(JSON.parse(String(calls[0][1].body))).toEqual({
+      episode_ids: ["ep-1", "ep-2"],
+      ...opts,
+    });
+
+    expect(calls[1][0]).toMatch(/\/api\/datasets\/ds%2Fmain\/episodes\/reset$/);
+    expect(JSON.parse(String(calls[1][1].body))).toEqual({
+      episode_ids: ["ep-1"],
+      expected_versions: { "ep-1": 2, "ep-2": 3 },
+      ...opts,
+    });
+
+    expect(calls[2][0]).toMatch(/\/api\/datasets\/ds%2Fmain\/reset\/preview$/);
+    expect(JSON.parse(String(calls[2][1].body))).toEqual(opts);
+
+    expect(calls[3][0]).toMatch(/\/api\/datasets\/ds%2Fmain\/reset$/);
+    expect(JSON.parse(String(calls[3][1].body))).toEqual(opts);
   });
 });
