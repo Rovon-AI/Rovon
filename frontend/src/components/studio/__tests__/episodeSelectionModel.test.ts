@@ -3,7 +3,9 @@ import type { EpisodeSummary } from "@/types/rovon";
 import {
   type EpisodeSelectionState,
   moveEpisodeFocusOnly,
+  pruneHiddenDeletedSelection,
   resolveAdjacentEpisodeId,
+  resolveBulkSelectionPlan,
   selectEpisodeRange,
   selectSingleEpisode,
   toggleCheckboxEpisode,
@@ -11,7 +13,7 @@ import {
   toggleFocusedEpisodeSelection,
 } from "../episodeSelectionModel";
 
-function makeEpisode(id: string, index: number): EpisodeSummary {
+function makeEpisode(id: string, index: number, isDeleted = false): EpisodeSummary {
   return {
     id,
     dataset_id: "ds-1",
@@ -21,7 +23,7 @@ function makeEpisode(id: string, index: number): EpisodeSummary {
     task_summary: `Task ${index}`,
     length: 100,
     duration_s: 3.3,
-    is_deleted: false,
+    is_deleted: isDeleted,
     is_trimmed: false,
     is_merged: false,
     is_edited: false,
@@ -81,7 +83,7 @@ describe("episodeSelectionModel", () => {
       activeEpisodeId: "ep-0",
       focusedEpisodeId: "ep-0",
       anchorEpisodeId: "ep-1",
-      checkedEpisodeIds: ["ep-0", "ep-1"],
+      checkedEpisodeIds: ["ep-1", "ep-0"],
     });
   });
 
@@ -145,5 +147,63 @@ describe("episodeSelectionModel", () => {
       anchorEpisodeId: "ep-4",
       checkedEpisodeIds: ["ep-4"],
     });
+  });
+
+  it("derives non-overlapping delete/restore plans from the first selected episode", () => {
+    const mixed = [
+      makeEpisode("ep-0", 0, false),
+      makeEpisode("ep-1", 1, true),
+      makeEpisode("ep-2", 2, false),
+      makeEpisode("ep-3", 3, true),
+    ];
+
+    expect(resolveBulkSelectionPlan(mixed, [])).toBeNull();
+    expect(resolveBulkSelectionPlan(mixed, ["missing"])).toBeNull();
+
+    // First selected is active -> delete mode, only active IDs targeted.
+    expect(resolveBulkSelectionPlan(mixed, ["ep-0", "ep-1", "ep-2"])).toEqual({
+      mode: "delete",
+      anchorEpisodeId: "ep-0",
+      targetIds: ["ep-0", "ep-2"],
+      activeIds: ["ep-0", "ep-2"],
+      deletedIds: ["ep-1"],
+    });
+
+    // Unchecking the first item shifts the anchor to the next remaining selection (deleted).
+    expect(resolveBulkSelectionPlan(mixed, ["ep-1", "ep-2", "ep-3"])).toEqual({
+      mode: "restore",
+      anchorEpisodeId: "ep-1",
+      targetIds: ["ep-1", "ep-3"],
+      activeIds: ["ep-2"],
+      deletedIds: ["ep-1", "ep-3"],
+    });
+
+    // If the anchor flips state remotely, mode follows the latest episode state.
+    const flipped = [
+      makeEpisode("ep-0", 0, true),
+      makeEpisode("ep-1", 1, true),
+      makeEpisode("ep-2", 2, false),
+    ];
+    expect(resolveBulkSelectionPlan(flipped, ["ep-0", "ep-2"])).toEqual({
+      mode: "restore",
+      anchorEpisodeId: "ep-0",
+      targetIds: ["ep-0"],
+      activeIds: ["ep-2"],
+      deletedIds: ["ep-0"],
+    });
+  });
+
+  it("prunes hidden deleted episodes when showDeleted is turned off", () => {
+    const mixed = [
+      makeEpisode("ep-0", 0, false),
+      makeEpisode("ep-1", 1, true),
+      makeEpisode("ep-2", 2, false),
+    ];
+    const selected = ["ep-1", "ep-0", "ep-2"];
+    expect(pruneHiddenDeletedSelection(selected, mixed, true)).toBe(selected);
+    expect(pruneHiddenDeletedSelection(selected, mixed, false)).toEqual(["ep-0", "ep-2"]);
+
+    const activeOnly = ["ep-0", "ep-2"];
+    expect(pruneHiddenDeletedSelection(activeOnly, mixed, false)).toBe(activeOnly);
   });
 });

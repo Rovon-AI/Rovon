@@ -8,6 +8,7 @@ import {
   DatasetsTable,
 } from "@/components/datasets/DatasetsTable";
 import { ImportDatasetModal } from "@/components/ImportDatasetModal";
+import { ResetStateDialog } from "@/components/studio/ResetStateDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { deleteDataset, fetchDatasets, fetchTeamPresence, triggerScan } from "@/lib/api";
@@ -33,6 +34,7 @@ export default function DatasetsPage() {
   const [sortCol, setSortCol] = useState<DatasetSortColumn>("name");
   const [sortDir, setSortDir] = useState<DatasetSortDirection>("asc");
   const [importModalOpen, setImportModalOpen] = useState<boolean>(false);
+  const [resetTargetDataset, setResetTargetDataset] = useState<DatasetSummary | null>(null);
 
   const canImport = activeTeam ? activeTeam.my_permissions.can_import : false;
   const canDelete = activeTeam ? activeTeam.my_permissions.can_delete_dataset : false;
@@ -266,6 +268,7 @@ export default function DatasetsPage() {
           onSort={handleSort}
           onOpenImport={() => setImportModalOpen(true)}
           onOpenStudio={openDatasetStudio}
+          onReset={(ds) => setResetTargetDataset(ds)}
           onDelete={(datasetId) => void handleDelete(datasetId)}
         />
       </div>
@@ -277,6 +280,24 @@ export default function DatasetsPage() {
         onOpenChange={setImportModalOpen}
         onImported={(result) => void handleImported(result)}
       />
+
+      {resetTargetDataset && (
+        <ResetStateDialog
+          open={Boolean(resetTargetDataset)}
+          onOpenChange={(open) => {
+            if (!open) setResetTargetDataset(null);
+          }}
+          mode="dataset"
+          datasetId={resetTargetDataset.id}
+          datasetName={resetTargetDataset.name || resetTargetDataset.id}
+          activeCollaboratorCount={(presenceByDataset[resetTargetDataset.id] ?? []).filter(
+            (p) => p.user_id !== authSession?.user.id,
+          ).length}
+          onDatasetResetComplete={() => {
+            void Promise.all([loadDatasets(selectedTeamId), refreshTeams(selectedTeamId)]);
+          }}
+        />
+      )}
     </div>
   );
 }

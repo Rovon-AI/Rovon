@@ -395,13 +395,73 @@ export const JA_MESSAGES: AppMessages = {
     },
     bulkActions: {
       deleteSelected: "削除 ({count})",
+      restoreSelected: "復元 ({count})",
       mergeSelected: "結合 ({count})",
+      resetSelected: "リセット ({count})",
       clearSelection: "選択を解除",
+      restoreEpisodeTooltip: "エピソードを復元",
+      restoreEpisodeAria: "エピソード {index} を復元",
       bulkDeleteConfirmTitle: "{count} 件のエピソードを削除しますか？",
       bulkDeleteConfirmDesc:
         "これは非破壊の論理削除です。元ファイルは変更されず、1回の Undo ですべての選択エピソードをまとめて復元できます。",
       bulkDeleteConfirmAction: "削除済みにする",
       cancel: "キャンセル",
+    },
+    reset: {
+      datasetTrigger: "データセットをインポート時にリセット",
+      datasetMenuLabel: "インポート時にリセット...",
+      episodeTrigger: "インポート時の状態にリセット",
+      datasetTitle: "データセット「{name}」をインポート時にリセット",
+      datasetDescription:
+        "インポート時の元データへ戻す項目を選択してください。データセット全体リセットは Undo 不可で、すべての編集履歴が消去されます。",
+      episodesTitle: "選択した {count} 件のエピソードをインポート時にリセット",
+      episodesDescription:
+        "インポート時の元データへ戻す項目を選択してください。エピソード単位リセットは 1 ステップの Undo/Redo として記録されます。",
+      selectFieldsLabel: "リセットする項目",
+      fieldStructureLabel: "構造（Split / Merge / 並び順）",
+      fieldStructureDesc:
+        "元の 1:1 エピソード構成とインポート時の並び順に戻します。エピソード単位では同じ元エピソードを参照する関連行もまとめて戻します。",
+      fieldTrimLabel: "トリム（開始・終了フレーム）",
+      fieldTrimDesc:
+        "各クリップを元エピソードのフル長に戻します。構造を戻してトリムをオフにした場合、残存クリップの最小〜最大フレーム範囲を維持します。",
+      fieldTaskLabel: "タスク説明文",
+      fieldTaskDesc:
+        "元のタスク説明文に戻します（構造オフで Merge 済みの場合、各元エピソードの説明文を重複除去し「 / 」で連結します）。",
+      fieldSubtasksLabel: "サブタスク",
+      fieldSubtasksDesc:
+        "サブタスク境界をすべて消去して未分割（[]）に戻します。オフでもフレーム長が変わる行は整合性のため自動で消去されます。",
+      fieldDeletedLabel: "削除状態",
+      fieldDeletedDesc:
+        "論理削除されたエピソードをアクティブ状態に戻します。",
+      loadingPreview: "影響範囲を計算しています...",
+      previewFailed: "リセットの影響プレビューを取得できませんでした。",
+      noChangesWarning: "選択した項目でリセットが必要なエピソードはありません。",
+      summaryHeading: "影響サマリー",
+      summaryAffected: "対象エピソード数: {count} 件",
+      summaryResulting: "リセット後のエピソード数: {count} 件",
+      summarySplitMerged: "Split / Merge 差分: {count} 件",
+      summaryTrimmed: "トリム済み: {count} 件",
+      summaryModifiedTasks: "タスク編集済み: {count} 件",
+      summarySubtasks: "サブタスク設定済み: {count} 件",
+      summaryDeleted: "削除済み: {count} 件",
+      summaryHistoryCleared: "消去される編集履歴: {count} 件（Undo 不可）",
+      summaryExtraGroupWarning:
+        "同じ Split/Merge グループに含まれる関連エピソード {count} 件もあわせてリセットされます。",
+      summaryAutoClearSubtasksWarning:
+        "フレーム長が変化するため、{count} 件のエピソードでサブタスクが自動的に消去されます。",
+      activeCollaboratorsWarning:
+        "現在 {count} 名のメンバーがこのデータセットを閲覧・編集中です。実行すると強制的に全員へ再同期通知が送られます。",
+      acknowledgeDatasetReset:
+        "データセット全体リセットは取り消せず、すべての編集履歴が消去されることを理解しました。",
+      confirmDatasetAction: "{count} 件を全体リセット",
+      confirmEpisodesAction: "{count} 件をリセット",
+      executing: "リセット中...",
+      refreshPreview: "プレビューを更新",
+      cancel: "キャンセル",
+      datasetSuccessNotice: "データセットをリセットしました（{count} 件 / 履歴 {cleared} 件を消去）。",
+      episodesSuccessNotice: "エピソードをリセットしました（{count} 件）。",
+      conflictNotice:
+        "他のユーザーが対象エピソードを変更しました。プレビューを更新して最新状態を確認してからやり直してください。",
     },
     timeline: {
       trimStart: "開始位置を設定 (I)",

@@ -282,3 +282,153 @@ class TestBulkDeleteEpisodes(PostgreSQLTransactionTestCase):
             },
         )
         self.assertEqual(st_conflict, 409)
+
+    def test_bulk_restore_and_single_undo_redo(self) -> None:
+        episodes = self._list_episodes()
+        ep0_id = str(episodes[0]["id"])
+        ep1_id = str(episodes[1]["id"])
+        ep2_id = str(episodes[2]["id"])
+
+        # First bulk delete ep0 and ep1
+        st_del, _, body_del = self.request(
+            "POST",
+            f"/api/datasets/{self.dataset_id}/episodes/bulk-delete",
+            headers=self._headers(),
+            json_body={
+                "episode_ids": [ep0_id, ep1_id],
+                "expected_versions": {ep0_id: 1, ep1_id: 1},
+            },
+        )
+        self.assertEqual(st_del, 200)
+        del_payload = json.loads(body_del)
+        del_versions = del_payload["updated_versions"]
+
+        # Bulk restore ep0 and ep1 in one operation
+        st_res, _, body_res = self.request(
+            "POST",
+            f"/api/datasets/{self.dataset_id}/episodes/bulk-restore",
+            headers=self._headers(),
+            json_body={
+                "episode_ids": [ep0_id, ep1_id],
+                "expected_versions": {ep0_id: del_versions[ep0_id], ep1_id: del_versions[ep1_id]},
+            },
+        )
+        self.assertEqual(st_res, 200)
+        res_payload = json.loads(body_res)
+        self.assertEqual(res_payload["action_label"], "Restore 2 Episodes")
+        self.assertEqual(res_payload["affected_episode_ids"], [ep0_id, ep1_id])
+        self.assertTrue(res_payload["history"]["can_undo"])
+
+        after_restore = {str(ep["id"]): ep for ep in self._list_episodes()}
+        self.assertFalse(after_restore[ep0_id]["is_deleted"])
+        self.assertFalse(after_restore[ep1_id]["is_deleted"])
+        self.assertFalse(after_restore[ep2_id]["is_deleted"])
+
+        ops = list(
+            self.db.scalars(
+                select(EditOperation)
+                .where(EditOperation.dataset_id == self.dataset_id)
+                .order_by(EditOperation.actor_seq.desc())
+            ).all()
+        )
+        self.assertEqual(ops[0].op_type, "bulk_restore")
+
+        # Single Undo re-deletes both restored episodes
+        st_undo, _, _ = self.request(
+            "POST",
+            f"/api/datasets/{self.dataset_id}/undo",
+            headers=self._headers(),
+        )
+        self.assertEqual(st_undo, 200)
+        after_undo = {str(ep["id"]): ep for ep in self._list_episodes()}
+        self.assertTrue(after_undo[ep0_id]["is_deleted"])
+        self.assertTrue(after_undo[ep1_id]["is_deleted"])
+
+        # Single Redo restores both again
+        st_redo, _, _ = self.request(
+            "POST",
+            f"/api/datasets/{self.dataset_id}/redo",
+            headers=self._headers(),
+        )
+        self.assertEqual(st_redo, 200)
+        after_redo = {str(ep["id"]): ep for ep in self._list_episodes()}
+        self.assertFalse(after_redo[ep0_id]["is_deleted"])
+        self.assertFalse(after_redo[ep1_id]["is_deleted"])
+
+    def test_bulk_restore_permissions_and_errors(self) -> None:
+        episodes = self._list_episodes()
+        ep0_id = str(episodes[0]["id"])
+        ep1_id = str(episodes[1]["id"])
+
+        # Unauthenticated -> 401
+        st_unauth, _, _ = self.request(
+            "POST",
+            f"/api/datasets/{self.dataset_id}/episodes/bulk-restore",
+            headers={"Cookie": ""},
+            json_body={"episode_ids": [ep0_id], "expected_versions": {ep0_id: 1}},
+        )
+        self.assertEqual(st_unauth, 401)
+
+        # Viewer -> 403
+        st_viewer, _, _ = self.request(
+            "POST",
+            f"/api/datasets/{self.dataset_id}/episodes/bulk-restore",
+            headers=self._headers(self.viewer_cookie, actor_id="viewer-tab"),
+            json_body={"episode_ids": [ep0_id], "expected_versions": {ep0_id: 1}},
+        )
+        self.assertEqual(st_viewer, 403)
+
+        # Outsider -> 403 or 404
+        st_outsider, _, _ = self.request(
+            "POST",
+            f"/api/datasets/{self.dataset_id}/episodes/bulk-restore",
+            headers=self._headers(self.outsider_cookie, actor_id="outsider-tab"),
+            json_body={"episode_ids": [ep0_id], "expected_versions": {ep0_id: 1}},
+        )
+        self.assertIn(st_outsider, (403, 404))
+
+        # Duplicate IDs -> 400
+        st_dup, _, _ = self.request(
+            "POST",
+            f"/api/datasets/{self.dataset_id}/episodes/bulk-restore",
+            headers=self._headers(),
+            json_body={"episode_ids": [ep0_id, ep0_id], "expected_versions": {ep0_id: 1}},
+        )
+        self.assertEqual(st_dup, 400)
+
+        # Version conflict -> 409
+        st_conflict, _, _ = self.request(
+            "POST",
+            f"/api/datasets/{self.dataset_id}/episodes/bulk-restore",
+            headers=self._headers(),
+            json_body={
+                "episode_ids": [ep0_id, ep1_id],
+                "expected_versions": {ep0_id: 999, ep1_id: 1},
+            },
+        )
+        self.assertEqual(st_conflict, 409)
+
+    def test_merge_rejects_deleted_episodes(self) -> None:
+        episodes = self._list_episodes()
+        ep0_id = str(episodes[0]["id"])
+        ep1_id = str(episodes[1]["id"])
+
+        st_del, _, body_del = self.request(
+            "DELETE",
+            f"/api/episodes/{ep0_id}?expected_version=1",
+            headers=self._headers(),
+        )
+        self.assertEqual(st_del, 200)
+        ep0_ver = json.loads(body_del)["version"]
+
+        st_merge, _, body_merge = self.request(
+            "POST",
+            f"/api/datasets/{self.dataset_id}/episodes/merge",
+            headers=self._headers(),
+            json_body={
+                "episode_ids": [ep0_id, ep1_id],
+                "expected_versions": {ep0_id: ep0_ver, ep1_id: 1},
+            },
+        )
+        self.assertEqual(st_merge, 400)
+        self.assertIn("Deleted episodes cannot be merged", json.loads(body_merge)["detail"])
