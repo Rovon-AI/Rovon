@@ -346,7 +346,7 @@ class TestTeamInviteLinksSecurity(PostgreSQLTransactionTestCase):
             st_bad, _, _ = self._create_invite(team_id, role=bad_role)
             self.assertEqual(st_bad, 422)
 
-        # Viewer with custom can_manage_members (no can_edit) cannot mint editor invite (403)
+        # Custom member with can_manage_members cannot create or copy invite links (owner/admin only)
         _, custom_headers = self.register_extra_user("LimitedMgr")
         st_add, _, _ = self.request(
             "POST",
@@ -358,11 +358,34 @@ class TestTeamInviteLinksSecurity(PostgreSQLTransactionTestCase):
             },
         )
         self.assertEqual(st_add, 201)
-        st_esc, _, _ = self._create_invite(team_id, role="editor", headers=custom_headers)
-        self.assertEqual(st_esc, 403)
-        st_low, _, ok_low = self._create_invite(team_id, role="viewer", headers=custom_headers)
+        st_esc_editor, _, _ = self._create_invite(team_id, role="editor", headers=custom_headers)
+        self.assertEqual(st_esc_editor, 403)
+        st_esc_viewer, _, _ = self._create_invite(team_id, role="viewer", headers=custom_headers)
+        self.assertEqual(st_esc_viewer, 403)
+
+        # Admin can create and copy both viewer and editor invite links
+        _, admin_headers = self.register_extra_user("InviteAdmin")
+        st_add_admin, _, _ = self.request(
+            "POST",
+            f"/api/teams/{team_id}/members",
+            json_body={"username": "InviteAdmin", "role": "admin"},
+        )
+        self.assertEqual(st_add_admin, 201)
+        st_low, _, ok_low = self._create_invite(team_id, role="viewer", headers=admin_headers)
         self.assertEqual(st_low, 201)
         valid_token = str(ok_low["token"])
+        admin_invite_id = str(ok_low["invite"]["id"])  # type: ignore[index]
+
+        # LimitedMgr sees can_copy=False in list and gets 403 from reveal/copy endpoint
+        st_mgr_list, _, mgr_list_body = self._req_as(
+            custom_headers, "GET", f"/api/teams/{team_id}/invites"
+        )
+        self.assertEqual(st_mgr_list, 200)
+        self.assertFalse(json.loads(mgr_list_body)[0]["can_copy"])
+        st_mgr_copy, _, _ = self._req_as(
+            custom_headers, "POST", f"/api/teams/{team_id}/invites/{admin_invite_id}/link"
+        )
+        self.assertEqual(st_mgr_copy, 403)
 
         # Dev guest account cannot redeem invites (403)
         st_dev, hdrs_dev, _ = asyncio.run(asgi_request("POST", "/api/auth/dev-login"))

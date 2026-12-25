@@ -336,6 +336,7 @@ export interface AppMessages {
       emptyAll: string;
       disabledServerNotice: string;
       disabledTeamNotice: string;
+      ownerAdminOnlyNotice: string;
       colLabel: string;
       colRole: string;
       colUses: string;

@@ -158,4 +158,5 @@ pip install "rovon[s3]"
 
 セキュリティ上の補足：
 - 招待 URL はフラグメント形式（`/invites#<token>`）、プレビュー／参加 API は `POST`（JSON body）のため、サーバー／プロキシのアクセスログやクエリ文字列にトークンは残りません。
+- 招待リンクの作成・復号コピーはチームの `owner` または `admin` ロールのみ可能です（`custom` で `can_manage_members` を持つメンバーは一覧確認・失効のみ可能）。
 - 再コピー用の暗号化保存には `ROVON_SECRET_KEY`（ドメイン分離 HKDF-SHA256＋AES-256-GCM、`(team_id, invite_id)` AAD）を共有します。複数サーバー運用時は**全 App サーバーで同一の `ROVON_SECRET_KEY`** を指定してください。鍵を変更すると既存リンクの再コピーは `409` になりますが、SHA-256 ハッシュによる参加判定自体は引き続き動作します。

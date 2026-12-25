@@ -351,6 +351,8 @@ export const JA_MESSAGES: AppMessages = {
         "サーバー設定により招待リンクは無効です（ROVON_ALLOW_INVITE_LINKS=false）。現在は Username 指定のみ利用できます。",
       disabledTeamNotice:
         "このチームは Username のみモードです。招待リンクを使うにはオーナーが General タブで有効化してください。",
+      ownerAdminOnlyNotice:
+        "招待リンクの作成・コピーは Owner または Admin のみ実行できます。",
       colLabel: "ラベル / ヒント",
       colRole: "ロール",
       colUses: "利用回数",

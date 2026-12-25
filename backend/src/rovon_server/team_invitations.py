@@ -159,6 +159,14 @@ def compute_invite_status(invite: TeamInvitation, now: datetime) -> InviteStatus
     return "active"
 
 
+INVITE_CREATOR_ROLES = frozenset({"owner", "admin"})
+
+
+def _can_manage_invite_secrets(auth_ctx: AuthorizedTeamContext) -> bool:
+    """Only team owners and admins may mint or decrypt shareable invite links."""
+    return auth_ctx.member.role in INVITE_CREATOR_ROLES
+
+
 def _invite_links_allowed_for_team(team: Team) -> bool:
     return is_invite_links_enabled() and bool(team.allow_invite_links)
 
@@ -167,10 +175,13 @@ def _build_invite_summary(
     invite: TeamInvitation,
     team: Team,
     now: datetime,
+    *,
+    allow_copy: bool = True,
 ) -> TeamInviteSummary:
     status_val = compute_invite_status(invite, now)
     can_copy = (
-        status_val == "active"
+        allow_copy
+        and status_val == "active"
         and bool(invite.token_encrypted)
         and _invite_links_allowed_for_team(team)
     )
@@ -249,7 +260,11 @@ def list_team_invitations(
         .where(TeamInvitation.team_id == auth_ctx.team.id)
         .order_by(TeamInvitation.created_at.desc(), TeamInvitation.id.desc())
     ).all()
-    summaries = [_build_invite_summary(row, auth_ctx.team, now) for row in rows]
+    allow_copy = _can_manage_invite_secrets(auth_ctx)
+    summaries = [
+        _build_invite_summary(row, auth_ctx.team, now, allow_copy=allow_copy)
+        for row in rows
+    ]
     if include_inactive:
         return summaries
     return [item for item in summaries if item.status == "active"]
@@ -267,6 +282,8 @@ def create_team_invitation(
     """Create a low-privilege invite link for ``auth_ctx.team`` with encrypted copy storage."""
     if auth_ctx.team.is_personal:
         raise TeamValidationError("Cannot create invite links for a Personal team.")
+    if not _can_manage_invite_secrets(auth_ctx):
+        raise TeamPermissionError("Only team owners and admins can create invite links.")
     if not is_invite_links_enabled():
         raise TeamPermissionError("Invite links are disabled server-wide (username-only mode).")
     if not auth_ctx.team.allow_invite_links:
@@ -353,6 +370,8 @@ def get_team_invitation_link(
     """Decrypt and return an active invite link on demand for authorized team managers."""
     if auth_ctx.team.is_personal:
         raise TeamValidationError("Personal teams do not have invite links.")
+    if not _can_manage_invite_secrets(auth_ctx):
+        raise TeamPermissionError("Only team owners and admins can copy invite links.")
     if not is_invite_links_enabled():
         raise TeamPermissionError("Invite links are disabled server-wide (username-only mode).")
     if not auth_ctx.team.allow_invite_links:
@@ -451,7 +470,12 @@ def revoke_team_invitation(
         created_at=now,
     )
     db.flush()
-    return _build_invite_summary(invite, auth_ctx.team, now)
+    return _build_invite_summary(
+        invite,
+        auth_ctx.team,
+        now,
+        allow_copy=_can_manage_invite_secrets(auth_ctx),
+    )
 
 
 def preview_team_invitation(

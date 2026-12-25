@@ -160,4 +160,5 @@ On startup, `init_db()` automatically:
 
 Security notes:
 - Invite URLs use fragment tokens (`/invites#<token>`) and `POST /api/invites/preview` / `POST /api/invites/accept` so tokens never appear in server/proxy access logs or query strings.
+- Only team `owner` and `admin` roles may create or decrypt/copy invite links (`custom` roles with `can_manage_members` can still inspect and revoke active links).
 - Reusable invite link copy storage reuses `ROVON_SECRET_KEY` (domain-separated HKDF-SHA256 + AES-256-GCM with `(team_id, invite_id)` AAD). **Set the same `ROVON_SECRET_KEY` across all App servers** in multi-instance deployments; rotating the key disables re-copy for existing rows (`409`) without breaking SHA-256 hash-based redemption.

@@ -345,6 +345,8 @@ export const EN_MESSAGES: AppMessages = {
         "Invite links are disabled server-wide (ROVON_ALLOW_INVITE_LINKS=false). Teams operate in username-only mode.",
       disabledTeamNotice:
         "Invite links are disabled for this team (username-only mode). Owners can re-enable them in General settings.",
+      ownerAdminOnlyNotice:
+        "Only team Owners and Admins can create or copy invite links.",
       colLabel: "Label / Hint",
       colRole: "Role",
       colUses: "Uses",
