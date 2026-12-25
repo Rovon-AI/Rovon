@@ -102,7 +102,7 @@ test("saves HF token in Settings and imports dataset via Hugging Face tab", asyn
 
   // Import from Hugging Face tab on /datasets
   await page.goto("/datasets");
-  await page.getByRole("button", { name: "インポート" }).click();
+  await page.getByRole("button", { name: /^(Import|インポート)$/ }).click();
   await page.getByRole("tab", { name: "Hugging Face Hub" }).click();
   await page
     .locator("#rovon-import-hf-repo")
