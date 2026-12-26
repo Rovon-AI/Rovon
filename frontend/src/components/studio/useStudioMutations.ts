@@ -451,7 +451,6 @@ export function useStudioMutations({
     const selection = collectOrderedSelection(2);
     if (!selection) return;
     playbackStore.pause();
-    setSelectedMergeIds([]);
     setIsMutatingEpisode(true);
     setErrorMessage("");
     try {
@@ -460,6 +459,7 @@ export function useStudioMutations({
         selection.orderedIds,
         selection.expectedVersions,
       );
+      setSelectedMergeIds([]);
       await applyStructuralEditResult(result, { pauseAtStart: true });
     } catch (err) {
       await handleEditFailure(
@@ -491,7 +491,6 @@ export function useStudioMutations({
     if (selection.orderedIds.includes(selectedEpisodeId)) {
       playbackStore.pause();
     }
-    setSelectedMergeIds([]);
     setIsMutatingEpisode(true);
     setErrorMessage("");
     try {
@@ -503,6 +502,7 @@ export function useStudioMutations({
       const versionsMap = result.updated_versions
         ? new Map(Object.entries(result.updated_versions).map(([id, ver]) => [id, Number(ver)]))
         : undefined;
+      setSelectedMergeIds([]);
       applyBulkEpisodeDeletionState(result.affected_episode_ids, true, result.history, versionsMap);
     } catch (err) {
       await handleEditFailure(

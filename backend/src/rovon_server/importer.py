@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import threading
@@ -51,6 +52,7 @@ from .scanner_metadata import load_task_lookup
 from .storage_backend import StorageKeyError, get_storage_backend
 from .teams import ensure_default_team
 
+logger = logging.getLogger(__name__)
 CONVERTED_SUBDIR_NAME = "converted_v3"
 
 
@@ -192,7 +194,11 @@ def index_staged_dataset_import(
                 try:
                     backend.delete_prefix(staged.storage_key)
                 except (StorageKeyError, Exception):
-                    pass
+                    logger.warning(
+                        "Failed to roll back uploaded S3 prefix '%s' after indexing failure.",
+                        staged.storage_key,
+                        exc_info=True,
+                    )
                 return
         rollback_destination(staged.destination)
 

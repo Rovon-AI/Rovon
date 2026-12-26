@@ -297,15 +297,6 @@ export function CurationStudio({
   }, [isDesktop]);
 
   useEffect(() => {
-    if (mobileDrawer === "none") return;
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMobileDrawer("none");
-    };
-    window.addEventListener("keydown", handleEscape);
-    return () => window.removeEventListener("keydown", handleEscape);
-  }, [mobileDrawer]);
-
-  useEffect(() => {
     const trimmed = searchQuery.trim();
     if (trimmed === debouncedSearchQuery) return;
     const timer = window.setTimeout(() => setDebouncedSearchQuery(trimmed), SEARCH_DEBOUNCE_MS);

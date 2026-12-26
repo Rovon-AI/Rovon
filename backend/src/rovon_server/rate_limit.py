@@ -124,12 +124,15 @@ def reset_rate_limiters() -> None:
 
 
 def get_client_ip(request: Request) -> str:
-    """Extract client IP address, respecting reverse-proxy ``X-Forwarded-For`` if present."""
-    forwarded_for = request.headers.get("x-forwarded-for", "")
-    if forwarded_for:
-        first_ip = forwarded_for.split(",")[0].strip()
-        if first_ip:
-            return first_ip[:128]
+    """Extract client IP address, honoring ``X-Forwarded-For`` only from trusted proxies."""
+    from .auth_security import is_trusted_proxy
+
+    if is_trusted_proxy(request):
+        forwarded_for = request.headers.get("x-forwarded-for", "")
+        if forwarded_for:
+            first_ip = forwarded_for.split(",")[0].strip()
+            if first_ip:
+                return first_ip[:128]
     if request.client and request.client.host:
         return request.client.host[:128]
     return "unknown"

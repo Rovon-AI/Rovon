@@ -1,5 +1,5 @@
 import { FolderInput, RefreshCw, Search } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
 import {
@@ -10,7 +10,13 @@ import {
 import { ImportDatasetModal } from "@/components/ImportDatasetModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { deleteDataset, fetchDatasets, fetchTeamPresence, triggerScan } from "@/lib/api";
+import {
+  deleteDataset,
+  fetchDatasets,
+  fetchTeamPresence,
+  isAbortError,
+  triggerScan,
+} from "@/lib/api";
 import { formatMessage, useLocale } from "@/lib/i18n";
 import { useRovonSettings } from "@/lib/settings";
 import { recordRecentDataset } from "@/lib/workspacePreferences";
@@ -33,30 +39,43 @@ export default function DatasetsPage() {
   const [sortCol, setSortCol] = useState<DatasetSortColumn>("name");
   const [sortDir, setSortDir] = useState<DatasetSortDirection>("asc");
   const [importModalOpen, setImportModalOpen] = useState<boolean>(false);
+  const datasetsControllerRef = useRef<AbortController | null>(null);
 
   const canImport = activeTeam ? activeTeam.my_permissions.can_import : false;
   const canDelete = activeTeam ? activeTeam.my_permissions.can_delete_dataset : false;
 
   const loadDatasets = useCallback(async (teamId: string) => {
+    datasetsControllerRef.current?.abort();
     if (!teamId) {
+      datasetsControllerRef.current = null;
       setDatasets([]);
       setIsLoading(false);
       return;
     }
+    const controller = new AbortController();
+    datasetsControllerRef.current = controller;
     setIsLoading(true);
     setErrorMessage("");
     try {
-      const list = await fetchDatasets(teamId);
+      const list = await fetchDatasets(teamId, controller.signal);
+      if (controller.signal.aborted) return;
       setDatasets(list);
     } catch (err) {
+      if (controller.signal.aborted || isAbortError(err)) return;
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
-      setIsLoading(false);
+      if (datasetsControllerRef.current === controller) {
+        datasetsControllerRef.current = null;
+        setIsLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void loadDatasets(selectedTeamId);
+    return () => {
+      datasetsControllerRef.current?.abort();
+    };
   }, [loadDatasets, selectedTeamId]);
 
   useEffect(() => {

@@ -30,7 +30,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ApiError, exportDatasetToHf, exportDatasetZip, fetchHfTokenStatus } from "@/lib/api";
+import {
+  ApiError,
+  exportDatasetToHf,
+  exportDatasetZip,
+  fetchHfTokenStatus,
+  isAbortError,
+} from "@/lib/api";
 import { isValidHfRepoId, normalizeHfRepoId } from "@/lib/huggingface";
 import { formatMessage, useLocale } from "@/lib/i18n";
 import type { ExportJobStatus, HfExportRepoMode, HuggingFaceTokenStatus } from "@/types/rovon";
@@ -127,6 +133,13 @@ export function ExportDatasetModal({
     onOpenChange(false);
   }, [onOpenChange]);
 
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, []);
+
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       handleCancelOrClose();
@@ -162,16 +175,16 @@ export function ExportDatasetModal({
       });
       onOpenChange(false);
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
+      if (isAbortError(err)) {
         return;
       }
       setErrorMessage(err instanceof Error ? err.message : "Failed to export ZIP.");
     } finally {
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
+        setIsRunning(false);
+        onExportStateChange?.(false, null);
       }
-      setIsRunning(false);
-      onExportStateChange?.(false, null);
     }
   };
 
@@ -226,7 +239,7 @@ export function ExportDatasetModal({
       // Close immediately on completion (matching ZIP export) to prevent accidental duplicate submissions.
       onOpenChange(false);
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
+      if (isAbortError(err)) {
         return;
       }
       if (
@@ -242,9 +255,9 @@ export function ExportDatasetModal({
     } finally {
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
+        setIsRunning(false);
+        onExportStateChange?.(false, null);
       }
-      setIsRunning(false);
-      onExportStateChange?.(false, null);
     }
   };
 

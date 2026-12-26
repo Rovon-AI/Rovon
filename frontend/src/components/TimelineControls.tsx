@@ -117,6 +117,9 @@ export const TimelineControls = memo(function TimelineControls({
   const [labelDraft, setLabelDraft] = useState<string>("");
   const isLabelFocusedRef = useRef<boolean>(false);
   const labelDirtyRef = useRef<boolean>(false);
+  const editingSegmentIndexRef = useRef<number>(-1);
+  const activeSegmentIndexRef = useRef<number>(activeSegmentIndex);
+  activeSegmentIndexRef.current = activeSegmentIndex;
 
   const { messages } = useLocale();
   const tl = messages.studio.timeline;
@@ -175,13 +178,13 @@ export const TimelineControls = memo(function TimelineControls({
       }
 
       const nextIdx = findSubtaskIndexAtFrame(effectiveSubtasksRef.current, clamped);
-      setActiveSegmentIndex((prev) => {
-        if (prev === nextIdx) return prev;
+      if (nextIdx !== activeSegmentIndexRef.current) {
+        activeSegmentIndexRef.current = nextIdx;
+        setActiveSegmentIndex(nextIdx);
         if (!isLabelFocusedRef.current && !labelDirtyRef.current) {
           setLabelDraft(nextIdx >= 0 ? (effectiveSubtasksRef.current[nextIdx]?.label ?? "") : "");
         }
-        return nextIdx;
-      });
+      }
     },
     [disabled, editLocked, fps, maxFrame, onUpdateSubtasks, totalFrames, trackColor],
   );
@@ -495,6 +498,7 @@ export const TimelineControls = memo(function TimelineControls({
                   aria-label={tl.subtaskLabelAria}
                   onFocus={() => {
                     isLabelFocusedRef.current = true;
+                    editingSegmentIndexRef.current = activeSegmentIndexRef.current;
                   }}
                   onChange={(event) => {
                     labelDirtyRef.current = true;
@@ -502,8 +506,13 @@ export const TimelineControls = memo(function TimelineControls({
                   }}
                   onBlur={() => {
                     isLabelFocusedRef.current = false;
+                    const targetIdx =
+                      editingSegmentIndexRef.current >= 0
+                        ? editingSegmentIndexRef.current
+                        : activeSegmentIndexRef.current;
+                    editingSegmentIndexRef.current = -1;
                     if (labelDirtyRef.current) {
-                      commitLabelDraft(activeSegmentIndex, labelDraft);
+                      commitLabelDraft(targetIdx, labelDraft);
                     }
                   }}
                   onKeyDown={handleLabelKeyDown}

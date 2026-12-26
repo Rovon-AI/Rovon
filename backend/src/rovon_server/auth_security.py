@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import os
 import secrets
 from dataclasses import dataclass
@@ -134,6 +135,35 @@ def get_auth_config() -> AuthConfigResponse:
     )
 
 
+def is_trusted_proxy_ip(client_host: str | None) -> bool:
+    """Return True when ``client_host`` matches an explicit ``ROVON_TRUSTED_PROXIES`` entry."""
+    raw = os.getenv("ROVON_TRUSTED_PROXIES", "").strip()
+    if not raw or not client_host:
+        return False
+    try:
+        peer_ip = ipaddress.ip_address(client_host.strip())
+    except ValueError:
+        return False
+    for entry in raw.split(","):
+        token = entry.strip()
+        if not token:
+            continue
+        try:
+            if "/" in token:
+                if peer_ip in ipaddress.ip_network(token, strict=False):
+                    return True
+            elif peer_ip == ipaddress.ip_address(token):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def is_trusted_proxy(request: Request) -> bool:
+    """Return True when the immediate TCP peer is configured in ``ROVON_TRUSTED_PROXIES``."""
+    return is_trusted_proxy_ip(request.client.host if request.client else None)
+
+
 def should_set_secure_cookie(request: Request) -> bool:
     """Determine whether the session cookie should carry the ``Secure`` attribute."""
     raw = os.getenv("ROVON_COOKIE_SECURE", "auto").strip().lower()
@@ -142,11 +172,12 @@ def should_set_secure_cookie(request: Request) -> bool:
     if raw in ("0", "false", "no", "off"):
         return False
 
-    forwarded_proto = request.headers.get("x-forwarded-proto", "")
-    if forwarded_proto:
-        first_proto = forwarded_proto.split(",")[0].strip().lower()
-        if first_proto == "https":
-            return True
+    if is_trusted_proxy(request):
+        forwarded_proto = request.headers.get("x-forwarded-proto", "")
+        if forwarded_proto:
+            first_proto = forwarded_proto.split(",")[0].strip().lower()
+            if first_proto == "https":
+                return True
     return request.url.scheme.lower() == "https"
 
 
@@ -290,9 +321,12 @@ def verify_same_origin_request(request: Request) -> None:
             return
         parsed = urlparse(origin_norm)
         origin_host = parsed.netloc.lower()
-        forwarded_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip().lower()
         host_header = request.headers.get("host", "").strip().lower()
-        request_hosts = {h for h in (forwarded_host, host_header) if h}
+        request_hosts = {host_header} if host_header else set()
+        if is_trusted_proxy(request):
+            forwarded_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip().lower()
+            if forwarded_host:
+                request_hosts.add(forwarded_host)
         if not origin_host or origin_host not in request_hosts:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
