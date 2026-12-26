@@ -20,6 +20,20 @@ DELETE_ACCOUNT_MAX_ATTEMPTS_PER_IP = 20
 ACCOUNT_CREDENTIAL_WINDOW_SECONDS = 300
 ACCOUNT_CREDENTIAL_MAX_ATTEMPTS_PER_USER = 5
 ACCOUNT_CREDENTIAL_MAX_ATTEMPTS_PER_IP = 20
+TEAM_BAN_WINDOW_SECONDS = 300
+TEAM_BAN_MAX_ATTEMPTS_PER_TEAM = 30
+TEAM_BAN_MAX_ATTEMPTS_PER_USER = 20
+INVITE_PREVIEW_WINDOW_SECONDS = 300
+INVITE_PREVIEW_MAX_ATTEMPTS_PER_IP = 30
+INVITE_ACCEPT_WINDOW_SECONDS = 300
+INVITE_ACCEPT_MAX_ATTEMPTS_PER_IP = 20
+INVITE_ACCEPT_MAX_ATTEMPTS_PER_USER = 10
+INVITE_CREATE_WINDOW_SECONDS = 600
+INVITE_CREATE_MAX_ATTEMPTS_PER_TEAM = 30
+INVITE_CREATE_MAX_ATTEMPTS_PER_USER = 20
+INVITE_LINK_WINDOW_SECONDS = 300
+INVITE_LINK_MAX_ATTEMPTS_PER_TEAM = 60
+INVITE_LINK_MAX_ATTEMPTS_PER_USER = 30
 
 
 class AuthRateLimitError(PermissionError):
@@ -85,6 +99,11 @@ _register_limiter = SlidingWindowRateLimiter()
 _delete_account_limiter = SlidingWindowRateLimiter()
 _change_username_limiter = SlidingWindowRateLimiter()
 _change_password_limiter = SlidingWindowRateLimiter()
+_team_ban_limiter = SlidingWindowRateLimiter()
+_invite_preview_limiter = SlidingWindowRateLimiter()
+_invite_accept_limiter = SlidingWindowRateLimiter()
+_invite_create_limiter = SlidingWindowRateLimiter()
+_invite_link_limiter = SlidingWindowRateLimiter()
 
 
 def reset_rate_limiters() -> None:
@@ -96,16 +115,24 @@ def reset_rate_limiters() -> None:
     _delete_account_limiter.clear()
     _change_username_limiter.clear()
     _change_password_limiter.clear()
+    _team_ban_limiter.clear()
+    _invite_preview_limiter.clear()
+    _invite_accept_limiter.clear()
+    _invite_create_limiter.clear()
+    _invite_link_limiter.clear()
     reset_profile_rate_limiters()
 
 
 def get_client_ip(request: Request) -> str:
-    """Extract client IP address, respecting reverse-proxy ``X-Forwarded-For`` if present."""
-    forwarded_for = request.headers.get("x-forwarded-for", "")
-    if forwarded_for:
-        first_ip = forwarded_for.split(",")[0].strip()
-        if first_ip:
-            return first_ip[:128]
+    """Extract client IP address, honoring ``X-Forwarded-For`` only from trusted proxies."""
+    from .auth_security import is_trusted_proxy
+
+    if is_trusted_proxy(request):
+        forwarded_for = request.headers.get("x-forwarded-for", "")
+        if forwarded_for:
+            first_ip = forwarded_for.split(",")[0].strip()
+            if first_ip:
+                return first_ip[:128]
     if request.client and request.client.host:
         return request.client.host[:128]
     return "unknown"
@@ -198,3 +225,90 @@ def check_change_username_rate_limit(client_ip: str, user_id: str) -> None:
 def check_change_password_rate_limit(client_ip: str, user_id: str) -> None:
     """Enforce per-IP and per-user rate limits on password changes."""
     _check_credential_change_rate_limit(_change_password_limiter, "chpw", client_ip, user_id)
+
+
+def check_team_ban_rate_limit(team_id: str, user_id: str) -> None:
+    """Enforce per-team and per-user rate limits on blacklist mutations."""
+    allowed_team, retry_team = _team_ban_limiter.check_and_record(
+        f"ban_team:{team_id}",
+        limit=TEAM_BAN_MAX_ATTEMPTS_PER_TEAM,
+        window_seconds=TEAM_BAN_WINDOW_SECONDS,
+    )
+    if not allowed_team:
+        raise AuthRateLimitError(retry_team)
+
+    allowed_user, retry_user = _team_ban_limiter.check_and_record(
+        f"ban_user:{user_id}",
+        limit=TEAM_BAN_MAX_ATTEMPTS_PER_USER,
+        window_seconds=TEAM_BAN_WINDOW_SECONDS,
+    )
+    if not allowed_user:
+        raise AuthRateLimitError(retry_user)
+
+
+def check_invite_preview_rate_limit(client_ip: str) -> None:
+    """Enforce per-IP rate limiting on invite preview lookups to thwart brute-force probing."""
+    allowed, retry_after = _invite_preview_limiter.check_and_record(
+        f"inv_prev_ip:{client_ip}",
+        limit=INVITE_PREVIEW_MAX_ATTEMPTS_PER_IP,
+        window_seconds=INVITE_PREVIEW_WINDOW_SECONDS,
+    )
+    if not allowed:
+        raise AuthRateLimitError(retry_after)
+
+
+def check_invite_accept_rate_limit(client_ip: str, user_id: str) -> None:
+    """Enforce per-IP and per-user rate limits on invite redemptions."""
+    allowed_ip, retry_ip = _invite_accept_limiter.check_and_record(
+        f"inv_acc_ip:{client_ip}",
+        limit=INVITE_ACCEPT_MAX_ATTEMPTS_PER_IP,
+        window_seconds=INVITE_ACCEPT_WINDOW_SECONDS,
+    )
+    if not allowed_ip:
+        raise AuthRateLimitError(retry_ip)
+
+    allowed_user, retry_user = _invite_accept_limiter.check_and_record(
+        f"inv_acc_user:{user_id}",
+        limit=INVITE_ACCEPT_MAX_ATTEMPTS_PER_USER,
+        window_seconds=INVITE_ACCEPT_WINDOW_SECONDS,
+    )
+    if not allowed_user:
+        raise AuthRateLimitError(retry_user)
+
+
+def check_invite_create_rate_limit(team_id: str, user_id: str) -> None:
+    """Enforce per-team and per-user rate limits on invite link creation."""
+    allowed_team, retry_team = _invite_create_limiter.check_and_record(
+        f"inv_new_team:{team_id}",
+        limit=INVITE_CREATE_MAX_ATTEMPTS_PER_TEAM,
+        window_seconds=INVITE_CREATE_WINDOW_SECONDS,
+    )
+    if not allowed_team:
+        raise AuthRateLimitError(retry_team)
+
+    allowed_user, retry_user = _invite_create_limiter.check_and_record(
+        f"inv_new_user:{user_id}",
+        limit=INVITE_CREATE_MAX_ATTEMPTS_PER_USER,
+        window_seconds=INVITE_CREATE_WINDOW_SECONDS,
+    )
+    if not allowed_user:
+        raise AuthRateLimitError(retry_user)
+
+
+def check_invite_link_rate_limit(team_id: str, user_id: str) -> None:
+    """Enforce per-team and per-user rate limits on on-demand invite link decryption."""
+    allowed_team, retry_team = _invite_link_limiter.check_and_record(
+        f"inv_link_team:{team_id}",
+        limit=INVITE_LINK_MAX_ATTEMPTS_PER_TEAM,
+        window_seconds=INVITE_LINK_WINDOW_SECONDS,
+    )
+    if not allowed_team:
+        raise AuthRateLimitError(retry_team)
+
+    allowed_user, retry_user = _invite_link_limiter.check_and_record(
+        f"inv_link_user:{user_id}",
+        limit=INVITE_LINK_MAX_ATTEMPTS_PER_USER,
+        window_seconds=INVITE_LINK_WINDOW_SECONDS,
+    )
+    if not allowed_user:
+        raise AuthRateLimitError(retry_user)

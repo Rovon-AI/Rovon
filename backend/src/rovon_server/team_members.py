@@ -19,6 +19,8 @@ from .database import Dataset, Team, TeamMember, User
 from .models import TeamDetailResponse, TeamMemberSummary, TeamSummary
 from .presence import sync_member_presence_permissions
 from .realtime import emit_access_change_in_tx
+from .team_activity import record_team_audit_log
+from .team_bans import is_user_banned_from_team
 from .team_common import (
     ROLE_SORT_ORDER,
     TeamConflictError,
@@ -128,23 +130,78 @@ def create_team(db: Session, user: User, name: str) -> TeamSummary:
     return summary
 
 
-def update_team(db: Session, auth_ctx: AuthorizedTeamContext, name: str) -> TeamSummary:
-    """Rename a user-created shared team workspace."""
-    if auth_ctx.team.is_personal or auth_ctx.team.is_default:
-        raise TeamValidationError("System Personal and Default teams cannot be renamed.")
+def update_team(
+    db: Session,
+    auth_ctx: AuthorizedTeamContext,
+    name: str | None = None,
+    *,
+    allow_invite_links: bool | None = None,
+) -> TeamSummary:
+    """Update a shared team's name and/or invite-link policy."""
+    if name is None and allow_invite_links is None:
+        raise TeamValidationError("At least one field must be provided.")
 
-    auth_ctx.team.name = name
+    if name is not None:
+        if auth_ctx.team.is_personal or auth_ctx.team.is_default:
+            raise TeamValidationError("System Personal and Default teams cannot be renamed.")
+        previous_name = auth_ctx.team.name
+        if name != previous_name:
+            auth_ctx.team.name = name
+            record_team_audit_log(
+                db,
+                team_id=auth_ctx.team.id,
+                category="team",
+                action="team.renamed",
+                actor=auth_ctx.user,
+                target_type="team",
+                target_id=str(auth_ctx.team.id),
+                target_name=name,
+                details={
+                    "previous_name": previous_name,
+                    "new_name": name,
+                },
+            )
+
+    if allow_invite_links is not None:
+        if auth_ctx.team.is_personal:
+            raise TeamValidationError("Cannot modify invite settings on a Personal team.")
+        # Lock Team row to serialize policy changes against concurrent invite redemptions.
+        locked_team = db.scalar(
+            select(Team)
+            .where(Team.id == auth_ctx.team.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked_team is None:
+            raise TeamNotFoundError("Team not found.")
+        previous_allow = bool(locked_team.allow_invite_links)
+        if allow_invite_links != previous_allow:
+            locked_team.allow_invite_links = allow_invite_links
+            record_team_audit_log(
+                db,
+                team_id=locked_team.id,
+                category="team",
+                action="team.settings_updated",
+                actor=auth_ctx.user,
+                target_type="team",
+                target_id=str(locked_team.id),
+                target_name=locked_team.name,
+                details={
+                    "setting": "allow_invite_links",
+                    "previous_value": previous_allow,
+                    "new_value": allow_invite_links,
+                },
+            )
+
     auth_ctx.team.updated_at = datetime.now(UTC)
     db.flush()
     member_counts, dataset_counts = load_team_counts(db, [auth_ctx.team.id])
-    summary = build_team_summary(
+    return build_team_summary(
         auth_ctx.team,
         auth_ctx.member,
         member_count=member_counts.get(auth_ctx.team.id, 0),
         dataset_count=dataset_counts.get(auth_ctx.team.id, 0),
     )
-    db.commit()
-    return summary
 
 
 def delete_team(db: Session, auth_ctx: AuthorizedTeamContext) -> str:
@@ -214,6 +271,21 @@ def add_team_member(
     if target_user is None:
         raise TeamNotFoundError(f"User '{username}' not found.")
 
+    # Lock Team row first to serialize direct username addition against concurrent bans.
+    locked_team = db.scalar(
+        select(Team)
+        .where(Team.id == auth_ctx.team.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_team is None:
+        raise TeamNotFoundError("Team not found.")
+
+    if is_user_banned_from_team(db, locked_team.id, target_user.id):
+        raise TeamConflictError(
+            f"User '{target_user.username}' is banned from this team. Unban them first."
+        )
+
     existing = db.scalar(
         select(TeamMember).where(
             TeamMember.team_id == auth_ctx.team.id,
@@ -231,6 +303,21 @@ def add_team_member(
         joined_at=datetime.now(UTC),
     )
     db.add(member)
+    record_team_audit_log(
+        db,
+        team_id=auth_ctx.team.id,
+        category="member",
+        action="member.added",
+        actor=auth_ctx.user,
+        target_type="user",
+        target_id=str(target_user.id),
+        target_name=target_user.username,
+        details={
+            "role": role,
+            "method": "username",
+            "custom_permissions": validated_custom or {},
+        },
+    )
     db.flush()
     return build_member_summary(member, target_user)
 
@@ -273,6 +360,8 @@ def update_team_member(
 
     _enforce_assignable_permissions(auth_ctx, role, validated_custom)
 
+    previous_role = target_member.role
+    previous_custom = dict(target_member.permissions_json or {})
     target_member.role = role
     target_member.permissions_json = validated_custom
     effective_perms = resolve_member_permissions(role, validated_custom)
@@ -288,6 +377,22 @@ def update_team_member(
         team_id=auth_ctx.team.id,
         user_id=target_uuid,
         reason="member_updated",
+    )
+    record_team_audit_log(
+        db,
+        team_id=auth_ctx.team.id,
+        category="member",
+        action="member.role_updated",
+        actor=auth_ctx.user,
+        target_type="user",
+        target_id=str(target_uuid),
+        target_name=target_member.user.username,
+        details={
+            "previous_role": previous_role,
+            "new_role": role,
+            "previous_custom_permissions": previous_custom,
+            "new_custom_permissions": validated_custom or {},
+        },
     )
     db.flush()
     return build_member_summary(target_member, target_member.user)
@@ -312,7 +417,9 @@ def remove_team_member(
         raise TeamPermissionError("Insufficient team permissions (can_manage_members required).")
 
     target_member = db.scalar(
-        select(TeamMember).where(
+        select(TeamMember)
+        .options(joinedload(TeamMember.user))
+        .where(
             TeamMember.team_id == auth_ctx.team.id,
             TeamMember.user_id == target_uuid,
         )
@@ -327,6 +434,8 @@ def remove_team_member(
     if not is_self and auth_ctx.member.role != "owner" and target_member.role == "admin":
         raise TeamPermissionError("Only the team owner can remove an admin member.")
 
+    removed_username = target_member.user.username
+    removed_role = target_member.role
     db.delete(target_member)
     sync_member_presence_permissions(
         db,
@@ -340,6 +449,20 @@ def remove_team_member(
         team_id=auth_ctx.team.id,
         user_id=target_uuid,
         reason="member_removed",
+    )
+    record_team_audit_log(
+        db,
+        team_id=auth_ctx.team.id,
+        category="member",
+        action="member.removed",
+        actor=auth_ctx.user,
+        target_type="user",
+        target_id=str(target_uuid),
+        target_name=removed_username,
+        details={
+            "role": removed_role,
+            "self_leave": is_self,
+        },
     )
     db.flush()
 

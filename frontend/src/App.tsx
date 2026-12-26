@@ -8,6 +8,7 @@ import { WorkspaceShell } from "@/components/WorkspaceShell";
 import RootRedirectPage from "@/pages/RootRedirectPage";
 
 const LoginPage = lazy(() => import("@/pages/LoginPage"));
+const InviteAcceptPage = lazy(() => import("@/pages/InviteAcceptPage"));
 const HomePage = lazy(() => import("@/pages/HomePage"));
 const DatasetsPage = lazy(() => import("@/pages/DatasetsPage"));
 const TeamsIndexPage = lazy(() => import("@/pages/TeamsIndexPage"));
@@ -41,6 +42,7 @@ export function App() {
           <Routes>
             <Route path="/" element={<RootRedirectPage />} />
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/invites" element={<InviteAcceptPage />} />
             <Route element={<WorkspaceLayout />}>
               <Route path="/home" element={<HomePage />} />
               <Route path="/datasets" element={<DatasetsPage />} />

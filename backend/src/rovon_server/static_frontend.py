@@ -101,8 +101,18 @@ def register_frontend_routes(app: FastAPI) -> None:
             if rel_path.startswith(STRICT_STATIC_PREFIXES):
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found.")
 
+        is_invite_page = req_path == "/invites" or req_path.startswith("/invites/")
+        index_headers = (
+            {
+                "Cache-Control": UNBUILT_CACHE_CONTROL,
+                "Pragma": "no-cache",
+                "Referrer-Policy": "no-referrer",
+            }
+            if is_invite_page
+            else {"Cache-Control": INDEX_HTML_CACHE_CONTROL}
+        )
         return FileResponse(
             index_file,
             media_type="text/html; charset=utf-8",
-            headers={"Cache-Control": INDEX_HTML_CACHE_CONTROL},
+            headers=index_headers,
         )

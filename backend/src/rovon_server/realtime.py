@@ -197,10 +197,14 @@ class DatasetEventHub:
     ) -> None:
         if queue.full():
             try:
-                queue.get_nowait()
+                dropped = queue.get_nowait()
             except asyncio.QueueEmpty:
-                pass
-            if event.get("type") != "access_changed":
+                dropped = None
+            # Never drop an access-revocation signal when shedding stale mutation events.
+            if dropped is not None and dropped.get("type") == "access_changed":
+                if event.get("type") != "access_changed":
+                    event = dropped
+            elif event.get("type") != "access_changed":
                 event = {**event, "requires_window_sync": True}
         try:
             queue.put_nowait(event)

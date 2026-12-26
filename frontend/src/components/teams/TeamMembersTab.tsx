@@ -1,13 +1,26 @@
-import { Loader2, SlidersHorizontal, UserPlus } from "lucide-react";
+import { Ban, Loader2, SlidersHorizontal, UserPlus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { MemberPermissionDrawer } from "@/components/teams/MemberPermissionDrawer";
 import { RemoveMemberDialog } from "@/components/teams/RemoveMemberDialog";
+import { TeamBanListSection } from "@/components/teams/TeamBanListSection";
+import { TeamInviteLinksSection } from "@/components/teams/TeamInviteLinksSection";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { UserAvatar } from "@/components/UserAvatar";
 import { ASSIGNABLE_ROLES, formatIsoDate } from "@/components/teams/teamPermissions";
-import { useLocale } from "@/lib/i18n";
+import { formatMessage, useLocale } from "@/lib/i18n";
 import type {
   AssignableTeamRole,
   OverridablePermissionKey,
@@ -19,6 +32,7 @@ interface TeamMembersTabProps {
   team: TeamSummary;
   members: TeamMemberSummary[];
   currentUserId: string;
+  serverInviteLinksEnabled: boolean;
   isBusy: boolean;
   onAddMember: (username: string, role: AssignableTeamRole) => Promise<void>;
   onUpdateMember: (
@@ -27,24 +41,32 @@ interface TeamMembersTabProps {
     customPermissions: Partial<Record<OverridablePermissionKey, boolean>> | null,
   ) => Promise<void>;
   onRemoveMember: (userId: string) => Promise<void>;
+  onBanMember: (userId: string, reason: string | null) => Promise<boolean>;
+  onBanChanged: () => Promise<void>;
 }
 
 export function TeamMembersTab({
   team,
   members,
   currentUserId,
+  serverInviteLinksEnabled,
   isBusy,
   onAddMember,
   onUpdateMember,
   onRemoveMember,
+  onBanMember,
+  onBanChanged,
 }: TeamMembersTabProps) {
   const { messages } = useLocale();
   const t = messages.team;
   const tm = messages.teamsPage.members;
+  const tb = messages.teamsPage.bans;
 
   const [usernameInput, setUsernameInput] = useState("");
   const [roleInput, setRoleInput] = useState<AssignableTeamRole>("editor");
   const [drawerMember, setDrawerMember] = useState<TeamMemberSummary | null>(null);
+  const [banReasonDraft, setBanReasonDraft] = useState<string>("");
+  const [banRefreshNonce, setBanRefreshNonce] = useState<number>(0);
 
   const canManageMembers = team.my_permissions.can_manage_members && !team.is_personal;
   const isOwnerActor = team.my_role === "owner";
@@ -248,13 +270,77 @@ export function TeamMembersTab({
                       </Button>
 
                       {canEditRow && !isSelf && (
-                        <RemoveMemberDialog
-                          displayName={member.display_name}
-                          username={member.username}
-                          teamName={team.name}
-                          isBusy={isBusy}
-                          onConfirm={() => void onRemoveMember(member.user_id)}
-                        />
+                        <>
+                          <AlertDialog
+                            onOpenChange={(open) => {
+                              if (!open) {
+                                setBanReasonDraft("");
+                              }
+                            }}
+                          >
+                            <AlertDialogTrigger
+                              render={
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  disabled={isBusy}
+                                  aria-label={tb.banButton}
+                                  className="h-8 w-8 rounded-md text-zinc-400 hover:bg-rose-50 hover:text-rose-600 dark:text-neutral-500 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                                />
+                              }
+                            >
+                              <Ban className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            </AlertDialogTrigger>
+                            <AlertDialogContent>
+                              <AlertDialogHeader>
+                                <AlertDialogTitle>{tb.banConfirmTitle}</AlertDialogTitle>
+                                <AlertDialogDescription>
+                                  {formatMessage(tb.banConfirmBody, {
+                                    displayName: member.display_name,
+                                    username: member.username,
+                                    teamName: team.name,
+                                  })}
+                                </AlertDialogDescription>
+                              </AlertDialogHeader>
+                              <div className="space-y-1.5 py-2">
+                                <label className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                                  {tb.banReasonLabel}
+                                </label>
+                                <Input
+                                  value={banReasonDraft}
+                                  maxLength={200}
+                                  placeholder={tb.reasonPlaceholder}
+                                  onChange={(e) => setBanReasonDraft(e.target.value)}
+                                />
+                              </div>
+                              <AlertDialogFooter>
+                                <AlertDialogCancel>{t.cancel}</AlertDialogCancel>
+                                <AlertDialogAction
+                                  onClick={() => {
+                                    const reason = banReasonDraft.trim() || null;
+                                    setBanReasonDraft("");
+                                    void onBanMember(member.user_id, reason).then((succeeded) => {
+                                      if (succeeded) {
+                                        setBanRefreshNonce((prev) => prev + 1);
+                                      }
+                                    });
+                                  }}
+                                  className="bg-rose-600 text-white hover:bg-rose-700"
+                                >
+                                  {tb.banButton}
+                                </AlertDialogAction>
+                              </AlertDialogFooter>
+                            </AlertDialogContent>
+                          </AlertDialog>
+                          <RemoveMemberDialog
+                            displayName={member.display_name}
+                            username={member.username}
+                            teamName={team.name}
+                            isBusy={isBusy}
+                            onConfirm={() => void onRemoveMember(member.user_id)}
+                          />
+                        </>
                       )}
                     </div>
                   </td>
@@ -264,6 +350,21 @@ export function TeamMembersTab({
           </tbody>
         </table>
       </div>
+
+      {/* Invite links & Blacklist sections (managers only, shared teams) */}
+      {canManageMembers && (
+        <>
+          <TeamInviteLinksSection
+            team={team}
+            serverInviteLinksEnabled={serverInviteLinksEnabled}
+          />
+          <TeamBanListSection
+            teamId={team.id}
+            refreshNonce={banRefreshNonce}
+            onBanChanged={onBanChanged}
+          />
+        </>
+      )}
 
       {/* Slide-over drawer for 6 granular permission switches */}
       <MemberPermissionDrawer

@@ -16,6 +16,7 @@ from .database import dispose_engine, init_db, load_env
 from .export_jobs import export_job_manager
 from .hf_import_jobs import hf_import_job_manager
 from .hf_router import hf_dataset_router, hf_user_router
+from .invite_router import invite_router
 from .presence_router import presence_router
 from .realtime import dataset_event_hub
 from .routers import router
@@ -23,6 +24,7 @@ from .scanner import scan_datasets
 from .static_frontend import register_frontend_routes
 from .storage_backend import get_storage_backend
 from .storage_router import storage_router
+from .team_invitations import sweep_expired_team_invitations
 from .team_router import team_router
 
 load_env()
@@ -74,12 +76,14 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     try:
         stale_exp, cleaned_exp = export_job_manager.sweep_stale_and_expired_jobs()
         stale_hf = hf_import_job_manager.sweep_stale_jobs()
-        if stale_exp or cleaned_exp or stale_hf:
+        swept_invites = sweep_expired_team_invitations()
+        if stale_exp or cleaned_exp or stale_hf or swept_invites:
             logger.info(
-                "Startup job sweep: %d stale export jobs, %d expired export artifacts, %d stale HF import jobs",
+                "Startup job sweep: %d stale export jobs, %d expired export artifacts, %d stale HF import jobs, %d old team invites removed",
                 stale_exp,
                 cleaned_exp,
                 stale_hf,
+                swept_invites,
             )
     except Exception:
         logger.warning("Startup job sweep failed", exc_info=True)
@@ -131,6 +135,7 @@ def create_app() -> FastAPI:
     application.include_router(auth_router)
     application.include_router(user_router)
     application.include_router(hf_user_router)
+    application.include_router(invite_router)
     application.include_router(team_router)
     application.include_router(storage_router)
     application.include_router(presence_router)
@@ -146,9 +151,26 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        if request.url.path.startswith("/api/auth/"):
-            response.headers.setdefault("Cache-Control", "no-store")
+        req_path = request.url.path
+        is_sensitive_invite_route = (
+            req_path == "/invites"
+            or req_path.startswith("/invites/")
+            or req_path == "/api/invites"
+            or req_path.startswith("/api/invites/")
+            or (
+                req_path.startswith("/api/teams/")
+                and "/invites/" in req_path
+                and req_path.endswith("/link")
+            )
+        )
+        if is_sensitive_invite_route:
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Pragma"] = "no-cache"
+        else:
+            response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+            if req_path.startswith("/api/auth/"):
+                response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     @application.get("/health")

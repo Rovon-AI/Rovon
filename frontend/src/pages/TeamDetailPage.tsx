@@ -1,5 +1,5 @@
 import { AlertCircle, Loader2, Users } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
 import { TeamActivityTab } from "@/components/teams/TeamActivityTab";
@@ -10,11 +10,13 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   addTeamMember,
+  banTeamUser,
   createTeam,
   deleteDataset,
   deleteTeam,
   fetchDatasets,
   fetchTeamDetail,
+  isAbortError,
   moveDatasetToTeam,
   removeTeamMember,
   transferTeamOwnership,
@@ -34,7 +36,8 @@ export default function TeamDetailPage() {
   const params = useParams<{ teamId: string }>();
   const navigate = useNavigate();
   const { messages } = useLocale();
-  const { authSession, teams, selectTeam, refreshTeams } = useAppSession();
+  const { authSession, authConfig, teams, selectTeam, refreshTeams } = useAppSession();
+  const serverInviteLinksEnabled = authConfig.invite_links_enabled !== false;
 
   const teamId = params.teamId ?? "";
 
@@ -44,41 +47,56 @@ export default function TeamDetailPage() {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isBusy, setIsBusy] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>("");
+  const loadControllerRef = useRef<AbortController | null>(null);
 
   const loadTeamData = useCallback(async () => {
+    loadControllerRef.current?.abort();
     if (!teamId) {
+      loadControllerRef.current = null;
       setIsLoading(false);
       return;
     }
+    const controller = new AbortController();
+    loadControllerRef.current = controller;
     setIsLoading(true);
     setErrorMessage("");
     try {
       const [teamDetail, teamDatasets] = await Promise.all([
-        fetchTeamDetail(teamId),
-        fetchDatasets(teamId),
+        fetchTeamDetail(teamId, controller.signal),
+        fetchDatasets(teamId, controller.signal),
       ]);
+      if (controller.signal.aborted) return;
       setDetail(teamDetail);
       setDatasets(teamDatasets);
     } catch (err) {
+      if (controller.signal.aborted || isAbortError(err)) return;
       setDetail(null);
       setDatasets([]);
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
-      setIsLoading(false);
+      if (loadControllerRef.current === controller) {
+        loadControllerRef.current = null;
+        setIsLoading(false);
+      }
     }
   }, [teamId]);
 
   useEffect(() => {
     void loadTeamData();
+    return () => {
+      loadControllerRef.current?.abort();
+    };
   }, [loadTeamData]);
 
-  const runMutation = async (fn: () => Promise<void>) => {
+  const runMutation = async (fn: () => Promise<void>): Promise<boolean> => {
     setIsBusy(true);
     setErrorMessage("");
     try {
       await fn();
+      return true;
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setIsBusy(false);
     }
@@ -193,6 +211,7 @@ export default function TeamDetailPage() {
               team={team}
               members={members}
               currentUserId={authSession.user.id}
+              serverInviteLinksEnabled={serverInviteLinksEnabled}
               isBusy={isBusy}
               onAddMember={async (username, role) => {
                 await runMutation(async () => {
@@ -215,6 +234,15 @@ export default function TeamDetailPage() {
                   await Promise.all([loadTeamData(), refreshTeams(team.id)]);
                 });
               }}
+              onBanMember={async (userId, reason) =>
+                runMutation(async () => {
+                  await banTeamUser(team.id, { user_id: userId, reason });
+                  await Promise.all([loadTeamData(), refreshTeams(team.id)]);
+                })
+              }
+              onBanChanged={async () => {
+                await Promise.all([loadTeamData(), refreshTeams(team.id)]);
+              }}
             />
           </TabsContent>
 
@@ -227,18 +255,24 @@ export default function TeamDetailPage() {
               isBusy={isBusy}
               onBulkMove={async (datasetIds, targetTeamId) => {
                 await runMutation(async () => {
-                  for (const dsId of datasetIds) {
-                    await moveDatasetToTeam(dsId, targetTeamId);
+                  try {
+                    for (const dsId of datasetIds) {
+                      await moveDatasetToTeam(dsId, targetTeamId);
+                    }
+                  } finally {
+                    await Promise.all([loadTeamData(), refreshTeams(team.id)]);
                   }
-                  await Promise.all([loadTeamData(), refreshTeams(team.id)]);
                 });
               }}
               onBulkDelete={async (datasetIds) => {
                 await runMutation(async () => {
-                  for (const dsId of datasetIds) {
-                    await deleteDataset(dsId, true);
+                  try {
+                    for (const dsId of datasetIds) {
+                      await deleteDataset(dsId, true);
+                    }
+                  } finally {
+                    await Promise.all([loadTeamData(), refreshTeams(team.id)]);
                   }
-                  await Promise.all([loadTeamData(), refreshTeams(team.id)]);
                 });
               }}
             />
@@ -254,10 +288,17 @@ export default function TeamDetailPage() {
               members={members}
               datasetCount={datasets.length}
               currentUserId={authSession.user.id}
+              serverInviteLinksEnabled={serverInviteLinksEnabled}
               isBusy={isBusy}
               onRenameTeam={async (newName) => {
                 await runMutation(async () => {
                   await updateTeam(team.id, newName);
+                  await Promise.all([loadTeamData(), refreshTeams(team.id)]);
+                });
+              }}
+              onToggleInviteLinks={async (allowInviteLinks) => {
+                await runMutation(async () => {
+                  await updateTeam(team.id, { allow_invite_links: allowInviteLinks });
                   await Promise.all([loadTeamData(), refreshTeams(team.id)]);
                 });
               }}

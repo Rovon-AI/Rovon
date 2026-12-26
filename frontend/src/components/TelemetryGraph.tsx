@@ -28,7 +28,6 @@ import { useResolvedTheme } from "@/lib/theme";
 import type { EpisodeTelemetryResponse } from "@/types/rovon";
 
 const TELEMETRY_CACHE_CAPACITY = 64;
-const telemetryCache = new LruCache<string, EpisodeTelemetryResponse>(TELEMETRY_CACHE_CAPACITY);
 
 export interface TelemetryPlotInsets {
   left: number;
@@ -75,6 +74,10 @@ function TelemetryGraphInner({
 
   const stateValueNodesRef = useRef<Map<number, HTMLSpanElement>>(new Map());
   const actionValueNodesRef = useRef<Map<number, HTMLSpanElement>>(new Map());
+  const telemetryCacheRef = useRef<LruCache<string, EpisodeTelemetryResponse> | null>(null);
+  if (telemetryCacheRef.current === null) {
+    telemetryCacheRef.current = new LruCache(TELEMETRY_CACHE_CAPACITY);
+  }
 
   const cacheKey = episodeId ? `${episodeId}:${clipsSignature}` : "";
   // Why: Start strictly null so SSR and initial client hydration match before LRU cache sync.
@@ -179,7 +182,11 @@ function TelemetryGraphInner({
       return;
     }
 
-    const cached = telemetryCache.get(cacheKey);
+    const cache = telemetryCacheRef.current;
+    if (!cache) {
+      return;
+    }
+    const cached = cache.get(cacheKey);
     if (cached) {
       setScrubPreviewFallback(null);
       setTelemetry(cached);
@@ -194,7 +201,7 @@ function TelemetryGraphInner({
     fetchEpisodeTelemetry(episodeId, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted) {
-          telemetryCache.set(cacheKey, res);
+          cache.set(cacheKey, res);
           setScrubPreviewFallback(null);
           setTelemetry(res);
         }

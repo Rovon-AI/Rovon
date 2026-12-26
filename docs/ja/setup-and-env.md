@@ -100,7 +100,10 @@ uv run --project backend python -m rovon_server.team_cli set-default-owner <user
 | `ROVON_COOKIE_SECURE` | `auto` | `auth.py` | セッション Cookie の `Secure` 属性（`auto` / `true` / `false`） |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | `teams.py`, `database.py` | `true` の場合、新規ユーザーを共有 `Default` チームへ `viewer` として自動参加 |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | `teams.py`, `database.py` | `Default` チームに Owner が未設定のとき、指定ユーザー名（大小文字非区別）を `owner` に設定 |
-| `ROVON_SECRET_KEY` | 自動生成ファイル（`data/.rovon_secret_key`） | `hf_crypto.py` | ユーザー別 HF トークン暗号化用マスター鍵。**複数 App サーバー運用時は全サーバーで同一値を必ず指定** |
+| `ROVON_ALLOW_INVITE_LINKS` | `true` | `auth_security.py`, `team_invitations.py` | 共有可能なチーム招待リンク（`/invites#<token>`）を有効化。`false` でサーバー全体を Username のみモードに固定 |
+| `ROVON_PUBLIC_BASE_URL` | `""` | `team_invitations.py` | 招待 URL 生成用の検証済み `http`/`https` オリジン（パス/クエリ/フラグメント/認証情報不可、`Host` ヘッダ非使用） |
+| `ROVON_INVITE_RETENTION_DAYS` | `30` | `team_invitations.py`, `main.py` | 期限切れ・失効済み・上限到達の招待履歴を起動時に自動削除するまでの保持日数（`1`〜`365`、監査ログは保持） |
+| `ROVON_SECRET_KEY` | 自動生成ファイル（`data/.rovon_secret_key`） | `hf_crypto.py`, `invite_crypto.py` | ユーザー別 HF トークンおよび再コピー用招待リンクの暗号化用マスター鍵。**複数 App サーバー運用時は全サーバーで同一値を必ず指定** |
 
 ### オブジェクトストレージ（S3 互換モード・任意）
 
@@ -146,3 +149,14 @@ pip install "rovon[s3]"
 - **ストレージ使用量集計**: `datasets.storage_bytes` はインポート／計測時のファイル合計サイズであり、バケット側の課金サイズ（未完了マルチパートアップロード・バージョニング等）やローカルキャッシュ（`ROVON_CACHE_DIR`）とは一致しない場合があります。エクスポート一時 ZIP（`<prefix>/_exports/`）は `export_jobs.artifact_size` として別枠集計されます。
 - **`_exports/` のライフサイクルルール**: Rovon 側の TTL 掃除と併用し、バケット側にも `<prefix>/_exports/` を 1〜3 日で自動削除するライフサイクルルールを設定することを推奨します。
 - **`cache/clear` の対象範囲**: `POST /api/storage/cache/clear` が削除するのは、**そのリクエストを受けた単一 App サーバーのローカルキャッシュのみ**です。
+
+## 6. チーム招待リンク・ブラックリストのマイグレーション
+
+起動時の `init_db()` で以下が自動適用されます：
+- `team_invitations` および `team_bans` テーブルを `Base.metadata.create_all()` で作成。
+- 既存 PostgreSQL の `teams` テーブルへ `allow_invite_links BOOLEAN NOT NULL DEFAULT TRUE` を `ensure_team_schema_migrations()` で冪等追加。
+
+セキュリティ上の補足：
+- 招待 URL はフラグメント形式（`/invites#<token>`）、プレビュー／参加 API は `POST`（JSON body）のため、サーバー／プロキシのアクセスログやクエリ文字列にトークンは残りません。
+- 招待リンクの作成・復号コピーはチームの `owner` または `admin` ロールのみ可能です（`custom` で `can_manage_members` を持つメンバーは一覧確認・失効のみ可能）。
+- 再コピー用の暗号化保存には `ROVON_SECRET_KEY`（ドメイン分離 HKDF-SHA256＋AES-256-GCM、`(team_id, invite_id)` AAD）を共有します。複数サーバー運用時は**全 App サーバーで同一の `ROVON_SECRET_KEY`** を指定してください。鍵を変更すると既存リンクの再コピーは `409` になりますが、SHA-256 ハッシュによる参加判定自体は引き続き動作します。

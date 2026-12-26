@@ -427,11 +427,14 @@ bash scripts/run_fullstack_e2e.sh
 | `ROVON_ALLOW_REGISTRATION` | `true` | ログイン画面からの新規アカウント作成を許可するかどうか |
 | `ROVON_SESSION_TTL_HOURS` | `168` | 通常ログインセッションの有効期限（時間、`1`〜`720`） |
 | `ROVON_DEV_SESSION_TTL_HOURS` | `24` | 開発モードセッションの有効期限（時間、`1`〜`168`） |
-| `ROVON_SECRET_KEY` | 自動生成 `<data_dir>/.rovon_secret_key` | PostgreSQL に保存するユーザー別 Hugging Face トークンをレコードごとのランダムソルト＋HKDF-SHA256＋AES-256-GCM（`user_id` AAD 付き）で暗号化するためのマスター鍵 |
+| `ROVON_SECRET_KEY` | 自動生成 `<data_dir>/.rovon_secret_key` | PostgreSQL に保存するユーザー別 Hugging Face トークン（`user_id` AAD）および再コピー用チーム招待トークン（`team_id`/`invite_id` AAD）を HKDF-SHA256＋AES-256-GCM で暗号化するためのマスター鍵 |
 | `HF_TOKEN` | 未設定 | ユーザーが Settings > 外部連携に個人トークンを未登録の場合にフォールバック利用するサーバー共通の Hugging Face アクセストークン |
 | `ROVON_COOKIE_SECURE` | `auto` | セッション Cookie の `Secure` 属性制御（`auto` は HTTPS / `X-Forwarded-Proto` に追従） |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | `true` 時のみ新規ユーザーを共有 `Default` チームへ `viewer` で自動参加 |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | `Default` チームのオーナー未設定時に `owner` を付与するユーザー名 |
+| `ROVON_ALLOW_INVITE_LINKS` | `true` | 低権限のチーム招待リンク（`/invites#<token>`）を有効化。`false` にするとサーバー全体で Username 指定追加のみに制限 |
+| `ROVON_PUBLIC_BASE_URL` | `""` | 招待 URL 生成に使う検証済み `http`/`https` オリジン（リクエストの `Host` ヘッダは使用しません） |
+| `ROVON_INVITE_RETENTION_DAYS` | `30` | 期限切れ・失効済み・上限到達の招待レコードを起動時に自動削除するまでの保持日数（`1`〜`365`、監査ログは保持） |
 
 </details>
 

@@ -102,7 +102,10 @@ All environment variables referenced in `.env.example`, Backend, and Frontend:
 | `ROVON_COOKIE_SECURE` | `auto` | `auth.py` | Cookie `Secure` flag (`auto` uses `true` on HTTPS / `X-Forwarded-Proto: https`) |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | `teams.py`, `database.py` | When `true`, new users automatically join the shared `Default` team as `viewer` |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | `teams.py`, `database.py` | Designates the specified username (case-insensitive) as `Default` team `owner` when none is set |
-| `ROVON_SECRET_KEY` | Auto-generated file (`data/.rovon_secret_key`) | `hf_crypto.py` | Master key for encrypting per-user HF tokens. **Must be set to the same value on every App server** in multi-server deployments |
+| `ROVON_ALLOW_INVITE_LINKS` | `true` | `auth_security.py`, `team_invitations.py` | Enables shareable team invite links (`/invites#<token>`). Set `false` to enforce username-only mode server-wide |
+| `ROVON_PUBLIC_BASE_URL` | `""` | `team_invitations.py` | Validated `http`/`https` origin (no path/query/fragment/credentials) for invite URLs; request `Host` headers are never trusted |
+| `ROVON_INVITE_RETENTION_DAYS` | `30` | `team_invitations.py`, `main.py` | Days (`1`–`365`) to keep expired/revoked/exhausted invite records before startup auto-sweep (audit logs remain intact) |
+| `ROVON_SECRET_KEY` | Auto-generated file (`data/.rovon_secret_key`) | `hf_crypto.py`, `invite_crypto.py` | Master key for encrypting per-user HF tokens and reusable team invite link tokens. **Must be set to the same value on every App server** in multi-server deployments |
 
 ### Object Storage (Optional S3-Compatible Mode)
 
@@ -148,3 +151,14 @@ Because `local` and `s3` share the exact same relative key layout (`<team_id>/<d
 - **Storage summary accounting**: `datasets.storage_bytes` reflects measured/imported file bytes only and may differ from cloud bucket billing (incomplete multipart uploads, versioning) or local server caches (`ROVON_CACHE_DIR`). Temporary export ZIPs under `<prefix>/_exports/` are tracked separately in `export_jobs.artifact_size`.
 - **Lifecycle rule for `_exports/`**: Configure a bucket lifecycle expiration rule (e.g., 1–3 days) on `<prefix>/_exports/` as a safety net alongside Rovon's TTL cleanup.
 - **Cache clear scope**: `POST /api/storage/cache/clear` clears only the local preview cache on the **single App server instance** that handles the request.
+
+## 6. Team Invite Links & Blacklist Migration
+
+On startup, `init_db()` automatically:
+- Creates the new `team_invitations` and `team_bans` tables via `Base.metadata.create_all()`.
+- Adds `teams.allow_invite_links BOOLEAN NOT NULL DEFAULT TRUE` idempotently to existing PostgreSQL databases via `ensure_team_schema_migrations()`.
+
+Security notes:
+- Invite URLs use fragment tokens (`/invites#<token>`) and `POST /api/invites/preview` / `POST /api/invites/accept` so tokens never appear in server/proxy access logs or query strings.
+- Only team `owner` and `admin` roles may create or decrypt/copy invite links (`custom` roles with `can_manage_members` can still inspect and revoke active links).
+- Reusable invite link copy storage reuses `ROVON_SECRET_KEY` (domain-separated HKDF-SHA256 + AES-256-GCM with `(team_id, invite_id)` AAD). **Set the same `ROVON_SECRET_KEY` across all App servers** in multi-instance deployments; rotating the key disables re-copy for existing rows (`409`) without breaking SHA-256 hash-based redemption.

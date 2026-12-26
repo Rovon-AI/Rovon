@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, StrictBool, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 LocalImportMode = Literal["link", "copy"]
 
@@ -155,6 +155,7 @@ class TeamSummary(BaseModel):
     member_count: int
     dataset_count: int
     episode_auto_lock: bool = False
+    allow_invite_links: bool = True
     created_at: str
     updated_at: str
 
@@ -762,6 +763,7 @@ class AuthConfigResponse(BaseModel):
 
     dev_mode_enabled: bool
     registration_enabled: bool
+    invite_links_enabled: bool = True
     password_min_length: int = PASSWORD_MIN_LENGTH
     password_max_length: int = PASSWORD_MAX_LENGTH
     username_min_length: int = USERNAME_MIN_LENGTH
@@ -933,14 +935,210 @@ class CreateTeamRequest(BaseModel):
 
 
 class UpdateTeamRequest(BaseModel):
-    """Payload for renaming an existing shared team workspace."""
+    """Payload for updating an existing shared team workspace."""
 
-    name: str
+    name: str | None = None
+    allow_invite_links: StrictBool | None = None
 
     @field_validator("name")
     @classmethod
-    def _validate_name(cls, value: str) -> str:
+    def _validate_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         return validate_team_name(value)
+
+    @model_validator(mode="after")
+    def _require_at_least_one_field(self) -> UpdateTeamRequest:
+        if self.name is None and self.allow_invite_links is None:
+            raise ValueError("At least one of 'name' or 'allow_invite_links' must be provided.")
+        return self
+
+
+BAN_REASON_MAX_LENGTH = 200
+
+
+def validate_optional_ban_reason(value: str | None) -> str | None:
+    """Normalize an optional team ban reason and reject control characters or excess length."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Reason must be a string.")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > BAN_REASON_MAX_LENGTH:
+        raise ValueError(f"Reason must be at most {BAN_REASON_MAX_LENGTH} characters.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError("Reason contains invalid control characters.")
+    return cleaned
+
+
+class CreateTeamBanRequest(BaseModel):
+    """Payload for banning a user from a shared team by user ID or username."""
+
+    user_id: str | None = None
+    username: str | None = Field(default=None, max_length=64)
+    reason: str | None = None
+
+    @field_validator("user_id")
+    @classmethod
+    def _strip_user_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("username")
+    @classmethod
+    def _strip_username(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("reason")
+    @classmethod
+    def _validate_reason(cls, value: str | None) -> str | None:
+        return validate_optional_ban_reason(value)
+
+    @model_validator(mode="after")
+    def _require_target(self) -> CreateTeamBanRequest:
+        if self.user_id is None and self.username is None:
+            raise ValueError("Either 'user_id' or 'username' is required.")
+        return self
+
+
+class TeamBanSummary(BaseModel):
+    """Blacklisted user record for a shared team workspace."""
+
+    team_id: str
+    user_id: str
+    username: str
+    display_name: str
+    avatar_url: str | None = None
+    reason: str | None = None
+    banned_by_username: str | None = None
+    created_at: str
+
+
+class RemoveTeamBanResponse(BaseModel):
+    """Confirmation returned after removing a user from a team blacklist."""
+
+    ok: bool = True
+    team_id: str
+    user_id: str
+
+
+InviteRole = Literal["viewer", "editor"]
+InviteExpiryPreset = Literal["1h", "24h", "7d", "30d", "never"]
+InviteStatus = Literal["active", "expired", "exhausted", "revoked"]
+
+INVITE_LABEL_MAX_LENGTH = 64
+INVITE_MAX_USES_LIMIT = 1000
+INVITE_TOKEN_MIN_LENGTH = 32
+INVITE_TOKEN_MAX_LENGTH = 128
+
+
+def validate_optional_invite_label(value: str | None) -> str | None:
+    """Normalize an optional invite label and reject control characters or excess length."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Label must be a string.")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > INVITE_LABEL_MAX_LENGTH:
+        raise ValueError(f"Label must be at most {INVITE_LABEL_MAX_LENGTH} characters.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError("Label contains invalid control characters.")
+    return cleaned
+
+
+class CreateTeamInviteRequest(BaseModel):
+    """Payload for creating a shareable low-privilege team invite link."""
+
+    role: InviteRole = "viewer"
+    expires_in: InviteExpiryPreset = "7d"
+    max_uses: int | None = Field(default=1, ge=1, le=INVITE_MAX_USES_LIMIT)
+    label: str | None = None
+
+    @field_validator("label")
+    @classmethod
+    def _validate_label(cls, value: str | None) -> str | None:
+        return validate_optional_invite_label(value)
+
+
+class TeamInviteSummary(BaseModel):
+    """Non-sensitive metadata describing a team invite link (no plaintext, hash, or ciphertext)."""
+
+    id: str
+    team_id: str
+    role: InviteRole
+    label: str | None = None
+    token_hint: str
+    max_uses: int | None = None
+    use_count: int = Field(ge=0)
+    status: InviteStatus
+    can_copy: bool = False
+    expires_at: str | None = None
+    last_used_at: str | None = None
+    revoked_at: str | None = None
+    created_by_username: str | None = None
+    created_at: str
+
+
+class CreateTeamInviteResponse(BaseModel):
+    """Newly created invite link summary alongside the decrypted invite URL payload."""
+
+    invite: TeamInviteSummary
+    token: str
+    invite_path: str
+    invite_url: str | None = None
+
+
+class InviteLinkResponse(BaseModel):
+    """On-demand decrypted invite link payload for authorized managers."""
+
+    invite_id: str
+    token: str
+    invite_path: str
+    invite_url: str | None = None
+
+
+class RevokeTeamInviteResponse(BaseModel):
+    """Confirmation returned after revoking a team invite link."""
+
+    ok: bool = True
+    invite: TeamInviteSummary
+
+
+class InviteTokenRequest(BaseModel):
+    """POST body carrying an invite token so secrets never appear in URL query strings."""
+
+    token: str = Field(max_length=256)
+
+
+class InvitePreviewResponse(BaseModel):
+    """Minimal preview returned for a valid invite link (omits internal IDs unless already a member)."""
+
+    team_name: str
+    team_id: str | None = None
+    role: InviteRole
+    expires_at: str | None = None
+    authenticated: bool
+    already_member: bool = False
+    is_dev_account: bool = False
+
+
+class AcceptInviteResponse(BaseModel):
+    """Result of explicitly accepting a team invite link via POST."""
+
+    ok: bool = True
+    team_id: str
+    team_name: str
+    role: TeamRole
+    already_member: bool = False
 
 
 def _validate_strict_custom_permissions_input(value: object) -> object:
@@ -1200,12 +1398,17 @@ TeamAuditAction = Literal[
     "member.added",
     "member.role_updated",
     "member.removed",
+    "member.banned",
+    "member.unbanned",
+    "invite.created",
+    "invite.accepted",
+    "invite.revoked",
     "team.renamed",
     "team.settings_updated",
     "team.ownership_transferred",
 ]
 
-TeamAuditTargetType = Literal["dataset", "user", "team"]
+TeamAuditTargetType = Literal["dataset", "user", "team", "invite"]
 
 
 class TeamAuditActor(BaseModel):

@@ -13,9 +13,12 @@ import type {
 } from "@/types/rovon";
 import { API_BASE_URL, getClientActorId, jsonRequestInit, requestJson } from "./client";
 
-export async function fetchDatasets(teamId?: string): Promise<DatasetSummary[]> {
+export async function fetchDatasets(
+  teamId?: string,
+  signal?: AbortSignal,
+): Promise<DatasetSummary[]> {
   const query = teamId ? `?team_id=${encodeURIComponent(teamId)}` : "";
-  return requestJson<DatasetSummary[]>(`/api/datasets${query}`);
+  return requestJson<DatasetSummary[]>(`/api/datasets${query}`, { signal });
 }
 
 export async function triggerScan(teamId?: string): Promise<ScanResult> {

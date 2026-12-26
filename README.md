@@ -427,11 +427,14 @@ bash scripts/run_fullstack_e2e.sh
 | `ROVON_ALLOW_REGISTRATION` | `true` | Enables or disables self-service account creation on the login screen |
 | `ROVON_SESSION_TTL_HOURS` | `168` | Password session lifetime in hours (`1`–`720`) |
 | `ROVON_DEV_SESSION_TTL_HOURS` | `24` | Dev Mode session lifetime in hours (`1`–`168`) |
-| `ROVON_SECRET_KEY` | Auto-generated `<data_dir>/.rovon_secret_key` | Master secret used with per-record random salt + HKDF-SHA256 + AES-256-GCM (`user_id` AAD) to encrypt per-user Hugging Face tokens in PostgreSQL |
+| `ROVON_SECRET_KEY` | Auto-generated `<data_dir>/.rovon_secret_key` | Master secret used with per-record random salt + HKDF-SHA256 + AES-256-GCM to encrypt per-user Hugging Face tokens (`user_id` AAD) and reusable team invite tokens (`team_id`/`invite_id` AAD) in PostgreSQL |
 | `HF_TOKEN` | unset | Optional server-wide fallback Hugging Face access token for Hub import/export when a user has not configured a personal token in Settings > Integrations |
 | `ROVON_COOKIE_SECURE` | `auto` | Sets cookie `Secure` flag (`auto` uses `true` on HTTPS / `X-Forwarded-Proto: https`, `false` on plain HTTP) |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | When `true`, automatically adds new users to the shared `Default` team with the read-only `viewer` role |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | Explicitly assigns the specified username (case-insensitive) as `owner` of the shared `Default` team when no owner is set |
+| `ROVON_ALLOW_INVITE_LINKS` | `true` | Enables shareable low-privilege team invite links (`/invites#<token>`). Set `false` to enforce username-only membership addition server-wide |
+| `ROVON_PUBLIC_BASE_URL` | `""` | Optional validated `http`/`https` origin for generating invite URLs (never derived from request `Host` headers) |
+| `ROVON_INVITE_RETENTION_DAYS` | `30` | Retention window in days (`1`–`365`) before expired/revoked/exhausted invite records are purged on startup (audit logs are preserved) |
 
 </details>
 

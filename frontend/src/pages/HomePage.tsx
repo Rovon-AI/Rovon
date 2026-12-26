@@ -5,7 +5,7 @@ import {
   FolderInput,
   Loader2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useAppSession } from "@/components/AppSessionProvider";
 import { ImportDatasetModal } from "@/components/ImportDatasetModal";
@@ -43,31 +43,44 @@ export default function HomePage() {
   const [recentEditsError, setRecentEditsError] = useState<string>("");
   const [importModalOpen, setImportModalOpen] = useState<boolean>(false);
   const [recentIds, setRecentIds] = useState<string[]>([]);
+  const datasetsControllerRef = useRef<AbortController | null>(null);
   const demoMode = IS_DEMO_MODE;
 
   const canImport = activeTeam ? activeTeam.my_permissions.can_import : false;
   const userId = authSession?.user.id ?? "";
 
   const loadTeamDatasets = useCallback(async (teamId: string) => {
+    datasetsControllerRef.current?.abort();
     if (!teamId) {
+      datasetsControllerRef.current = null;
       setDatasets([]);
       setIsLoading(false);
       return;
     }
+    const controller = new AbortController();
+    datasetsControllerRef.current = controller;
     setIsLoading(true);
     setErrorMessage("");
     try {
-      const list = await fetchDatasets(teamId);
+      const list = await fetchDatasets(teamId, controller.signal);
+      if (controller.signal.aborted) return;
       setDatasets(list);
     } catch (err) {
+      if (controller.signal.aborted || isAbortError(err)) return;
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
-      setIsLoading(false);
+      if (datasetsControllerRef.current === controller) {
+        datasetsControllerRef.current = null;
+        setIsLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void loadTeamDatasets(selectedTeamId);
+    return () => {
+      datasetsControllerRef.current?.abort();
+    };
   }, [loadTeamDatasets, selectedTeamId]);
 
   useEffect(() => {

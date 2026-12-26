@@ -205,8 +205,8 @@ export function useEpisodeSelection({
       const loadFallback = () => {
         fetchEpisodeDetail(episodeId, controller.signal, { includePreview: false })
           .then((detail) => {
-            episodeDetailCacheRef.current.set(detail.id, detail);
             if (!controller.signal.aborted) {
+              episodeDetailCacheRef.current.set(detail.id, detail);
               commitResolvedDetail(detail);
             }
           })

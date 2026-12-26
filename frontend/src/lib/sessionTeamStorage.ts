@@ -5,6 +5,7 @@ const SELECTED_TEAM_STORAGE_PREFIX = "rovon.selected_team.v1";
 export const DEFAULT_AUTH_CONFIG: AuthConfig = {
   dev_mode_enabled: false,
   registration_enabled: true,
+  invite_links_enabled: true,
   password_min_length: 5,
   password_max_length: 20,
   username_min_length: 3,

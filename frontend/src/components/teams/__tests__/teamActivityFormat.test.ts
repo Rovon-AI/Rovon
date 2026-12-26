@@ -88,4 +88,50 @@ describe("teamActivityFormat", () => {
     );
     expect(formatAuditTimestamp("not-a-date")).toBe("not-a-date");
   });
+
+  it("formats member, invite, ban, and team setting audit entries", () => {
+    const added = makeEntry({
+      category: "member",
+      action: "member.added",
+      target_type: "user",
+      details: { role: "editor" },
+    });
+    expect(formatAuditActionLabel(added, EN_MESSAGES.teamsPage.activity)).toBe("Member added");
+    expect(formatAuditDetails(added, "team-a", EN_MESSAGES.teamsPage.activity)).toBe(
+      "Role: editor",
+    );
+
+    const inviteCreated = makeEntry({
+      category: "member",
+      action: "invite.created",
+      target_type: "invite",
+      details: { role: "viewer", max_uses: null },
+    });
+    expect(formatAuditActionLabel(inviteCreated, JA_MESSAGES.teamsPage.activity)).toBe(
+      "招待リンク作成",
+    );
+    expect(formatAuditDetails(inviteCreated, "team-a", JA_MESSAGES.teamsPage.activity)).toBe(
+      "ロール: viewer、上限: 無制限",
+    );
+
+    const banned = makeEntry({
+      category: "member",
+      action: "member.banned",
+      target_type: "user",
+      details: { reason: "Spam" },
+    });
+    expect(formatAuditDetails(banned, "team-a", EN_MESSAGES.teamsPage.activity)).toBe(
+      "Reason: Spam",
+    );
+
+    const policy = makeEntry({
+      category: "team",
+      action: "team.settings_updated",
+      target_type: "team",
+      details: { setting: "allow_invite_links", new_value: false },
+    });
+    expect(formatAuditDetails(policy, "team-a", EN_MESSAGES.teamsPage.activity)).toBe(
+      "Switched to username-only mode",
+    );
+  });
 });

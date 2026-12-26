@@ -163,13 +163,13 @@ class TestTeamActivityAuditLog(PostgreSQLTransactionTestCase):
             )
             self.assertEqual(st_del, 200)
 
-        # Viewer (can_view) can read team activity
+        # Viewer (can_view) can read team activity (3 dataset deletions + 1 member.added)
         st_view, _, body_view = self._req_as(
             viewer_headers, "GET", f"/api/teams/{team_id}/activity?limit=2&offset=0"
         )
         self.assertEqual(st_view, 200)
         page1 = json.loads(body_view)
-        self.assertEqual(page1["total_count"], 3)
+        self.assertEqual(page1["total_count"], 4)
         self.assertEqual(len(page1["items"]), 2)
         self.assertTrue(page1["has_more"])
 
@@ -178,7 +178,7 @@ class TestTeamActivityAuditLog(PostgreSQLTransactionTestCase):
         )
         self.assertEqual(st_view2, 200)
         page2 = json.loads(body_view2)
-        self.assertEqual(len(page2["items"]), 1)
+        self.assertEqual(len(page2["items"]), 2)
         self.assertFalse(page2["has_more"])
 
         # Search query filters by target_name and escapes SQL wildcards
@@ -195,12 +195,14 @@ class TestTeamActivityAuditLog(PostgreSQLTransactionTestCase):
         self.assertEqual(st_pct, 200)
         self.assertEqual(json.loads(body_pct)["total_count"], 0)
 
-        # Category filter returns empty for member category when only dataset events exist
+        # Category filter returns the member.added event for member category
         st_cat, _, body_cat = self._req_as(
             viewer_headers, "GET", f"/api/teams/{team_id}/activity?category=member"
         )
         self.assertEqual(st_cat, 200)
-        self.assertEqual(json.loads(body_cat)["total_count"], 0)
+        cat_payload = json.loads(body_cat)
+        self.assertEqual(cat_payload["total_count"], 1)
+        self.assertEqual(cat_payload["items"][0]["action"], "member.added")
 
         # Invalid category returns 422
         st_bad_cat, _, _ = self._req_as(
@@ -232,7 +234,7 @@ class TestTeamActivityAuditLog(PostgreSQLTransactionTestCase):
         )
         self.assertEqual(st_after_del, 200)
         after_items = json.loads(body_after_del)["items"]
-        self.assertEqual(len(after_items), 3)
+        self.assertEqual(len(after_items), 4)
         self.assertIsNone(after_items[0]["actor"]["user_id"])
         self.assertEqual(after_items[0]["actor"]["username"], lead_username)
 

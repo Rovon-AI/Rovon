@@ -29,6 +29,12 @@ ZIP_UPLOAD_FILENAME = "upload.zip"
 EXTRACT_SUBDIR_NAME = "extracted"
 COPY_SUBDIR_NAME = "copied"
 ZIP_SYMLINK_MODE = stat.S_IFLNK
+MAX_ZIP_MEMBERS = 50_000
+MAX_ZIP_ENTRY_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB per extracted file
+MAX_ZIP_TOTAL_BYTES = 50 * 1024 * 1024 * 1024  # 50 GiB total extracted archive size
+_TEMPLATE_PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]*)\}")
+_ALLOWED_TEMPLATE_FIELDS = frozenset({"chunk_index", "file_index", "video_key"})
+_ALLOWED_INT_FORMAT_SPEC = re.compile(r"^0?[1-9]?\d?d$")
 DATASET_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 REQUIRED_INFO_KEYS = ("codebase_version", "fps", "features")
 REQUIRED_EPISODE_COLUMNS = (
@@ -81,11 +87,25 @@ def validate_and_extract_zip(
             members = zf.infolist()
             if not members:
                 raise ImportValidationError("ZIP archive is empty.")
+            if len(members) > MAX_ZIP_MEMBERS:
+                raise ImportValidationError(
+                    f"ZIP archive contains too many entries (max {MAX_ZIP_MEMBERS})."
+                )
 
+            declared_total = 0
             for member in members:
                 if _is_symlink_member(member):
                     raise ImportValidationError(
                         f"Symlink entries are not permitted: {member.filename}"
+                    )
+                if member.file_size > MAX_ZIP_ENTRY_BYTES:
+                    raise ImportValidationError(
+                        f"Archive entry exceeds maximum size limit: {member.filename}"
+                    )
+                declared_total += max(0, member.file_size)
+                if declared_total > MAX_ZIP_TOTAL_BYTES:
+                    raise ImportValidationError(
+                        "ZIP archive exceeds maximum uncompressed total size limit."
                     )
                 member_path = Path(member.filename)
                 if member_path.is_absolute() or ".." in member_path.parts:
@@ -96,6 +116,7 @@ def validate_and_extract_zip(
                         f"Archive path escapes staging directory: {member.filename}"
                     )
 
+            total_written = 0
             for member in members:
                 check_cancelled(cancel_event)
                 member_path = Path(member.filename)
@@ -108,9 +129,20 @@ def validate_and_extract_zip(
                     continue
 
                 target_path.parent.mkdir(parents=True, exist_ok=True)
+                entry_written = 0
                 with zf.open(member, "r") as src_fp, target_path.open("wb") as dst_fp:
                     while chunk := src_fp.read(EXTRACT_CHUNK_BYTES):
                         check_cancelled(cancel_event)
+                        entry_written += len(chunk)
+                        total_written += len(chunk)
+                        if entry_written > MAX_ZIP_ENTRY_BYTES:
+                            raise ImportValidationError(
+                                f"Archive entry exceeds maximum size limit: {member.filename}"
+                            )
+                        if total_written > MAX_ZIP_TOTAL_BYTES:
+                            raise ImportValidationError(
+                                "ZIP archive exceeds maximum uncompressed total size limit."
+                            )
                         dst_fp.write(chunk)
     except (zipfile.BadZipFile, EOFError, zlib.error) as exc:
         raise ImportValidationError(f"Corrupted or incomplete ZIP archive: {exc}") from exc
@@ -211,6 +243,32 @@ def validate_info_json(dataset_root: Path) -> dict[str, Any]:
     return info
 
 
+def _validate_path_template(template: str, *, allow_video_key: bool) -> str:
+    """Validate untrusted ``meta/info.json`` path templates before ``str.format()``."""
+    stripped = template.replace("{{", "").replace("}}", "")
+    if "{" in stripped:
+        for match in _TEMPLATE_PLACEHOLDER_PATTERN.finditer(stripped):
+            token = match.group(1)
+            field_name, sep, fmt_spec = token.partition(":")
+            if field_name not in _ALLOWED_TEMPLATE_FIELDS:
+                raise ImportValidationError(f"Unsupported placeholder in path template: {template}")
+            if field_name == "video_key" and not allow_video_key:
+                raise ImportValidationError(f"Unexpected video_key placeholder in data_path: {template}")
+            if sep:
+                if field_name == "video_key" or not _ALLOWED_INT_FORMAT_SPEC.fullmatch(fmt_spec):
+                    raise ImportValidationError(f"Unsafe format specifier in path template: {template}")
+    if ".." in Path(template).parts or Path(template).is_absolute():
+        raise ImportValidationError(f"Unsafe path template: {template}")
+    return template
+
+
+def _safe_format_template(template: str, **kwargs: Any) -> str:
+    try:
+        return template.format(**kwargs)
+    except (KeyError, ValueError, IndexError) as exc:
+        raise ImportValidationError(f"Invalid path template '{template}': {exc}") from exc
+
+
 def validate_episodes_and_media(
     dataset_root: Path,
     info: dict[str, Any],
@@ -239,8 +297,12 @@ def validate_episodes_and_media(
 
     rows.sort(key=lambda r: int(r["episode_index"]))
 
-    data_template = str(info.get("data_path") or DEFAULT_DATA_PATH)
-    video_template = str(info.get("video_path") or DEFAULT_VIDEO_PATH)
+    data_template = _validate_path_template(
+        str(info.get("data_path") or DEFAULT_DATA_PATH), allow_video_key=False
+    )
+    video_template = _validate_path_template(
+        str(info.get("video_path") or DEFAULT_VIDEO_PATH), allow_video_key=True
+    )
     features: dict[str, Any] = info["features"]
     video_keys = [
         k for k, ft in features.items() if isinstance(ft, dict) and ft.get("dtype") == "video"
@@ -249,7 +311,8 @@ def validate_episodes_and_media(
     checked_rels: set[str] = set()
     resolved_root = dataset_root.resolve()
     for row in rows:
-        data_rel = data_template.format(
+        data_rel = _safe_format_template(
+            data_template,
             chunk_index=int(row["data/chunk_index"]),
             file_index=int(row["data/file_index"]),
         )
@@ -267,7 +330,8 @@ def validate_episodes_and_media(
                 raise ImportValidationError(
                     f"Episode {row['episode_index']} missing video index columns for {vid_key}."
                 )
-            vid_rel = video_template.format(
+            vid_rel = _safe_format_template(
+                video_template,
                 video_key=vid_key,
                 chunk_index=int(row[c_key]),
                 file_index=int(row[f_key]),

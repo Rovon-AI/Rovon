@@ -1,10 +1,20 @@
 import type {
+  AcceptInviteResponse,
   AssignableTeamRole,
+  CreateTeamBanPayload,
+  CreateTeamInvitePayload,
+  CreateTeamInviteResponse,
   DeleteTeamResponse,
+  InviteLinkResponse,
+  InvitePreviewResponse,
   OverridablePermissionKey,
+  RemoveTeamBanResponse,
+  RevokeTeamInviteResponse,
   TeamActivityQueryParams,
   TeamActivityResponse,
+  TeamBanSummary,
   TeamDetailResponse,
+  TeamInviteSummary,
   TeamMemberSummary,
   TeamRecentEditsResponse,
   TeamSummary,
@@ -29,10 +39,14 @@ export async function fetchTeamDetail(
   );
 }
 
-export async function updateTeam(teamId: string, name: string): Promise<TeamSummary> {
+export async function updateTeam(
+  teamId: string,
+  payload: string | { name?: string; allow_invite_links?: boolean },
+): Promise<TeamSummary> {
+  const body = typeof payload === "string" ? { name: payload } : payload;
   return requestJson<TeamSummary>(
     `/api/teams/${encodeURIComponent(teamId)}`,
-    jsonRequestInit("PATCH", { name }),
+    jsonRequestInit("PATCH", body),
   );
 }
 
@@ -129,5 +143,97 @@ export async function fetchTeamRecentEdits(
   return requestJson<TeamRecentEditsResponse>(
     `/api/teams/${encodeURIComponent(teamId)}/recent-edits?limit=${safeLimit}`,
     { signal },
+  );
+}
+
+export async function fetchTeamInvites(
+  teamId: string,
+  includeInactive = true,
+  signal?: AbortSignal,
+): Promise<TeamInviteSummary[]> {
+  const suffix = includeInactive ? "?include_inactive=true" : "?include_inactive=false";
+  return requestJson<TeamInviteSummary[]>(
+    `/api/teams/${encodeURIComponent(teamId)}/invites${suffix}`,
+    { signal },
+  );
+}
+
+export async function createTeamInvite(
+  teamId: string,
+  payload: CreateTeamInvitePayload,
+): Promise<CreateTeamInviteResponse> {
+  return requestJson<CreateTeamInviteResponse>(
+    `/api/teams/${encodeURIComponent(teamId)}/invites`,
+    jsonRequestInit("POST", payload),
+  );
+}
+
+export async function revealTeamInviteLink(
+  teamId: string,
+  inviteId: string,
+): Promise<InviteLinkResponse> {
+  return requestJson<InviteLinkResponse>(
+    `/api/teams/${encodeURIComponent(teamId)}/invites/${encodeURIComponent(inviteId)}/link`,
+    { method: "POST" },
+  );
+}
+
+export async function revokeTeamInvite(
+  teamId: string,
+  inviteId: string,
+): Promise<RevokeTeamInviteResponse> {
+  return requestJson<RevokeTeamInviteResponse>(
+    `/api/teams/${encodeURIComponent(teamId)}/invites/${encodeURIComponent(inviteId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function previewInvite(
+  token: string,
+  signal?: AbortSignal,
+): Promise<InvitePreviewResponse> {
+  return requestJson<InvitePreviewResponse>(
+    "/api/invites/preview",
+    {
+      ...jsonRequestInit("POST", { token }),
+      signal,
+    },
+  );
+}
+
+export async function acceptInvite(token: string): Promise<AcceptInviteResponse> {
+  return requestJson<AcceptInviteResponse>(
+    "/api/invites/accept",
+    jsonRequestInit("POST", { token }),
+  );
+}
+
+export async function fetchTeamBans(
+  teamId: string,
+  signal?: AbortSignal,
+): Promise<TeamBanSummary[]> {
+  return requestJson<TeamBanSummary[]>(
+    `/api/teams/${encodeURIComponent(teamId)}/bans`,
+    { signal },
+  );
+}
+
+export async function banTeamUser(
+  teamId: string,
+  payload: CreateTeamBanPayload,
+): Promise<TeamBanSummary> {
+  return requestJson<TeamBanSummary>(
+    `/api/teams/${encodeURIComponent(teamId)}/bans`,
+    jsonRequestInit("POST", payload),
+  );
+}
+
+export async function unbanTeamUser(
+  teamId: string,
+  userId: string,
+): Promise<RemoveTeamBanResponse> {
+  return requestJson<RemoveTeamBanResponse>(
+    `/api/teams/${encodeURIComponent(teamId)}/bans/${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
   );
 }
