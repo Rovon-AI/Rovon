@@ -15,6 +15,7 @@ import {
   type EditDraftBaseline,
   type EditDraftDirtyState,
 } from "@/lib/collaboration";
+import { useLocale } from "@/lib/i18n";
 import type { PlaybackStore } from "@/lib/playbackStore";
 import type { EpisodeDetail, EpisodeSummary } from "@/types/rovon";
 import { ClipsAccordionSection } from "./ClipsAccordionSection";
@@ -30,6 +31,7 @@ export function EditTab({
   onDirtyStateChange,
   onTrimEpisode,
   onResetTrim,
+  onOpenResetEpisode,
   onUpdateTask,
   onSplitEpisode,
   onReorderClips,
@@ -45,11 +47,13 @@ export function EditTab({
   onDirtyStateChange?: (state: EditDraftDirtyState) => void;
   onTrimEpisode: (episodeId: string, startFrame: number, endFrame: number) => void;
   onResetTrim: (episodeId: string) => void;
+  onOpenResetEpisode?: (episodeId: string) => void;
   onUpdateTask: (episodeId: string, taskText: string) => void;
   onSplitEpisode: (episodeId: string, splitAtFrame: number) => void;
   onReorderClips: (episodeId: string, clipIndices: number[]) => void;
   onUnmergeClip: (episodeId: string, clipIndex: number) => void;
 }) {
+  const { messages } = useLocale();
   const isScrubbingPending = Boolean(selectedSummary && selectedSummary.id !== episode.id);
   const editDisabled = isMutating || isScrubbingPending || !canEdit;
   const baseTask = episode.task_summary;
@@ -368,6 +372,22 @@ export function EditTab({
           onUnmergeClip={onUnmergeClip}
         />
       </Accordion>
+
+      {canEdit && onOpenResetEpisode && (
+        <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={editDisabled}
+            onClick={() => onOpenResetEpisode(episode.id)}
+            className="h-8 w-full gap-1.5 rounded border-rose-200 bg-rose-50/50 text-xs font-medium text-rose-700 hover:bg-rose-100 hover:text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:bg-rose-950/60"
+          >
+            <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <span>{messages.studio.reset.episodeTrigger}</span>
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

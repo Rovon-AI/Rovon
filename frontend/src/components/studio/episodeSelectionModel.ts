@@ -89,7 +89,13 @@ export function selectEpisodeRange(
 
   const start = Math.min(anchorIndex, targetIndex);
   const end = Math.max(anchorIndex, targetIndex);
-  const rangeIds = episodes.slice(start, end + 1).map((ep) => ep.id);
+  const rangeIds = [
+    anchorId,
+    ...episodes
+      .slice(start, end + 1)
+      .map((ep) => ep.id)
+      .filter((id) => id !== anchorId),
+  ];
 
   return {
     activeEpisodeId: targetId,
@@ -202,4 +208,87 @@ export function toggleCheckboxEpisode(
     anchorEpisodeId: targetId,
     checkedEpisodeIds: nextChecked,
   };
+}
+
+export type BulkActionMode = "delete" | "restore";
+
+export interface BulkSelectionPlan {
+  mode: BulkActionMode;
+  anchorEpisodeId: string;
+  targetIds: string[];
+  activeIds: string[];
+  deletedIds: string[];
+}
+
+/**
+ * Derives the active bulk action mode and non-overlapping target lists from the
+ * first checked episode that still exists in `episodes`.
+ */
+export function resolveBulkSelectionPlan(
+  episodes: readonly EpisodeSummary[],
+  selectedIds: readonly string[],
+): BulkSelectionPlan | null {
+  if (selectedIds.length === 0) {
+    return null;
+  }
+  const byId = new Map<string, EpisodeSummary>();
+  for (const ep of episodes) {
+    byId.set(ep.id, ep);
+  }
+
+  const orderedPresent: EpisodeSummary[] = [];
+  const seen = new Set<string>();
+  for (const id of selectedIds) {
+    if (seen.has(id)) {
+      continue;
+    }
+    const ep = byId.get(id);
+    if (!ep) {
+      continue;
+    }
+    seen.add(id);
+    orderedPresent.push(ep);
+  }
+
+  if (orderedPresent.length === 0) {
+    return null;
+  }
+
+  const anchor = orderedPresent[0]!;
+  const mode: BulkActionMode = anchor.is_deleted ? "restore" : "delete";
+  const activeIds = orderedPresent.filter((ep) => !ep.is_deleted).map((ep) => ep.id);
+  const deletedIds = orderedPresent.filter((ep) => ep.is_deleted).map((ep) => ep.id);
+
+  return {
+    mode,
+    anchorEpisodeId: anchor.id,
+    targetIds: mode === "restore" ? deletedIds : activeIds,
+    activeIds,
+    deletedIds,
+  };
+}
+
+/**
+ * Removes deleted episodes from the multi-selection when `showDeleted` is off so
+ * hidden items cannot remain selected or act as the bulk-action anchor.
+ */
+export function pruneHiddenDeletedSelection(
+  selectedIds: string[],
+  episodes: readonly EpisodeSummary[],
+  showDeleted: boolean,
+): string[] {
+  if (showDeleted || selectedIds.length === 0) {
+    return selectedIds;
+  }
+  const deletedIds = new Set<string>();
+  for (const ep of episodes) {
+    if (ep.is_deleted) {
+      deletedIds.add(ep.id);
+    }
+  }
+  if (deletedIds.size === 0) {
+    return selectedIds;
+  }
+  const next = selectedIds.filter((id) => !deletedIds.has(id));
+  return next.length === selectedIds.length ? selectedIds : next;
 }

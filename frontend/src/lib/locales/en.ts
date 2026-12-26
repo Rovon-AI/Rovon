@@ -529,13 +529,73 @@ export const EN_MESSAGES: AppMessages = {
     },
     bulkActions: {
       deleteSelected: "Delete ({count})",
+      restoreSelected: "Restore ({count})",
       mergeSelected: "Merge ({count})",
+      resetSelected: "Reset ({count})",
       clearSelection: "Clear selection",
+      restoreEpisodeTooltip: "Restore episode",
+      restoreEpisodeAria: "Restore episode {index}",
       bulkDeleteConfirmTitle: "Delete {count} episodes?",
       bulkDeleteConfirmDesc:
         "This performs a non-destructive logical deletion. Source files remain untouched and all selected episodes can be restored with a single Undo.",
       bulkDeleteConfirmAction: "Mark as Deleted",
       cancel: "Cancel",
+    },
+    reset: {
+      datasetTrigger: "Reset dataset to import state",
+      datasetMenuLabel: "Reset dataset...",
+      episodeTrigger: "Reset to import state",
+      datasetTitle: "Reset dataset \"{name}\" to import state",
+      datasetDescription:
+        "Choose which edited items to revert to the imported source data. Dataset-wide reset cannot be undone and clears all edit history.",
+      episodesTitle: "Reset {count} selected episodes to import state",
+      episodesDescription:
+        "Choose which edited items to revert. Episode-level reset is recorded as a single Undo/Redo step.",
+      selectFieldsLabel: "Items to reset",
+      fieldStructureLabel: "Structure (Split / Merge / Order)",
+      fieldStructureDesc:
+        "Restores original 1:1 episode composition and import order. When resetting episodes, related Split/Merge rows are expanded and included.",
+      fieldTrimLabel: "Trim (Start / End frames)",
+      fieldTrimDesc:
+        "Restores clips to full source frame length. When Structure is reset and Trim is unchecked, the min/max envelope of remaining frames is kept.",
+      fieldTaskLabel: "Task instruction",
+      fieldTaskDesc:
+        "Reverts task text to the original source summary (unique summaries joined with ' / ' for merged episodes when Structure is unchecked).",
+      fieldSubtasksLabel: "Subtasks",
+      fieldSubtasksDesc:
+        "Clears all subtask boundaries back to unsegmented []. Auto-cleared if frame length changes even when unchecked.",
+      fieldDeletedLabel: "Deletion state",
+      fieldDeletedDesc:
+        "Restores logically deleted episodes back to active.",
+      loadingPreview: "Calculating affected episodes...",
+      previewFailed: "Failed to load reset preview.",
+      noChangesWarning: "No episodes need changes for the selected options.",
+      summaryHeading: "Impact summary",
+      summaryAffected: "Episodes affected: {count}",
+      summaryResulting: "Resulting episodes: {count}",
+      summarySplitMerged: "Split / merged deviations: {count}",
+      summaryTrimmed: "Trimmed episodes: {count}",
+      summaryModifiedTasks: "Modified tasks: {count}",
+      summarySubtasks: "Episodes with subtasks: {count}",
+      summaryDeleted: "Deleted episodes: {count}",
+      summaryHistoryCleared: "Edit history operations to be cleared: {count} (cannot be undone)",
+      summaryExtraGroupWarning:
+        "{count} additional related episode(s) from the same Split/Merge group will also be reset.",
+      summaryAutoClearSubtasksWarning:
+        "Subtasks will be automatically cleared on {count} episode(s) because their frame length changes.",
+      activeCollaboratorsWarning:
+        "{count} other team member(s) are currently viewing or editing this dataset. Resetting will force-sync all sessions.",
+      acknowledgeDatasetReset:
+        "I understand that dataset-wide reset cannot be undone and will clear all edit history.",
+      confirmDatasetAction: "Reset all ({count})",
+      confirmEpisodesAction: "Reset ({count})",
+      executing: "Resetting...",
+      refreshPreview: "Refresh preview",
+      cancel: "Cancel",
+      datasetSuccessNotice: "Reset dataset ({count} episodes). Edit history cleared ({cleared} ops).",
+      episodesSuccessNotice: "Reset applied ({count} episodes).",
+      conflictNotice:
+        "Another editor modified one or more affected episodes. Refresh the preview and review before retrying.",
     },
     timeline: {
       trimStart: "Set start trim (I)",

@@ -25,6 +25,7 @@ interface InspectorPaneProps {
   onRestoreEpisode: (episodeId: string) => void;
   onTrimEpisode: (episodeId: string, startFrame: number, endFrame: number) => void;
   onResetTrim: (episodeId: string) => void;
+  onOpenResetEpisode?: (episodeId: string) => void;
   onUpdateTask: (episodeId: string, taskText: string) => void;
   onSplitEpisode: (episodeId: string, splitAtFrame: number) => void;
   onReorderClips: (episodeId: string, clipIndices: number[]) => void;
@@ -47,6 +48,7 @@ function InspectorPaneInner({
   onRestoreEpisode,
   onTrimEpisode,
   onResetTrim,
+  onOpenResetEpisode,
   onUpdateTask,
   onSplitEpisode,
   onReorderClips,
@@ -123,6 +125,7 @@ function InspectorPaneInner({
                 onDirtyStateChange={onDirtyStateChange}
                 onTrimEpisode={onTrimEpisode}
                 onResetTrim={onResetTrim}
+                onOpenResetEpisode={onOpenResetEpisode}
                 onUpdateTask={onUpdateTask}
                 onSplitEpisode={onSplitEpisode}
                 onReorderClips={onReorderClips}

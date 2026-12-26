@@ -17,6 +17,7 @@ from .editor import (
     EditNotFoundError,
     EditValidationError,
     bulk_delete_episodes,
+    bulk_restore_episodes,
     get_history_state,
     merge_episodes,
     redo_edit,
@@ -30,8 +31,14 @@ from .editor import (
     update_episode_subtasks,
     update_episode_task,
 )
+from .editor_reset import (
+    ResetOptions,
+    preview_reset_episodes,
+    reset_episodes,
+)
 from .models import (
     BulkDeleteEpisodesRequest,
+    BulkRestoreEpisodesRequest,
     CuratedEpisodeDetail,
     EditHistoryState,
     EditMutationResult,
@@ -42,6 +49,9 @@ from .models import (
     PaginatedDatasetEpisodesResponse,
     ParquetPreviewResponse,
     ReorderClipsRequest,
+    ResetEpisodesPreviewRequest,
+    ResetEpisodesPreviewResponse,
+    ResetEpisodesRequest,
     ResolvedDatasetEpisodesResponse,
     SkipHistoryConflictRequest,
     SplitEpisodeRequest,
@@ -209,6 +219,100 @@ def post_bulk_delete_episodes(
             actor_id=actor_id,
             editor_user_id=auth_ctx.user.id,
             session=db,
+        )
+        db.commit()
+        return res
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EditConflictError as exc:
+        _raise_edit_conflict_http_error(exc)
+
+
+@router.post("/datasets/{dataset_id}/episodes/bulk-restore", response_model=EditMutationResult)
+def post_bulk_restore_episodes(
+    dataset_id: str,
+    payload: BulkRestoreEpisodesRequest,
+    auth_ctx: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
+    actor_id: str = Depends(get_actor_id),
+    db: Session = Depends(get_db),
+) -> EditMutationResult:
+    """Restore 1+ logically deleted curated episodes in a single undoable operation."""
+    try:
+        res = bulk_restore_episodes(
+            dataset_id,
+            payload.episode_ids,
+            expected_versions=payload.expected_versions,
+            actor_id=actor_id,
+            editor_user_id=auth_ctx.user.id,
+            session=db,
+        )
+        db.commit()
+        return res
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EditConflictError as exc:
+        _raise_edit_conflict_http_error(exc)
+
+
+@router.post(
+    "/datasets/{dataset_id}/episodes/reset/preview",
+    response_model=ResetEpisodesPreviewResponse,
+)
+def post_preview_reset_episodes(
+    dataset_id: str,
+    payload: ResetEpisodesPreviewRequest,
+    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
+    db: Session = Depends(get_db),
+) -> ResetEpisodesPreviewResponse:
+    """Preview affected episodes (including Split/Merge groups) before an episode-level reset."""
+    options = ResetOptions(
+        reset_structure=payload.reset_structure,
+        reset_trim=payload.reset_trim,
+        reset_task=payload.reset_task,
+        reset_subtasks=payload.reset_subtasks,
+        reset_deleted=payload.reset_deleted,
+    )
+    try:
+        return preview_reset_episodes(dataset_id, payload.episode_ids, options, session=db)
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/datasets/{dataset_id}/episodes/reset", response_model=EditMutationResult)
+def post_reset_episodes(
+    dataset_id: str,
+    payload: ResetEpisodesRequest,
+    auth_ctx: AuthorizedDatasetContext = Depends(require_dataset_permission("can_edit")),
+    actor_id: str = Depends(get_actor_id),
+    db: Session = Depends(get_db),
+) -> EditMutationResult:
+    """Reset 1+ curated episodes back toward import state in a single undoable operation."""
+    options = ResetOptions(
+        reset_structure=payload.reset_structure,
+        reset_trim=payload.reset_trim,
+        reset_task=payload.reset_task,
+        reset_subtasks=payload.reset_subtasks,
+        reset_deleted=payload.reset_deleted,
+    )
+    try:
+        res = _attach_episode_detail(
+            reset_episodes(
+                dataset_id,
+                payload.episode_ids,
+                options,
+                expected_versions=payload.expected_versions,
+                actor_id=actor_id,
+                editor_user_id=auth_ctx.user.id,
+                session=db,
+            ),
+            db,
+            actor_id,
         )
         db.commit()
         return res

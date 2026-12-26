@@ -28,6 +28,7 @@ interface HeaderBarProps {
   hfRevision?: string | null;
   canEdit: boolean;
   canImport: boolean;
+  canDeleteDataset?: boolean;
   selectedEpisodeIndex: number | null;
   selectedEpisodeDeleted: boolean;
   isScanning: boolean;
@@ -59,6 +60,7 @@ interface HeaderBarProps {
   onToggleShowPresenceViewers?: (checked: boolean) => void;
   onToggleShowConflictModal?: (checked: boolean) => void;
   onJumpToEpisode?: (episodeId: string) => void;
+  onOpenResetDataset?: () => void;
   onLogout: () => void;
 }
 
@@ -70,6 +72,7 @@ function HeaderBarInner({
   hfRevision,
   canEdit,
   canImport,
+  canDeleteDataset = false,
   selectedEpisodeIndex,
   selectedEpisodeDeleted,
   isScanning,
@@ -101,6 +104,7 @@ function HeaderBarInner({
   onToggleShowPresenceViewers,
   onToggleShowConflictModal,
   onJumpToEpisode,
+  onOpenResetDataset,
   onLogout,
 }: HeaderBarProps) {
   const { messages } = useLocale();
@@ -283,10 +287,12 @@ function HeaderBarInner({
             showDeleted={showDeleted}
             showPresenceViewers={showPresenceViewers}
             showConflictModal={showConflictModal}
+            canDeleteDataset={canDeleteDataset}
             onToggleAutoPlay={onToggleAutoPlay}
             onToggleShowDeleted={onToggleShowDeleted}
             onToggleShowPresenceViewers={onToggleShowPresenceViewers}
             onToggleShowConflictModal={onToggleShowConflictModal}
+            onOpenResetDataset={onOpenResetDataset}
           />
         </div>
 

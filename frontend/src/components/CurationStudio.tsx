@@ -8,6 +8,7 @@ import { EpisodeSidebar } from "@/components/EpisodeSidebar";
 import { HeaderBar } from "@/components/HeaderBar";
 import { ImportDatasetModal } from "@/components/ImportDatasetModal";
 import { InspectorPane } from "@/components/InspectorPane";
+import { ResetStateDialog } from "@/components/studio/ResetStateDialog";
 import { StudioNotFoundView } from "@/components/studio/StudioNotFoundView";
 import { StudioNotificationBanner } from "@/components/studio/StudioNotificationBanner";
 import type { EpisodeSelectModifiers } from "@/components/studio/EpisodeRow";
@@ -17,6 +18,7 @@ import {
   moveEpisodeFocusOnly,
   resolveAdjacentEpisodeId,
   selectEpisodeRange,
+  pruneHiddenDeletedSelection,
   selectSingleEpisode,
   toggleCheckboxEpisode,
   toggleCtrlClickEpisode,
@@ -54,10 +56,12 @@ import type {
   CameraInfo,
   DatasetSummary,
   EditHistoryState,
+  EditMutationResult,
   EpisodeDetail,
   EpisodeSummary,
   ExportJobStatus,
   ImportDatasetResult,
+  ResetDatasetResult,
   SubtaskItem,
   TeamPermissions,
   TeamSummary,
@@ -165,6 +169,11 @@ export function CurationStudio({
   const [draftSyncRevision, setDraftSyncRevision] = useState<number>(0);
   const [partialSyncRevision, setPartialSyncRevision] = useState<number>(0);
   const [sseConnectionState, setSseConnectionState] = useState<SseConnectionState>("connected");
+  const [resetDialogState, setResetDialogState] = useState<
+    | { mode: "dataset" }
+    | { mode: "episodes"; episodeIds: string[] }
+    | null
+  >(null);
 
   const playbackStore = useMemo(() => new PlaybackStore(), []);
   const playbackStoreRef = useRef<PlaybackStore>(playbackStore);
@@ -377,6 +386,7 @@ export function CurationStudio({
   const activePermissions = selectedTeamPermissions ?? selectedTeamSummary?.my_permissions ?? null;
   const canEdit = Boolean(activePermissions?.can_edit);
   const canImport = Boolean(activePermissions?.can_import);
+  const canDeleteDataset = Boolean(activePermissions?.can_delete_dataset);
   const canExport = Boolean(activePermissions?.can_export);
 
   const presence = useEpisodePresence({
@@ -656,6 +666,13 @@ export function CurationStudio({
     setSelectedMergeIds([]);
     selectedMergeIdsRef.current = [];
   }, []);
+
+  useEffect(() => {
+    if (settings.showDeleted) {
+      return;
+    }
+    setSelectedMergeIds((prev) => pruneHiddenDeletedSelection(prev, allEpisodes, false));
+  }, [allEpisodes, settings.showDeleted]);
   const handleOpenImport = useCallback(() => {
     playbackStore.pause();
     setIsImportModalOpen(true);
@@ -792,7 +809,11 @@ export function CurationStudio({
 
   useStudioShortcuts({
     visibleEpisodesRef,
-    modalOpen: isImportModalOpen || isExportModalOpen || Boolean(conflictDialogState),
+    modalOpen:
+      isImportModalOpen ||
+      isExportModalOpen ||
+      Boolean(conflictDialogState) ||
+      Boolean(resetDialogState),
     canEdit: canEditCurrentEpisode,
     frameSkipStep: settings.frameSkipStep,
     onNavigateEpisodeDelta: handleNavigateEpisodeDelta,
@@ -848,7 +869,19 @@ export function CurationStudio({
     onClearMergeSelection: handleClearMergeSelection,
     onMergeSelected: mutations.handleMergeSelected,
     onBulkDeleteSelected: mutations.handleBulkDeleteSelected,
+    onBulkRestoreSelected: mutations.handleBulkRestoreSelected,
+    onResetSelected: () => {
+      const selectedSet = new Set(selectedMergeIdsRef.current);
+      const ids = visibleEpisodesRef.current
+        .filter((ep) => selectedSet.has(ep.id))
+        .map((ep) => ep.id);
+      if (ids.length > 0) {
+        playbackStore.pause();
+        setResetDialogState({ mode: "episodes", episodeIds: ids });
+      }
+    },
     onDeleteEpisode: mutations.handleDeleteEpisode,
+    onRestoreEpisode: mutations.handleRestoreEpisode,
     onExportZip: handleOpenExportModal,
     onLoadMore: handleLoadMoreEpisodes,
   };
@@ -867,6 +900,10 @@ export function CurationStudio({
     onRestoreEpisode: mutations.handleRestoreEpisode,
     onTrimEpisode: (epId: string, s: number, e: number) => void mutations.handleTrimEpisode(epId, s, e),
     onResetTrim: (epId: string) => void mutations.handleResetTrim(epId),
+    onOpenResetEpisode: (epId: string) => {
+      playbackStore.pause();
+      setResetDialogState({ mode: "episodes", episodeIds: [epId] });
+    },
     onUpdateTask: (epId: string, t: string) => void mutations.handleUpdateTask(epId, t),
     onSplitEpisode: (epId: string, f: number) => void mutations.handleSplitEpisode(epId, f),
     onReorderClips: (epId: string, c: number[]) => void mutations.handleReorderClips(epId, c),
@@ -894,6 +931,7 @@ export function CurationStudio({
         hfRevision={activeDatasetSummary?.hf_revision}
         canEdit={canEdit}
         canImport={canImport}
+        canDeleteDataset={canDeleteDataset}
         selectedEpisodeIndex={selectedEpisodeIndex}
         selectedEpisodeDeleted={selectedEpisodeDeleted}
         isScanning={isScanning}
@@ -925,6 +963,10 @@ export function CurationStudio({
         onToggleShowPresenceViewers={setShowPresenceViewers}
         onToggleShowConflictModal={setShowConflictModal}
         onJumpToEpisode={handleSelectEpisodeDesktop}
+        onOpenResetDataset={() => {
+          playbackStore.pause();
+          setResetDialogState({ mode: "dataset" });
+        }}
         onLogout={onLogout}
       />
 
@@ -1077,6 +1119,38 @@ export function CurationStudio({
         onOverwriteWithMine={() => void handleOverwriteConflict()}
         onSkipHistoryConflict={() => void handleSkipConflictHistory()}
       />
+
+      {resetDialogState && (
+        <ResetStateDialog
+          open={Boolean(resetDialogState)}
+          onOpenChange={(open) => {
+            if (!open) setResetDialogState(null);
+          }}
+          mode={resetDialogState.mode}
+          datasetId={selectedDatasetId}
+          datasetName={displayDatasetName}
+          episodeIds={resetDialogState.mode === "episodes" ? resetDialogState.episodeIds : []}
+          activeCollaboratorCount={presence.visibleParticipants.filter(
+            (p) =>
+              p.actor_id !== presence.selfScopedActorId &&
+              p.user_id !== authSession.user.id,
+          ).length}
+          onDatasetResetComplete={(res: ResetDatasetResult) => {
+            episodeDetailCacheRef.current.clear();
+            setSelectedMergeIds([]);
+            setHistoryState(res.history);
+            setDraftSyncRevision((prev) => prev + 1);
+            setRemoteUpdatedNotice(false);
+            setAutoMergedNotice(false);
+            void silentlySyncDatasetWindow(selectedDatasetId, undefined);
+          }}
+          onEpisodesResetComplete={(res: EditMutationResult) => {
+            setSelectedMergeIds([]);
+            setDraftSyncRevision((prev) => prev + 1);
+            void applyStructuralEditResult(res, { pauseAtStart: true });
+          }}
+        />
+      )}
     </div>
   );
 }

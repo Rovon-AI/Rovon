@@ -27,6 +27,7 @@ interface DatasetsTableProps {
   onSort: (column: DatasetSortColumn) => void;
   onOpenImport: () => void;
   onOpenStudio: (datasetId: string, teamId?: string) => void;
+  onReset?: (dataset: DatasetSummary) => void;
   onDelete: (datasetId: string) => void;
 }
 
@@ -44,6 +45,7 @@ export function DatasetsTable({
   onSort,
   onOpenImport,
   onOpenStudio,
+  onReset,
   onDelete,
 }: DatasetsTableProps) {
   const { messages } = useLocale();
@@ -178,6 +180,7 @@ export function DatasetsTable({
             canDelete={canDelete}
             isDeleting={deletingDatasetId === ds.id}
             onOpenStudio={onOpenStudio}
+            onReset={onReset}
             onDelete={onDelete}
           />
         ))}

@@ -31,6 +31,8 @@ from .authorization import (
     verify_sse_dataset_access_short_lived,
 )
 from .database import Dataset, TeamMember, User, get_db
+from .editor import EditNotFoundError, EditValidationError
+from .editor_reset import ResetOptions, preview_reset_dataset, reset_dataset
 from .export_jobs import ExportJobNotReadyError, export_job_manager
 from .exporter import ExportNotFoundError, ExportValidationError, export_dataset_zip
 from .importer import (
@@ -52,6 +54,9 @@ from .models import (
     ImportDatasetResult,
     LocalImportRequest,
     MoveDatasetRequest,
+    ResetDatasetPreviewResponse,
+    ResetDatasetRequest,
+    ResetDatasetResult,
     ScanResult,
     WorkspaceBootstrapResponse,
 )
@@ -690,3 +695,61 @@ async def stream_dataset_events(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post(
+    "/datasets/{dataset_id}/reset/preview",
+    response_model=ResetDatasetPreviewResponse,
+)
+def post_preview_reset_dataset(
+    dataset_id: str,
+    payload: ResetDatasetRequest,
+    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_delete_dataset")),
+    db: Session = Depends(get_db),
+) -> ResetDatasetPreviewResponse:
+    """Preview impact counts before executing a non-undoable dataset-wide reset."""
+    options = ResetOptions(
+        reset_structure=payload.reset_structure,
+        reset_trim=payload.reset_trim,
+        reset_task=payload.reset_task,
+        reset_subtasks=payload.reset_subtasks,
+        reset_deleted=payload.reset_deleted,
+    )
+    try:
+        return preview_reset_dataset(dataset_id, options, session=db)
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/datasets/{dataset_id}/reset", response_model=ResetDatasetResult)
+def post_reset_dataset(
+    dataset_id: str,
+    payload: ResetDatasetRequest,
+    auth_ctx: AuthorizedDatasetContext = Depends(require_dataset_permission("can_delete_dataset")),
+    actor_id: str = Depends(get_actor_id),
+    db: Session = Depends(get_db),
+) -> ResetDatasetResult:
+    """Force-reset an entire dataset back toward import state and clear all edit history."""
+    options = ResetOptions(
+        reset_structure=payload.reset_structure,
+        reset_trim=payload.reset_trim,
+        reset_task=payload.reset_task,
+        reset_subtasks=payload.reset_subtasks,
+        reset_deleted=payload.reset_deleted,
+    )
+    try:
+        res = reset_dataset(
+            dataset_id,
+            options,
+            actor_id=actor_id,
+            editor_user_id=auth_ctx.user.id,
+            session=db,
+        )
+        db.commit()
+        return res
+    except EditNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EditValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
