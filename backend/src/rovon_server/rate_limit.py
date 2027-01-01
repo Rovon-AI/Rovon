@@ -11,6 +11,7 @@ from fastapi import Request
 
 LOGIN_WINDOW_SECONDS = 300
 LOGIN_MAX_ATTEMPTS_PER_ACCOUNT = 10
+LOGIN_MAX_ATTEMPTS_PER_ACCOUNT_GLOBAL = 30
 LOGIN_MAX_ATTEMPTS_PER_IP = 30
 REGISTER_WINDOW_SECONDS = 900
 REGISTER_MAX_ATTEMPTS_PER_IP = 10
@@ -161,6 +162,15 @@ def check_login_rate_limit(client_ip: str, username_normalized: str) -> None:
     )
     if not allowed_acct:
         raise AuthRateLimitError(retry_acct)
+
+    # IP-independent cap mitigates distributed credential stuffing against a single account.
+    allowed_global, retry_global = _login_limiter.check_and_record(
+        f"acct_global:{username_normalized}",
+        limit=LOGIN_MAX_ATTEMPTS_PER_ACCOUNT_GLOBAL,
+        window_seconds=LOGIN_WINDOW_SECONDS,
+    )
+    if not allowed_global:
+        raise AuthRateLimitError(retry_global)
 
 
 def check_register_rate_limit(client_ip: str) -> None:

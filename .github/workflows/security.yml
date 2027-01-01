@@ -33,7 +33,7 @@ jobs:
       - name: Export locked production requirements and audit for high/critical advisories
         working-directory: backend
         run: |
-          uv export --frozen --no-hashes --no-dev -o /tmp/requirements.txt
+          uv export --frozen --no-hashes --no-dev --extra s3 -o /tmp/requirements.txt
           set +e
           uvx pip-audit -r /tmp/requirements.txt --format json --output /tmp/pip-audit.json
           audit_rc=$?

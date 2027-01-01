@@ -10,7 +10,7 @@ export default function DatasetStudioPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { messages } = useLocale();
-  const { authStatus, authSession, logout, isLoggingOut } = useAppSession();
+  const { authStatus, authSession, authConfig, logout, isLoggingOut } = useAppSession();
 
   const datasetId = params.datasetId ?? "";
   const initialEpisodeId = searchParams.get("episode") ?? undefined;
@@ -39,6 +39,7 @@ export default function DatasetStudioPage() {
       initialDatasetId={datasetId}
       initialEpisodeId={initialEpisodeId}
       authSession={authSession}
+      supportsLocalScan={authConfig.supports_local_scan !== false}
       isLoggingOut={isLoggingOut}
       onLogout={() => {
         void logout();

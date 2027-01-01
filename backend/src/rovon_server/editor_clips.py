@@ -16,6 +16,8 @@ from .editor_common import (
     EditConflictError,
     EditNotFoundError,
     EditValidationError,
+    _acquire_actor_history_lock,
+    _acquire_dataset_edit_lock,
     _get_curated_episode_for_update,
     _insert_episode_after,
     _lock_dataset_episodes,
@@ -30,6 +32,11 @@ from .editor_common import (
 from .history_manager import _record_operation
 from .models import EditMutationResult
 from .realtime import emit_dataset_event_in_tx
+from .subtasks import (
+    merge_episode_subtasks,
+    reorder_episode_subtasks,
+    unmerge_episode_subtasks,
+)
 
 
 def merge_episodes(
@@ -55,6 +62,8 @@ def merge_episodes(
         if db.get(Dataset, dataset_id) is None:
             raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
 
+        _acquire_dataset_edit_lock(db, dataset_id)
+        _acquire_actor_history_lock(db, dataset_id, actor)
         rows_by_id = _lock_dataset_episodes(db, dataset_id, unique_check)
         ordered_targets = [rows_by_id[ep_uuid] for ep_uuid in unique_check]
         for target in ordered_targets:
@@ -66,13 +75,20 @@ def merge_episodes(
 
         primary = ordered_targets[0]
         merged_clips: list[dict[str, Any]] = []
+        subtask_inputs: list[tuple[int, Sequence[dict[str, Any]] | None]] = []
         for target in ordered_targets:
-            merged_clips.extend(deepcopy(list(target.clips)))
+            target_clips = deepcopy(list(target.clips))
+            merged_clips.extend(target_clips)
+            subtask_inputs.append((compute_total_frames(target_clips), list(target.subtasks or [])))
 
+        merged_subtasks = merge_episode_subtasks(subtask_inputs)
         primary.clips = merged_clips
         primary.frame_count = compute_total_frames(merged_clips)
+        primary.subtasks = merged_subtasks
         primary.version = int(primary.version) + 1
         primary.structure_updated_version = int(primary.version)
+        if merged_subtasks:
+            primary.subtasks_updated_version = int(primary.version)
         primary.is_deleted = False
         primary.updated_by = resolved_editor_id
         primary.updated_at = datetime.now(UTC)
@@ -126,7 +142,7 @@ def reorder_episode_clips(
     actor = normalize_actor_id(actor_id)
     resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
-        ce = _get_curated_episode_for_update(db, episode_id)
+        ce = _get_curated_episode_for_update(db, episode_id, actor_id=actor)
         auto_merged = resolve_optimistic_concurrency(ce, expected_version, "clips")
         clip_count = len(ce.clips)
         if clip_count < 2:
@@ -147,11 +163,17 @@ def reorder_episode_clips(
             )
 
         before_row = _serialize_curated_row(ce)
+        clip_lengths = [int(c["end_frame"]) - int(c["start_frame"]) + 1 for c in ce.clips]
         reordered = [deepcopy(ce.clips[idx]) for idx in clip_indices]
+        remapped_subtasks = reorder_episode_subtasks(ce.subtasks, clip_lengths, clip_indices)
+        subtasks_changed = remapped_subtasks != list(ce.subtasks or [])
         ce.clips = reordered
         ce.frame_count = compute_total_frames(reordered)
+        ce.subtasks = remapped_subtasks
         ce.version = int(ce.version) + 1
         ce.clips_updated_version = int(ce.version)
+        if subtasks_changed:
+            ce.subtasks_updated_version = int(ce.version)
         ce.updated_by = resolved_editor_id
         ce.updated_at = datetime.now(UTC)
         db.flush()
@@ -202,7 +224,7 @@ def unmerge_clip(
     actor = normalize_actor_id(actor_id)
     resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
-        ce = _get_curated_episode_for_update(db, episode_id)
+        ce = _get_curated_episode_for_update(db, episode_id, actor_id=actor)
         resolve_optimistic_concurrency(ce, expected_version, "structure")
         clip_count = len(ce.clips)
         if clip_count < 2:
@@ -212,13 +234,21 @@ def unmerge_clip(
 
         before_row = _serialize_curated_row(ce)
         clips_copy = deepcopy(list(ce.clips))
+        clip_lengths = [int(c["end_frame"]) - int(c["start_frame"]) + 1 for c in clips_copy]
+        remaining_subtasks, extracted_subtasks = unmerge_episode_subtasks(
+            ce.subtasks, clip_lengths, clip_index
+        )
         extracted_clip = clips_copy.pop(clip_index)
         now_dt = datetime.now(UTC)
 
+        subtasks_changed = remaining_subtasks != list(ce.subtasks or [])
         ce.clips = clips_copy
         ce.frame_count = compute_total_frames(clips_copy)
+        ce.subtasks = remaining_subtasks
         ce.version = int(ce.version) + 1
         ce.structure_updated_version = int(ce.version)
+        if subtasks_changed:
+            ce.subtasks_updated_version = int(ce.version)
         ce.updated_by = resolved_editor_id
         ce.updated_at = now_dt
         db.flush()
@@ -229,6 +259,7 @@ def unmerge_clip(
             anchor_sort_key=ce.sort_key,
             task_text=ce.task_text,
             clips=[extracted_clip],
+            subtasks=extracted_subtasks,
             is_deleted=ce.is_deleted,
             updated_at=now_dt,
             updated_by=resolved_editor_id,

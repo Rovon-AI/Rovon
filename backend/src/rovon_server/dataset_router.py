@@ -679,11 +679,14 @@ async def stream_dataset_events(
                 dataset_id, scoped_actor_id
             ):
                 with suppress(Exception):
+                    # Grace window prevents a delayed disconnect on App Server A from wiping
+                    # an active presence row recently heartbeated on App Server B.
                     await run_with_short_lived_db(
                         request.app,
                         leave_dataset_presence,
                         dataset_id=dataset_id,
                         actor_id=scoped_actor_id,
+                        min_idle_seconds=5.0,
                     )
 
     return StreamingResponse(

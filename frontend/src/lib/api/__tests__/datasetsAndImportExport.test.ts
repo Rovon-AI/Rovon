@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, setUnauthorizedHandler } from "../client";
+import { setUnauthorizedHandler } from "../client";
 import {
   deleteDataset,
   fetchDatasets,
@@ -214,23 +214,23 @@ describe("importExport API client", () => {
     await expect(abortTask.promise).rejects.toMatchObject({ name: "AbortError" });
   });
 
-  it("polls export jobs, parses Content-Disposition filenames, and propagates failure", async () => {
-    const mockLink = { href: "", download: "", click: vi.fn(), remove: vi.fn() };
+  it("polls export jobs and triggers native browser download navigation without fetch/blob", async () => {
+    const mockLink = {
+      href: "",
+      rel: "",
+      download: "",
+      style: { display: "" },
+      click: vi.fn(),
+      remove: vi.fn(),
+    };
+    const appendChild = vi.fn();
     vi.stubGlobal("document", {
       createElement: vi.fn(() => mockLink),
-      body: { appendChild: vi.fn() },
+      body: { appendChild },
     });
-    vi.stubGlobal("window", {
-      setTimeout: vi.fn((fn: () => void) => {
-        fn();
-        return 1;
-      }),
-    });
-    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
-    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 
     let callIndex = 0;
-    globalThis.fetch = vi.fn(async () => {
+    const fetchSpy = vi.fn(async () => {
       callIndex += 1;
       if (callIndex === 1) {
         return new Response(
@@ -238,23 +238,18 @@ describe("importExport API client", () => {
           { status: 202 },
         );
       }
-      if (callIndex === 2) {
-        return new Response(
-          JSON.stringify({
-            job_id: "job-1",
-            dataset_id: "ds/1",
-            status: "completed",
-            progress_percent: 100,
-            download_url: "/api/datasets/ds%2F1/export/jobs/job-1/download",
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(new Uint8Array([80, 75, 5, 6]), {
-        status: 200,
-        headers: { "content-disposition": "attachment; filename*=UTF-8''custom%20export.zip" },
-      });
-    }) as unknown as typeof fetch;
+      return new Response(
+        JSON.stringify({
+          job_id: "job-1",
+          dataset_id: "ds/1",
+          status: "completed",
+          progress_percent: 100,
+          download_url: "/api/datasets/ds%2F1/export/jobs/job-1/download",
+        }),
+        { status: 200 },
+      );
+    });
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
 
     const updates: string[] = [];
     await exportDatasetZip("ds/1", {
@@ -262,16 +257,25 @@ describe("importExport API client", () => {
     });
 
     expect(updates).toEqual(["queued", "completed"]);
-    expect(mockLink.download).toBe("custom export.zip");
+    // Only start (1) + poll (1) hit fetch(); the ZIP download uses native <a> navigation.
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(mockLink.href).toMatch(/\/api\/datasets\/ds%2F1\/export\/jobs\/job-1\/download$/);
+    expect(mockLink.rel).toBe("noopener");
+    expect(mockLink.style.display).toBe("none");
+    expect(appendChild).toHaveBeenCalledWith(mockLink);
     expect(mockLink.click).toHaveBeenCalledTimes(1);
+    expect(mockLink.remove).toHaveBeenCalledTimes(1);
 
-    // Direct start / status / failed download error
-    globalThis.fetch = vi.fn(async () =>
-      new Response(JSON.stringify({ detail: "Not ready" }), { status: 409 }),
-    ) as unknown as typeof fetch;
-    await expect(downloadExportJobZip("ds/1", "/api/datasets/ds%2F1/export/jobs/j/download")).rejects.toBeInstanceOf(
-      ApiError,
-    );
+    // Aborted signal cancels native download navigation before clicking.
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(
+      downloadExportJobZip("ds/1", "/api/datasets/ds%2F1/export/jobs/j/download", aborted.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    // Presigned full URL is used directly without prepending API_BASE_URL.
+    await downloadExportJobZip("ds/1", "https://s3.example.com/bucket/export.zip?sig=abc");
+    expect(mockLink.href).toBe("https://s3.example.com/bucket/export.zip?sig=abc");
 
     globalThis.fetch = vi.fn(async () =>
       new Response(JSON.stringify({ job_id: "j2", dataset_id: "ds/1", status: "running" }), { status: 200 }),

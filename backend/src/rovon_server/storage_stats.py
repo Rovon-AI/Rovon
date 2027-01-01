@@ -57,6 +57,7 @@ class TeamStorageSnapshot:
     can_clear_cache: bool
     datasets: tuple[DatasetStorageSnapshot, ...]
     export_artifact_bytes: int = 0
+    is_default: bool = False
 
 
 def _parse_camera_keys(cameras_json: str) -> tuple[str, ...]:
@@ -138,6 +139,7 @@ def load_user_storage_snapshots(db: Session, user_id: uuid.UUID) -> list[TeamSto
                 can_clear_cache=bool(perms.can_edit),
                 datasets=tuple(datasets_by_team.get(team.id, ())),
                 export_artifact_bytes=export_bytes_by_team.get(team.id, 0),
+                is_default=bool(team.is_default),
             )
         )
     return snapshots

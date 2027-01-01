@@ -244,6 +244,7 @@ class S3InternalsAndCacheTests(unittest.TestCase):
                     is_personal=False,
                     my_role="owner",
                     can_clear_cache=True,
+                    is_default=True,
                     datasets=(
                         DatasetStorageSnapshot(
                             dataset_id="ds1",

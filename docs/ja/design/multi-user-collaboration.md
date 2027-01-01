@@ -33,7 +33,7 @@ Rovon は **ソフトプレゼンス ＋ 必須楽観的ロック ＋ 安全限�
 
 - **DB ポーリングを使わない理由**: 開いている全ブラウザが数秒おきに `curated_episodes` や `episode_presence` をポーリングすると、接続プール消費と無駄なクエリが急増します。
 - **配信の仕組み（`realtime.py`）**: DB 更新トランザクション内で `pg_notify('rovon_dataset_events', payload)` を発行し、単一バックグラウンド `LISTEN` スレッドがコミット済み通知を受信してプロセス内の `DatasetEventHub` から各 SSE ストリーム（`GET /api/datasets/{id}/events`、`15s` ping）へファンアウトします。
-- **単一プロセス前提の制約**: `DatasetEventHub` と `has_actor` はプロセスメモリ上にあるため、**FastAPI は単一ワーカープロセスでの起動を前提**としています（マルチワーカーにするとワーカー間で SSE 購読マップが分断されます）。
+- **複数サーバー配信とプロセスローカル境界**: 各 App サーバー／ワーカーは各自の PostgreSQL `LISTEN rovon_dataset_events` スレッドを持つため、`dataset_mutated`・`presence_changed`・`access_changed`・`job_cancel_requested` は**複数サーバー間でも自動配信**されます（再接続時は合成 `requires_window_sync=True` で自動再同期）。プロセスローカルに残るのはローカルキャッシュ（`ROVON_CACHE_DIR`）、メモリ内レートリミッタ、および `DatasetEventHub.has_actor()` 高速判定のみであり、SSE 切断時の Presence 削除には `5s` の `last_heartbeat_at` 猶予を設けることで別ノードへ再接続したユーザーの誤削除を防いでいます。
 - **検索・フィルタ操作での非切断（`useStudioEvents.ts`）**: `silentlySyncDatasetWindow` や `loadTeamWorkspace` を Ref 経由で参照し、`useEffect` 依存配列を `[selectedDatasetId, currentUserId]` のみに限定しています。そのため検索入力や「削除済み表示」の切替で SSE やプレゼンスが切断されません。
 
 ---

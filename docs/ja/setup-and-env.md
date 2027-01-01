@@ -1,5 +1,7 @@
 # 環境構築・実行モード・環境変数
 
+[English](../setup-and-env.md) | 日本語
+
 **ステータス**: 実装済み
 
 ---
@@ -97,7 +99,9 @@ uv run --project backend python -m rovon_server.team_cli set-default-owner <user
 | `ROVON_ALLOW_REGISTRATION` | `true` | `auth.py` | ログイン画面からのセルフサービス新規登録の許可 |
 | `ROVON_SESSION_TTL_HOURS` | `168` | `auth.py` | パスワードログインセッションの有効期間（時間、`1`–`720`） |
 | `ROVON_DEV_SESSION_TTL_HOURS` | `24` | `auth.py` | Dev ログインセッションの有効期間（時間、`1`–`168`） |
-| `ROVON_COOKIE_SECURE` | `auto` | `auth.py` | セッション Cookie の `Secure` 属性（`auto` / `true` / `false`） |
+| `ROVON_COOKIE_SECURE` | `auto` | `auth_security.py` | セッション Cookie の `Secure` 属性（`auto` は HTTPS、または信頼プロキシ経由の `X-Forwarded-Proto: https` 時に `true`） |
+| `ROVON_TRUSTED_PROXIES` | `""` | `auth_security.py`, `rate_limit.py` | `X-Forwarded-{For,Proto,Host}` を信頼するリバースプロキシ IP/CIDR（カンマ区切り、未設定時はすべて無視） |
+| `ROVON_LOCAL_IMPORT_ALLOWED_ROOTS` | `""` | `importer.py` | `POST /api/datasets/import-local` の許可ディレクトリ一覧（`s3` モードでは未設定時は無効） |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | `teams.py`, `database.py` | `true` の場合、新規ユーザーを共有 `Default` チームへ `viewer` として自動参加 |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | `teams.py`, `database.py` | `Default` チームに Owner が未設定のとき、指定ユーザー名（大小文字非区別）を `owner` に設定 |
 | `ROVON_ALLOW_INVITE_LINKS` | `true` | `auth_security.py`, `team_invitations.py` | 共有可能なチーム招待リンク（`/invites#<token>`）を有効化。`false` でサーバー全体を Username のみモードに固定 |
@@ -128,7 +132,9 @@ pip install "rovon[s3]"
 | `ROVON_S3_SECRET_ACCESS_KEY` | *（IAM / 環境既定）* | `storage_s3_profiles.py` | S3 シークレットアクセスキー |
 | `ROVON_S3_SESSION_TOKEN` | `""` | `storage_s3_profiles.py` | 任意の一時セッショントークン |
 | `ROVON_S3_ADDRESSING_STYLE` | `virtual`（`s3`）, `path`（その他） | `storage_s3_profiles.py` | `virtual`, `path`, `auto` |
-| `ROVON_MEDIA_DELIVERY_MODE` | `presigned` | `storage_s3_profiles.py`, `media_router.py` | `presigned`（署名付き URL へ `302` リダイレクト）または `proxy`（FastAPI 経由で Range `206` 中継） |
+| `ROVON_S3_REQUEST_CHECKSUM_CALCULATION` | `when_required`（`r2`/`seaweedfs`） | `storage_s3_profiles.py` | botocore リクエストチェックサム設定（GCS XML API を `custom` で使う場合は `when_required` を指定） |
+| `ROVON_S3_RESPONSE_CHECKSUM_VALIDATION` | `when_required`（`r2`/`seaweedfs`） | `storage_s3_profiles.py` | botocore レスポンスチェックサム設定（GCS XML API を `custom` で使う場合は `when_required` を指定） |
+| `ROVON_MEDIA_DELIVERY_MODE` | `presigned` | `storage_s3_profiles.py`, `media_router.py`, `dataset_router.py` | `presigned`（署名付き URL へ `302` リダイレクト）または `proxy`（FastAPI 経由で Range `206` 中継） |
 | `ROVON_S3_PRESIGN_TTL_SECONDS` | `900` | `storage_s3_profiles.py` | Presigned URL の有効秒数（`60`–`86400`） |
 | `ROVON_OBJECT_CACHE_MAX_BYTES` | `5368709120`（5 GiB） | `storage_s3_profiles.py`, `storage_object_cache.py` | 各サーバーの `ROVON_CACHE_DIR/objects/` LRU ディスクキャッシュ上限（`0` で永続キャッシュ無効） |
 
@@ -145,10 +151,11 @@ pip install "rovon[s3]"
 
 ### 運用上の注意点
 
-- **分離オリジン × `presigned` 時の CORS 設定**: `VITE_API_URL` 指定時（`crossOrigin="use-credentials"`）はバケット側 CORS で `AllowedOrigins: ["*"]` が使えません。フロントオリジンを明示し、`Access-Control-Allow-Credentials: true`・`Range` リクエスト許可・`Content-Range` / `Accept-Ranges` / `Content-Length` / `ETag` の公開が必須です（または `ROVON_MEDIA_DELIVERY_MODE=proxy` を使用）。
+- **Presigned URL と CORS**: `<video>` には `crossOrigin` を付与せず（`<canvas>` 読取不要）、ZIP エクスポートも資格情報付き `fetch()` ではなくブラウザ標準ダウンロード遷移で取得するため、`presigned` 302 配信でもバケット側に `Access-Control-Allow-Credentials: true` は不要で、AWS S3 / Cloudflare R2 / GCS / MinIO / SeaweedFS でそのまま動作します。すべての通信を API 経由に閉じ込めたい場合は `ROVON_MEDIA_DELIVERY_MODE=proxy` を使用してください。
+- **Google Cloud Storage（GCS）**: `ROVON_S3_PROVIDER=custom`、`ROVON_S3_ENDPOINT_URL=https://storage.googleapis.com`、`ROVON_S3_REGION=auto`、HMAC キーに加え、`ROVON_S3_REQUEST_CHECKSUM_CALCULATION=when_required` と `ROVON_S3_RESPONSE_CHECKSUM_VALIDATION=when_required` を設定してください。
 - **ストレージ使用量集計**: `datasets.storage_bytes` はインポート／計測時のファイル合計サイズであり、バケット側の課金サイズ（未完了マルチパートアップロード・バージョニング等）やローカルキャッシュ（`ROVON_CACHE_DIR`）とは一致しない場合があります。エクスポート一時 ZIP（`<prefix>/_exports/`）は `export_jobs.artifact_size` として別枠集計されます。
 - **`_exports/` のライフサイクルルール**: Rovon 側の TTL 掃除と併用し、バケット側にも `<prefix>/_exports/` を 1〜3 日で自動削除するライフサイクルルールを設定することを推奨します。
-- **`cache/clear` の対象範囲**: `POST /api/storage/cache/clear` が削除するのは、**そのリクエストを受けた単一 App サーバーのローカルキャッシュのみ**です。
+- **`cache/clear` の対象範囲**: `POST /api/storage/cache/clear` が削除するのは、**そのリクエストを受けた単一 App サーバーのローカルキャッシュのみ**です。共有 `objects/` キャッシュは `target="objects"` の明示指定（Default チーム編集・管理権限）時のみ削除され、`target="all"` ではスプライト／テレメトリキャッシュのみを削除します。
 
 ## 6. チーム招待リンク・ブラックリストのマイグレーション
 

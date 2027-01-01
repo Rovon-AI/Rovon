@@ -9,9 +9,7 @@ from sqlalchemy.orm import Session
 
 from .auth import require_authenticated_user
 from .authorization import (
-    AuthorizedDatasetContext,
     authorize_team_access,
-    require_dataset_permission,
     run_with_short_lived_db,
 )
 from .database import Dataset, User, get_db
@@ -260,12 +258,11 @@ def post_cancel_hf_import_job(
     response_model=ExportJobStatus,
     status_code=202,
 )
-def post_start_hf_export_job(
+async def post_start_hf_export_job(
     dataset_id: str,
     payload: HfExportJobCreateRequest,
-    _request: Request,
-    auth_ctx: AuthorizedDatasetContext = Depends(require_dataset_permission("can_export")),
-    db: Session = Depends(get_db),
+    request: Request,
+    current_user: User = Depends(require_authenticated_user),
 ) -> ExportJobStatus:
     """Start an asynchronous export job that pushes curated LeRobot v3.0+ shards to HF Hub."""
     try:
@@ -273,11 +270,27 @@ def post_start_hf_export_job(
     except HfValidationInputError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    try:
-        effective_token = resolve_effective_hf_token(db, auth_ctx.user.id, payload.token)
-    except HfTokenDecryptError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if payload.repo_mode == "new" and payload.create_pr:
+        raise HTTPException(
+            status_code=400,
+            detail="Pull requests cannot be created when creating a new repository.",
+        )
 
+    user_id = current_user.id
+
+    def _authorize_and_resolve_token(db: Session) -> str | None:
+        from .authorization import authorize_dataset_access
+
+        fresh_user = db.get(User, user_id)
+        if fresh_user is None:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        authorize_dataset_access(db, fresh_user, dataset_id, "can_export")
+        try:
+            return resolve_effective_hf_token(db, fresh_user.id, payload.token)
+        except HfTokenDecryptError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    effective_token = await run_with_short_lived_db(request.app, _authorize_and_resolve_token)
     if not effective_token:
         raise HTTPException(
             status_code=400,
@@ -287,14 +300,10 @@ def post_start_hf_export_job(
             ),
         )
 
-    if payload.repo_mode == "new" and payload.create_pr:
-        raise HTTPException(
-            status_code=400,
-            detail="Pull requests cannot be created when creating a new repository.",
-        )
-
     try:
-        repo_exists = check_hf_dataset_repo_exists(repo_id=repo_id, token=effective_token)
+        repo_exists = await run_in_threadpool(
+            check_hf_dataset_repo_exists, repo_id=repo_id, token=effective_token
+        )
     except HfClientError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -312,23 +321,26 @@ def post_start_hf_export_job(
             },
         )
 
-    try:
-        job = export_job_manager.start_hf_job(
-            dataset_id,
-            repo_id=repo_id,
-            repo_mode=payload.repo_mode,
-            overwrite_existing=payload.overwrite_existing,
-            private=payload.private,
-            create_pr=payload.create_pr,
-            commit_message=payload.commit_message,
-            episodes_per_shard=payload.episodes_per_shard,
-            token=effective_token,
-            created_by_user_id=str(auth_ctx.user.id),
-            session=db,
-        )
-        db.commit()
-        return job
-    except ExportNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ExportValidationError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    def _create_job(db: Session) -> ExportJobStatus:
+        try:
+            job = export_job_manager.start_hf_job(
+                dataset_id,
+                repo_id=repo_id,
+                repo_mode=payload.repo_mode,
+                overwrite_existing=payload.overwrite_existing,
+                private=payload.private,
+                create_pr=payload.create_pr,
+                commit_message=payload.commit_message,
+                episodes_per_shard=payload.episodes_per_shard,
+                token=effective_token,
+                created_by_user_id=str(user_id),
+                session=db,
+            )
+            db.commit()
+            return job
+        except ExportNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ExportValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return await run_with_short_lived_db(request.app, _create_job)

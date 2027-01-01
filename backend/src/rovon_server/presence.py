@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from .database import CuratedEpisode, Dataset, EpisodePresence, Team, User
@@ -96,7 +97,6 @@ def upsert_dataset_presence(
             EpisodePresence.dataset_id == dataset_id,
             EpisodePresence.actor_id == actor_id,
         )
-        .with_for_update()
     )
 
     has_lock = False
@@ -112,31 +112,37 @@ def upsert_dataset_presence(
         or bool(existing.can_edit) != bool(can_edit)
     )
 
-    if existing is None:
-        row = EpisodePresence(
-            dataset_id=dataset_id,
-            actor_id=actor_id,
-            user_id=user.id,
-            episode_id=parsed_ep_uuid,
-            can_edit=bool(can_edit),
-            mode=mode,
-            has_lock=has_lock,
-            acquired_at=now,
-            last_heartbeat_at=now,
-            expires_at=expires_at,
-        )
-        db.add(row)
-    else:
-        if existing.episode_id != parsed_ep_uuid:
-            existing.acquired_at = now
-        existing.user_id = user.id
-        existing.episode_id = parsed_ep_uuid
-        existing.can_edit = bool(can_edit)
-        existing.mode = mode
-        existing.has_lock = has_lock
-        existing.last_heartbeat_at = now
-        existing.expires_at = expires_at
+    # Atomic UPSERT avoids UniqueViolation (HTTP 500) when two initial PUT /presence calls race.
+    insert_stmt = pg_insert(EpisodePresence).values(
+        dataset_id=dataset_id,
+        actor_id=actor_id,
+        user_id=user.id,
+        episode_id=parsed_ep_uuid,
+        can_edit=bool(can_edit),
+        mode=mode,
+        has_lock=has_lock,
+        acquired_at=now,
+        last_heartbeat_at=now,
+        expires_at=expires_at,
+    )
+    update_set: dict[str, object] = {
+        "user_id": user.id,
+        "episode_id": parsed_ep_uuid,
+        "can_edit": bool(can_edit),
+        "mode": mode,
+        "has_lock": has_lock,
+        "last_heartbeat_at": now,
+        "expires_at": expires_at,
+    }
+    if existing is None or existing.episode_id != parsed_ep_uuid:
+        update_set["acquired_at"] = now
 
+    db.execute(
+        insert_stmt.on_conflict_do_update(
+            index_elements=[EpisodePresence.dataset_id, EpisodePresence.actor_id],
+            set_=update_set,
+        )
+    )
     db.flush()
     if changed:
         emit_presence_event_in_tx(
@@ -163,14 +169,22 @@ def leave_dataset_presence(
     *,
     dataset_id: str,
     actor_id: str,
+    min_idle_seconds: float | None = None,
 ) -> bool:
-    """Remove an actor's presence row in ``dataset_id`` and broadcast if removed."""
-    deleted = db.execute(
-        delete(EpisodePresence).where(
-            EpisodePresence.dataset_id == dataset_id,
-            EpisodePresence.actor_id == actor_id,
-        )
-    )
+    """Remove an actor's presence row in ``dataset_id`` and broadcast if removed.
+
+    When ``min_idle_seconds`` is set (e.g. from SSE stream teardown), only rows whose
+    ``last_heartbeat_at`` is older than that grace window are deleted so an App Server A
+    disconnect cannot wipe an active presence just renewed on App Server B.
+    """
+    conditions = [
+        EpisodePresence.dataset_id == dataset_id,
+        EpisodePresence.actor_id == actor_id,
+    ]
+    if min_idle_seconds is not None and min_idle_seconds > 0:
+        cutoff = datetime.now(UTC) - timedelta(seconds=min_idle_seconds)
+        conditions.append(EpisodePresence.last_heartbeat_at <= cutoff)
+    deleted = db.execute(delete(EpisodePresence).where(*conditions))
     removed = int(deleted.rowcount or 0) > 0
     if removed:
         emit_presence_event_in_tx(

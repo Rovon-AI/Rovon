@@ -165,6 +165,8 @@ def compute_storage_summary(
             clearable_telemetry_cache_bytes += team_telemetry_bytes
             clearable_telemetry_cache_files += team_telemetry_files
 
+    can_clear_object_cache = any(team.is_default and team.can_clear_cache for team in snapshots)
+
     return StorageSummaryResponse(
         storage_backend=storage_backend_name,
         datasets_volume=datasets_volume,
@@ -182,6 +184,7 @@ def compute_storage_summary(
         telemetry_cache_files=telemetry_cache_files,
         object_cache_bytes=object_cache_bytes,
         object_cache_files=object_cache_files,
+        can_clear_object_cache=can_clear_object_cache,
         total_cache_bytes=sprite_cache_bytes + telemetry_cache_bytes,
         clearable_sprite_cache_bytes=clearable_sprite_cache_bytes,
         clearable_sprite_cache_files=clearable_sprite_cache_files,
@@ -214,7 +217,15 @@ def clear_preview_cache(
             "Object cache is shared across all teams on this server and cannot be cleared per team; omit team_id."
         )
 
-    target_teams = resolve_clear_target_teams(snapshots, team_id)
+    if target == "objects":
+        if not any(team.is_default and team.can_clear_cache for team in snapshots):
+            raise StoragePermissionError(
+                "Only Default-team editors/admins can clear the server-wide shared object cache."
+            )
+        target_teams = []
+    else:
+        target_teams = resolve_clear_target_teams(snapshots, team_id)
+
     active_datasets_dir = (datasets_dir or get_datasets_dir()).resolve()
     active_cache_dir = (cache_dir or get_cache_dir()).resolve()
     sprites_root = active_cache_dir / "sprites"
@@ -222,8 +233,9 @@ def clear_preview_cache(
 
     clear_sprites = target in ("all", "sprites")
     clear_telemetry = target in ("all", "telemetry")
-    # Never wipe the process-wide shared objects/ cache during a single-team clear request.
-    clear_objects = target == "objects" or (target == "all" and not scoped_to_team)
+    # Shared S3 objects/ cache is cleared only when explicitly requested via target="objects"
+    # so routine team or personal "all" preview clears never disrupt other teams.
+    clear_objects = target == "objects"
 
     sprite_deleted_bytes = 0
     sprite_deleted_files = 0

@@ -560,6 +560,9 @@ export interface AuthConfig {
   dev_mode_enabled: boolean;
   registration_enabled: boolean;
   invite_links_enabled?: boolean;
+  storage_backend?: "local" | "s3";
+  supports_local_scan?: boolean;
+  supports_local_link?: boolean;
   password_min_length: number;
   password_max_length: number;
   username_min_length: number;
@@ -663,7 +666,7 @@ export interface DeleteTeamResponse {
   deleted_team_id: string;
 }
 
-export type CacheClearTarget = "all" | "sprites" | "telemetry";
+export type CacheClearTarget = "all" | "sprites" | "telemetry" | "objects";
 
 export interface StorageVolumeUsage {
   total_bytes: number;
@@ -707,6 +710,7 @@ export interface StorageSummaryResponse {
   telemetry_cache_files: number;
   object_cache_bytes?: number;
   object_cache_files?: number;
+  can_clear_object_cache?: boolean;
   total_cache_bytes: number;
   clearable_sprite_cache_bytes: number;
   clearable_sprite_cache_files: number;
@@ -733,6 +737,8 @@ export interface ClearPreviewCacheResponse {
   sprite_deleted_files: number;
   telemetry_deleted_bytes: number;
   telemetry_deleted_files: number;
+  objects_deleted_bytes?: number;
+  objects_deleted_files?: number;
   summary: StorageSummaryResponse;
 }
 

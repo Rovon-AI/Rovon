@@ -311,18 +311,23 @@ class LiveS3ProviderIntegrationTests(PostgreSQLTransactionTestCase):
         )
         self.assertEqual(st_link, 400)
 
-        # 2. Local copy import uploads dataset into live S3 bucket.
+        # 2. Local copy import uploads dataset into live S3 bucket (requires explicit allowlist in S3 mode).
         ds_name = f"live_ds_{uuid.uuid4().hex[:8]}"
-        st_imp, _, body_imp = self.request(
-            "POST",
-            "/api/datasets/import-local",
-            json_body={
-                "source_path": str(src_dir),
-                "mode": "copy",
-                "dataset_name": ds_name,
-                "team_id": str(team1_id),
-            },
-        )
+        with patch.dict(
+            os.environ,
+            {"ROVON_LOCAL_IMPORT_ALLOWED_ROOTS": str(self._tmp_root)},
+            clear=False,
+        ):
+            st_imp, _, body_imp = self.request(
+                "POST",
+                "/api/datasets/import-local",
+                json_body={
+                    "source_path": str(src_dir),
+                    "mode": "copy",
+                    "dataset_name": ds_name,
+                    "team_id": str(team1_id),
+                },
+            )
         self.assertEqual(st_imp, 200, body_imp.decode("utf-8", errors="replace"))
         imp_payload = json.loads(body_imp)
         dataset_id = str(imp_payload["dataset_id"])
@@ -505,6 +510,12 @@ class LiveS3ProviderIntegrationTests(PostgreSQLTransactionTestCase):
         self.assertGreater(summary["export_artifact_bytes"], 0)
         self.assertGreater(summary["object_cache_bytes"], 0)
 
+        # Non-default user cannot wipe server-wide shared object cache; Default team owner can.
+        st_clr_denied, _, _ = self.request(
+            "POST", "/api/storage/cache/clear", json_body={"target": "objects"}
+        )
+        self.assertEqual(st_clr_denied, 403)
+        self.assign_default_team_owner()
         st_clr, _, body_clr = self.request(
             "POST", "/api/storage/cache/clear", json_body={"target": "objects"}
         )

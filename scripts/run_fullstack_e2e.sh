@@ -51,7 +51,7 @@ echo "[fullstack-e2e] Starting single-process FastAPI server (API + static SPA) 
   exec env \
     DATABASE_URL="${DATABASE_URL}" \
     ROVON_DATASETS_DIR="${DATASETS_DIR}" \
-    ROVON_LOCAL_IMPORT_ROOTS="${STAGING_DIR}" \
+    ROVON_LOCAL_IMPORT_ALLOWED_ROOTS="${STAGING_DIR}" \
     ROVON_FRONTEND_DIST_DIR="${ROOT_DIR}/frontend/dist" \
     ROVON_DEV_AUTH_MODE="false" \
     ROVON_COOKIE_SECURE="false" \

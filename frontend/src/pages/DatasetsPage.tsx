@@ -27,7 +27,8 @@ export default function DatasetsPage() {
   const navigate = useNavigate();
   const { messages } = useLocale();
   const { settings } = useRovonSettings();
-  const { authSession, selectedTeamId, activeTeam, refreshTeams } = useAppSession();
+  const { authSession, authConfig, selectedTeamId, activeTeam, refreshTeams } = useAppSession();
+  const supportsLocalScan = authConfig.supports_local_scan !== false;
 
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
   const [presenceByDataset, setPresenceByDataset] = useState<Record<string, PresenceParticipant[]>>({});
@@ -234,7 +235,7 @@ export default function DatasetsPage() {
             />
           </div>
 
-          {canImport && (
+          {canImport && supportsLocalScan && (
             <Button
               type="button"
               variant="outline"

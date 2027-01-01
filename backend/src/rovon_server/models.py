@@ -764,6 +764,9 @@ class AuthConfigResponse(BaseModel):
     dev_mode_enabled: bool
     registration_enabled: bool
     invite_links_enabled: bool = True
+    storage_backend: Literal["local", "s3"] = "local"
+    supports_local_scan: bool = True
+    supports_local_link: bool = True
     password_min_length: int = PASSWORD_MIN_LENGTH
     password_max_length: int = PASSWORD_MAX_LENGTH
     username_min_length: int = USERNAME_MIN_LENGTH
@@ -1284,6 +1287,7 @@ class StorageSummaryResponse(BaseModel):
     telemetry_cache_files: int = Field(ge=0)
     object_cache_bytes: int = Field(default=0, ge=0)
     object_cache_files: int = Field(default=0, ge=0)
+    can_clear_object_cache: bool = False
     total_cache_bytes: int = Field(ge=0)
     clearable_sprite_cache_bytes: int = Field(ge=0)
     clearable_sprite_cache_files: int = Field(ge=0)

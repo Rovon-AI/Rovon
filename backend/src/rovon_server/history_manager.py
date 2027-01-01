@@ -19,6 +19,8 @@ from .editor_common import (
     EditConflictError,
     EditNotFoundError,
     EditValidationError,
+    _acquire_actor_history_lock,
+    _acquire_dataset_edit_lock,
     _normalize_clips,
     _normalize_serialized_row,
     _resolve_editor_user_id,
@@ -29,14 +31,7 @@ from .editor_common import (
 )
 from .models import EditHistoryState, EditMutationResult
 from .realtime import emit_dataset_event_in_tx
-from .subtasks import normalize_subtasks_unchecked
-
-
-def _acquire_actor_history_lock(db: Session, dataset_id: str, actor_id: str) -> None:
-    """Serialize history mutations for the same ``(dataset_id, actor_id)`` pair only."""
-    db.execute(
-        select(func.pg_advisory_xact_lock(func.hashtext(dataset_id), func.hashtext(actor_id)))
-    )
+from .subtasks import normalize_subtasks, normalize_subtasks_unchecked
 
 
 def _build_actor_history_state(db: Session, dataset_id: str, actor_id: str) -> EditHistoryState:
@@ -239,16 +234,26 @@ def _apply_row_diff(
                 )
             auto_merged = True
         elif single_field == "subtasks":
-            if normalize_subtasks_unchecked(current_serialized.get("subtasks")) != normalize_subtasks_unchecked(expected.get("subtasks")):
+            if (
+                normalize_subtasks_unchecked(current_serialized.get("subtasks"))
+                != normalize_subtasks_unchecked(expected.get("subtasks"))
+                or _normalize_clips(current_serialized["clips"])
+                != _normalize_clips(expected["clips"])
+            ):
                 raise EditConflictError(
-                    f"Cannot {action_verb}: subtasks were modified by another edit.",
+                    f"Cannot {action_verb}: subtasks or clips were modified by another edit.",
                     reason="history_conflict",
                 )
             auto_merged = True
         else:
-            if _normalize_clips(current_serialized["clips"]) != _normalize_clips(expected["clips"]):
+            if (
+                _normalize_clips(current_serialized["clips"])
+                != _normalize_clips(expected["clips"])
+                or normalize_subtasks_unchecked(current_serialized.get("subtasks"))
+                != normalize_subtasks_unchecked(expected.get("subtasks"))
+            ):
                 raise EditConflictError(
-                    f"Cannot {action_verb}: episode clips were modified by another edit.",
+                    f"Cannot {action_verb}: episode clips or subtasks were modified by another edit.",
                     reason="history_conflict",
                 )
             auto_merged = True
@@ -259,18 +264,31 @@ def _apply_row_diff(
             current.task_updated_version = int(current.version)
             changed_fields = ["task"]
         elif single_field == "subtasks":
-            subtasks_copy = deepcopy(normalize_subtasks_unchecked(target.get("subtasks")))
+            raw_target_subtasks = normalize_subtasks_unchecked(target.get("subtasks"))
+            try:
+                subtasks_copy = deepcopy(
+                    normalize_subtasks(raw_target_subtasks, int(current.frame_count))
+                )
+            except ValueError as exc:
+                raise EditConflictError(
+                    f"Cannot {action_verb}: subtasks no longer fit episode frame bounds.",
+                    reason="history_conflict",
+                ) from exc
             current.subtasks = subtasks_copy
             current.version = int(current.version) + 1
             current.subtasks_updated_version = int(current.version)
             changed_fields = ["subtasks"]
         else:
             clips_copy = deepcopy(target["clips"])
+            next_subtasks = deepcopy(normalize_subtasks_unchecked(target.get("subtasks")))
+            subtasks_changed = next_subtasks != normalize_subtasks_unchecked(current.subtasks)
             current.clips = clips_copy
             current.frame_count = compute_total_frames(clips_copy)
-            current.subtasks = deepcopy(normalize_subtasks_unchecked(target.get("subtasks")))
+            current.subtasks = next_subtasks
             current.version = int(current.version) + 1
             current.clips_updated_version = int(current.version)
+            if subtasks_changed:
+                current.subtasks_updated_version = int(current.version)
             changed_fields = ["clips"]
 
         current.updated_by = editor_user_id
@@ -431,6 +449,7 @@ def _step_history(
         if db.get(Dataset, dataset_id) is None:
             raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
 
+        _acquire_dataset_edit_lock(db, dataset_id)
         _acquire_actor_history_lock(db, dataset_id, actor)
 
         if direction < 0:
@@ -485,7 +504,10 @@ def _step_history(
             verb = "Redo"
 
         db.flush()
-        requires_window_sync = op.op_type in ("split", "merge", "unmerge")
+        requires_window_sync = (
+            op.op_type in ("split", "merge", "unmerge", "reset_episodes")
+            or len(op.before_rows) != len(op.after_rows)
+        )
         emit_dataset_event_in_tx(
             db,
             dataset_id=dataset_id,
@@ -586,6 +608,7 @@ def skip_history_conflict(
         if db.get(Dataset, dataset_id) is None:
             raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
 
+        _acquire_dataset_edit_lock(db, dataset_id)
         _acquire_actor_history_lock(db, dataset_id, actor)
         if direction == "undo":
             op = db.scalar(

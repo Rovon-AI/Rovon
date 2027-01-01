@@ -10,13 +10,9 @@ import {
   ApiError,
   jsonRequestInit,
   notifyUnauthorized,
-  parseErrorMessage,
   requestJson,
 } from "./client";
 
-// Why delay object URL revocation: browsers initiate Blob downloads asynchronously after link.click();
-// revoking immediately on the same tick can cancel downloads before the stream starts.
-const OBJECT_URL_REVOKE_DELAY_MS = 60_000;
 const EXPORT_JOB_POLL_INTERVAL_MS = 500;
 const PROGRESS_PERCENT_MAX = 100;
 const UPLOAD_PROGRESS_THROTTLE_MS = 100;
@@ -167,32 +163,6 @@ export async function importLocalDataset(
   });
 }
 
-function parseDownloadFilename(headerValue: string | null, fallback: string): string {
-  if (!headerValue) {
-    return fallback;
-  }
-  const utf8Match = headerValue.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
-  if (utf8Match?.[1]) {
-    try {
-      const decoded = decodeURIComponent(utf8Match[1].trim());
-      if (decoded.length > 0) {
-        return decoded;
-      }
-    } catch {
-      // Fall through to standard filename parsing when percent-encoding is malformed.
-    }
-  }
-  const quotedMatch = headerValue.match(/filename\s*=\s*"([^"]+)"/i);
-  if (quotedMatch?.[1]) {
-    return quotedMatch[1].trim() || fallback;
-  }
-  const plainMatch = headerValue.match(/filename\s*=\s*([^;]+)/i);
-  if (plainMatch?.[1]) {
-    return plainMatch[1].trim() || fallback;
-  }
-  return fallback;
-}
-
 export async function startExportJob(
   datasetId: string,
   episodesPerShard?: number,
@@ -254,38 +224,28 @@ export async function downloadExportJobZip(
   downloadUrl: string,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
   const normalizedPath = downloadUrl.startsWith("/") ? downloadUrl : `/${downloadUrl}`;
   const targetUrl =
     downloadUrl.startsWith("http://") || downloadUrl.startsWith("https://")
       ? downloadUrl
       : `${API_BASE_URL}${normalizedPath}`;
-  const response = await fetch(targetUrl, {
-    method: "GET",
-    credentials: "include",
-    cache: "no-store",
-    signal,
-  });
-  if (!response.ok) {
-    if (response.status === 401) {
-      notifyUnauthorized();
-    }
-    throw new ApiError(await parseErrorMessage(response), response.status);
-  }
-
-  const fallbackFilename = `${datasetId}_exported.zip`;
-  const filename = parseDownloadFilename(
-    response.headers.get("content-disposition"),
-    fallbackFilename,
-  );
-  const blob = await response.blob();
-  const objectUrl = URL.createObjectURL(blob);
+  // Use native browser download navigation instead of credentialed fetch()+blob():
+  // - Avoids CORS failures when S3/R2/SeaweedFS/MinIO responds to 302 presigned redirects
+  //   (AWS S3 and Cloudflare R2 do not emit Access-Control-Allow-Credentials: true).
+  // - Streams multi-GB ZIP archives straight to disk without exhausting browser RAM.
+  // Leave link.download unset so the server's Content-Disposition (local/proxy) and
+  // S3 ResponseContentDisposition (presigned 302) determine the downloaded filename.
+  void datasetId;
   const link = document.createElement("a");
-  link.href = objectUrl;
-  link.download = filename;
+  link.href = targetUrl;
+  link.rel = "noopener";
+  link.style.display = "none";
   document.body.appendChild(link);
   link.click();
   link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), OBJECT_URL_REVOKE_DELAY_MS);
 }
 
 export async function exportDatasetZip(

@@ -407,9 +407,9 @@ function CameraVideoTileInner({
         }`}
       >
         {/* Why preload="metadata": avoids competing multi-camera full-shard downloads at startup so LCP renders first. */}
+        {/* Why no crossOrigin on <video>: video frames are never read into <canvas>, and credentialed CORS breaks S3/R2 presigned 302 playback when VITE_API_URL is split-origin. */}
         <video
           ref={videoRef}
-          crossOrigin={API_BASE_URL ? "use-credentials" : undefined}
           preload="metadata"
           playsInline
           muted

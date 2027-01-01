@@ -57,6 +57,14 @@ export function getClearTargetPreview(
         teamName: team?.team_name ?? null,
       };
     }
+    if (target === "objects") {
+      return {
+        bytes: 0,
+        files: 0,
+        teamCount: 0,
+        teamName: team.team_name,
+      };
+    }
     if (target === "sprites") {
       return {
         bytes: team.sprite_cache_bytes,
@@ -81,6 +89,14 @@ export function getClearTargetPreview(
     };
   }
 
+  if (target === "objects") {
+    return {
+      bytes: summary.object_cache_bytes ?? 0,
+      files: summary.object_cache_files ?? 0,
+      teamCount: 0,
+      teamName: null,
+    };
+  }
   if (target === "sprites") {
     return {
       bytes: summary.clearable_sprite_cache_bytes,

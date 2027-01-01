@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 _AFTER_COMMIT_KEY = "_rovon_after_commit_callbacks"
+_AFTER_ROLLBACK_KEY = "_rovon_after_rollback_callbacks"
 
 PostCommitCallback = Callable[[], object]
 
@@ -27,8 +28,15 @@ def defer_after_commit(session: Session, callback: PostCommitCallback) -> None:
     callbacks.append(callback)
 
 
+def defer_on_rollback(session: Session, callback: PostCommitCallback) -> None:
+    """Queue a compensating ``callback`` to run if ``session`` rolls back, discarding on commit."""
+    callbacks: list[PostCommitCallback] = session.info.setdefault(_AFTER_ROLLBACK_KEY, [])
+    callbacks.append(callback)
+
+
 @event.listens_for(Session, "after_commit")
 def _run_deferred_after_commit(session: Session) -> None:
+    session.info.pop(_AFTER_ROLLBACK_KEY, None)
     callbacks: list[PostCommitCallback] | None = session.info.pop(_AFTER_COMMIT_KEY, None)
     if not callbacks:
         return
@@ -42,3 +50,11 @@ def _run_deferred_after_commit(session: Session) -> None:
 @event.listens_for(Session, "after_rollback")
 def _discard_deferred_after_rollback(session: Session) -> None:
     session.info.pop(_AFTER_COMMIT_KEY, None)
+    rb_callbacks: list[PostCommitCallback] | None = session.info.pop(_AFTER_ROLLBACK_KEY, None)
+    if not rb_callbacks:
+        return
+    for callback in reversed(rb_callbacks):
+        try:
+            callback()
+        except Exception:
+            logger.exception("Rollback compensating callback failed")

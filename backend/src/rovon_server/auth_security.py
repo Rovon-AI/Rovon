@@ -124,10 +124,16 @@ def get_session_ttl_hours(auth_mode: str) -> int:
 
 def get_auth_config() -> AuthConfigResponse:
     """Build the public auth configuration payload for the login UI."""
+    from .storage_backend import get_storage_backend
+
+    storage_backend = get_storage_backend()
     return AuthConfigResponse(
         dev_mode_enabled=is_dev_auth_mode_enabled(),
         registration_enabled=is_registration_enabled(),
         invite_links_enabled=is_invite_links_enabled(),
+        storage_backend=storage_backend.backend_name,
+        supports_local_scan=storage_backend.supports_local_scan,
+        supports_local_link=storage_backend.supports_local_link,
         password_min_length=PASSWORD_MIN_LENGTH,
         password_max_length=PASSWORD_MAX_LENGTH,
         username_min_length=USERNAME_MIN_LENGTH,
@@ -300,6 +306,20 @@ def clear_session_cookie(response: Response, request: Request) -> None:
     )
 
 
+def _request_scheme_and_hosts(request: Request) -> tuple[str, set[str]]:
+    scheme = (request.url.scheme or "http").lower()
+    host_header = request.headers.get("host", "").strip().lower()
+    request_hosts = {host_header} if host_header else set()
+    if is_trusted_proxy(request):
+        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        if forwarded_proto in ("http", "https"):
+            scheme = forwarded_proto
+        forwarded_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip().lower()
+        if forwarded_host:
+            request_hosts.add(forwarded_host)
+    return scheme, request_hosts
+
+
 def verify_same_origin_request(request: Request) -> None:
     """Defense-in-depth CSRF check for state-changing requests using cookies."""
     if request.method.upper() not in UNSAFE_HTTP_METHODS:
@@ -316,18 +336,27 @@ def verify_same_origin_request(request: Request) -> None:
             detail="Cross-site request blocked.",
         )
 
-    if origin_norm and sec_fetch_site != "same-origin":
-        if origin_norm in allowed_origins:
+    candidate_origin = origin_norm
+    if not candidate_origin and not sec_fetch_site:
+        # Fallback to Referer when both Origin and Sec-Fetch-Site are absent.
+        referer_raw = request.headers.get("referer", "").strip()
+        if referer_raw:
+            parsed_ref = urlparse(referer_raw)
+            if parsed_ref.scheme and parsed_ref.netloc:
+                candidate_origin = f"{parsed_ref.scheme}://{parsed_ref.netloc}"
+
+    if candidate_origin and sec_fetch_site != "same-origin":
+        if candidate_origin in allowed_origins:
             return
-        parsed = urlparse(origin_norm)
+        parsed = urlparse(candidate_origin)
+        origin_scheme = parsed.scheme.lower()
         origin_host = parsed.netloc.lower()
-        host_header = request.headers.get("host", "").strip().lower()
-        request_hosts = {host_header} if host_header else set()
-        if is_trusted_proxy(request):
-            forwarded_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip().lower()
-            if forwarded_host:
-                request_hosts.add(forwarded_host)
-        if not origin_host or origin_host not in request_hosts:
+        req_scheme, request_hosts = _request_scheme_and_hosts(request)
+        if (
+            not origin_host
+            or origin_host not in request_hosts
+            or (origin_scheme and origin_scheme != req_scheme)
+        ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Request origin is not allowed.",

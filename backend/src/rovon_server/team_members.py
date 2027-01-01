@@ -125,8 +125,6 @@ def create_team(db: Session, user: User, name: str) -> TeamSummary:
     db.add(member)
     db.flush()
     summary = build_team_summary(team, member, member_count=1, dataset_count=0)
-    # Commit before returning so immediate follow-up HTTP requests on the same keep-alive socket see the new team.
-    db.commit()
     return summary
 
 
@@ -209,18 +207,28 @@ def delete_team(db: Session, auth_ctx: AuthorizedTeamContext) -> str:
     if auth_ctx.team.is_personal or auth_ctx.team.is_default:
         raise TeamValidationError("System Personal and Default teams cannot be deleted.")
 
+    # Lock Team row to serialize against concurrent dataset imports/moves into this team.
+    locked_team = db.scalar(
+        select(Team)
+        .where(Team.id == auth_ctx.team.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_team is None:
+        raise TeamNotFoundError("Team not found.")
+
     dataset_count = db.scalar(
-        select(func.count()).select_from(Dataset).where(Dataset.team_id == auth_ctx.team.id)
+        select(func.count()).select_from(Dataset).where(Dataset.team_id == locked_team.id)
     )
     if dataset_count and int(dataset_count) > 0:
         raise TeamConflictError(
             "Cannot delete a team that still owns datasets. Move or delete its datasets first."
         )
 
-    deleted_id = str(auth_ctx.team.id)
-    db.delete(auth_ctx.team)
+    deleted_id = str(locked_team.id)
+    emit_access_change_in_tx(db, team_id=locked_team.id, reason="team_deleted")
+    db.delete(locked_team)
     db.flush()
-    db.commit()
     return deleted_id
 
 
