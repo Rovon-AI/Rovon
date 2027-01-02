@@ -26,6 +26,10 @@ import {
   importHdf5Files,
   importLocalDataset,
   importLocalHdf5Dataset,
+  importLocalMcapDataset,
+  importMcapFiles,
+  inspectLocalMcap,
+  inspectMcapSummary,
   startExportJob,
 } from "../importExport";
 
@@ -420,5 +424,161 @@ describe("importExport API client", () => {
     await expect(importLocalHdf5Dataset({ source_path: "/data/h5" })).resolves.toMatchObject({
       dataset_id: "loc-ds",
     });
+  });
+
+  it("supports MCAP summary inspect (full and partial tail slice), chunked session upload, and local import", async () => {
+    // 1. Small file (< 8 MiB) sends full file without head_magic
+    let capturedForm: FormData | null = null;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/datasets/import-mcap/inspect-summary")) {
+        capturedForm = init?.body as FormData;
+        return new Response(
+          JSON.stringify({
+            filename: "ep0.mcap",
+            has_summary: true,
+            duration_s: 2.0,
+            message_count: 60,
+            topics: [
+              {
+                topic: "/cam/image_raw",
+                schema_name: "sensor_msgs/msg/Image",
+                message_encoding: "cdr",
+                message_count: 60,
+                category: "camera",
+                supported_fields: [],
+                estimated_hz: 30,
+                duration_s: 2.0,
+                warning: null,
+              },
+            ],
+            suggested_mapping: {
+              fps: 30,
+              camera_topics: ["/cam/image_raw"],
+              state_topic: null,
+              state_field: null,
+              action_mode: "none",
+              action_topic: null,
+              action_field: null,
+            },
+            warnings: [],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const smallFile = new File([new Uint8Array(128)], "ep0.mcap");
+    const smallRes = await inspectMcapSummary(smallFile);
+    expect(smallRes.has_summary).toBe(true);
+    expect(capturedForm!.get("total_size")).toBe("128");
+    expect(capturedForm!.get("head_magic")).toBeNull();
+
+    // 2. Large file (> 8 MiB) sends tail slice + head_magic
+    const largeFile = new File([new Uint8Array(8 * 1024 * 1024 + 64)], "big.mcap");
+    await inspectMcapSummary(largeFile);
+    expect(capturedForm!.get("total_size")).toBe(String(largeFile.size));
+    expect(capturedForm!.get("head_magic")).not.toBeNull();
+    expect((capturedForm!.get("tail_file") as Blob).size).toBe(8 * 1024 * 1024);
+
+    // 3. inspectLocalMcap sends source_path and team_id
+    const localSpy = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ filename: "ep0.mcap", has_summary: true, topics: [], warnings: [] }),
+        { status: 200 },
+      ),
+    );
+    globalThis.fetch = localSpy as unknown as typeof fetch;
+    await inspectLocalMcap("/data/ros/ep0.mcap", "team-1");
+    expect(JSON.parse(String((localSpy.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toEqual({
+      source_path: "/data/ros/ep0.mcap",
+      team_id: "team-1",
+    });
+
+    // 4. importMcapFiles creates session -> uploads chunks -> commits -> polls
+    const calls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push(`${method} ${url.split("/api/")[1]}`);
+      if (url.endsWith("/api/datasets/import-mcap/sessions")) {
+        return new Response(
+          JSON.stringify({
+            session_id: "msess-1",
+            dataset_name: "mcap_ds",
+            file_count: 1,
+            chunk_size_bytes: 4,
+            max_upload_bytes: 1024,
+          }),
+          { status: 201 },
+        );
+      }
+      if (url.includes("/chunks/")) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.endsWith("/commit")) {
+        return new Response(
+          JSON.stringify({ job_id: "mjob-1", source_type: "mcap_files", status: "running", stage: "converting_episodes", progress_percent: 40 }),
+          { status: 202 },
+        );
+      }
+      if (url.endsWith("/datasets/import/jobs/mjob-1")) {
+        return new Response(
+          JSON.stringify({
+            job_id: "mjob-1",
+            source_type: "mcap_files",
+            status: "completed",
+            stage: "completed",
+            progress_percent: 100,
+            result: { dataset_id: "new-mcap", dataset_name: "mcap_ds", episodes_indexed: 1, total_frames: 10, robot_type: null, message: "ok" },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const mcapResult = await importMcapFiles(
+      [new File([new Uint8Array(6)], "ep0.mcap")],
+      {
+        datasetName: "mcap_ds",
+        teamId: "team-1",
+        mcapOptions: {
+          fps: 30,
+          cameras: [{ topic: "/cam/image_raw" }],
+          state_topic: null,
+          action_mode: "none",
+        },
+      },
+    );
+    expect(mcapResult.dataset_id).toBe("new-mcap");
+    expect(calls).toEqual([
+      "POST datasets/import-mcap/sessions",
+      "PUT datasets/import-mcap/sessions/msess-1/files/0/chunks/0",
+      "PUT datasets/import-mcap/sessions/msess-1/files/0/chunks/1",
+      "POST datasets/import-mcap/sessions/msess-1/commit",
+      "GET datasets/import/jobs/mjob-1",
+    ]);
+
+    // 5. importLocalMcapDataset polls local job
+    globalThis.fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          job_id: "mloc-1",
+          status: "completed",
+          stage: "completed",
+          progress_percent: 100,
+          result: { dataset_id: "mloc-ds", dataset_name: "mloc", episodes_indexed: 1, total_frames: 5, robot_type: null, message: "ok" },
+        }),
+        { status: 202 },
+      ),
+    ) as unknown as typeof fetch;
+    await expect(
+      importLocalMcapDataset({
+        source_path: "/data/mcap",
+        options: { cameras: [{ topic: "/cam/image_raw" }], action_mode: "none" },
+      }),
+    ).resolves.toMatchObject({ dataset_id: "mloc-ds" });
   });
 });

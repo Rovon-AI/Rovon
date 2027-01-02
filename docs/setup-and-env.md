@@ -179,7 +179,7 @@ Rovon keeps **LeRobot v3.0 (Parquet + MP4)** as its canonical internal format an
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `ROVON_MAX_EXPORT_BYTES` | `10737418240` (10 GiB) | Maximum allowed export output size across **all** formats (`lerobot_v3` and `hdf5`, JPEG or uncompressed). Set `0` to disable. Enforced both before job start (estimate + free disk check) and during writing. |
-| `ROVON_MAX_HDF5_UPLOAD_BYTES` | `2147483648` (2 GiB) | Maximum cumulative size for browser/direct HDF5 uploads. Set `0` to disable. For multi-GB datasets, use local path import (`POST /api/datasets/import-hdf5/local/jobs`). |
+| `ROVON_MAX_DIRECT_UPLOAD_BYTES` | `2147483648` (2 GiB) | Maximum cumulative size for browser/direct HDF5 and MCAP uploads (falls back to legacy `ROVON_MAX_HDF5_UPLOAD_BYTES` when unset). Set `0` to disable. For multi-GB datasets, use local path import (`POST /api/datasets/import-hdf5/local/jobs` or `POST /api/datasets/import-mcap/local/jobs`). |
 
 ### Canonical Mapping & Round-Trip Attributes
 
@@ -203,3 +203,20 @@ Rovon keeps **LeRobot v3.0 (Parquet + MP4)** as its canonical internal format an
 - **Lossy Re-Compression Caveat**: Because Rovon exports JPEG frames by decoding its internal MP4 video, export is **lossy**. Even `jpeg_quality=100` will **not** reproduce pre-import uncompressed pixels bit-for-bit and only inflates output size; the default `90` is recommended for normal workflows.
 - **Multi-Server Chunked Upload Note**: Browser HDF5 uploads send files sequentially in **32 MiB** chunks (`PUT /api/datasets/import-hdf5/sessions/{session_id}/files/{file_index}/chunks/{chunk_index}`) to stay under Nginx / Cloudflare request limits. In multi-App-server deployments using local staging disks, configure sticky sessions (or share `ROVON_DATASETS_DIR`) so all chunks for one session reach the same server.
 - **Security**: HDF5 `ExternalLink`, `SoftLink`, and external-storage datasets (`ds.external`) are rejected on import. Local HDF5 imports follow the exact same `ROVON_LOCAL_IMPORT_ALLOWED_ROOTS` and symlink-escape protections as LeRobot local imports.
+
+---
+
+## ROS 2 CDR MCAP Import Specification
+
+Rovon imports **ROS 2 CDR `.mcap`** recordings (`1 .mcap = 1 episode`) into canonical **LeRobot v3.0 (Parquet + MP4)** using pure-Python `mcap` (MIT), `rosbags` (Apache-2.0, `Stores.ROS2_JAZZY`), `zstandard`, and `lz4` (no native ROS 2 runtime required).
+
+- **Import Paths**: Browser 32 MiB chunked upload (`MCAP` tab) with pre-upload backend tail-slice Summary inspection (and post-upload session inspection for unindexed recordings), and allowlisted local server path import (`ROVON_LOCAL_IMPORT_ALLOWED_ROOTS`). ZIP auto-detection is intentionally excluded so users confirm topic mappings first.
+- **Supported ROS 2 CDR Schemas (v1)**:
+  - Color cameras: `sensor_msgs/msg/Image` (`rgb8`, `bgr8`, `rgba8`, `bgra8`, `mono8`; even width/height up to `4096`), `sensor_msgs/msg/CompressedImage` (JPEG/PNG; rejects `compressedDepth`).
+  - Numeric vectors (single-topic binding for v1): `sensor_msgs/msg/JointState` (`position` / `velocity` / `effort`, plus optional `observation.velocity` and `observation.effort`), `std_msgs/msg/Float32MultiArray`, `Float64MultiArray`, `Int32MultiArray`, `geometry_msgs/msg/Twist` / `TwistStamped`, `Pose` / `PoseStamped`, and `trajectory_msgs/msg/JointTrajectoryPoint`.
+  - Unselected depth (`16UC1`/`32FC1`/`mono16`), PointCloud2, `/tf`, and custom `.msg`/`.idl` topics are skipped; explicitly binding an unsupported topic fails with `400`.
+- **Timeline & `action_mode`**:
+  - Two-pass streaming scan with `log_time_order=True` (handles non-monotonic storage).
+  - Resamples over the intersection window `[max(first_log_time), min(last_log_time)]` on an integer-nanosecond fixed-FPS grid using strict **Zero-Order Hold (ZOH)** (no linear interpolation, preventing angle/quaternion wrap artifacts).
+  - Emits warnings in `ImportDatasetResult.warnings` when any mapped topic exhibits a gap `>= max(1.0s, 10 / fps)`.
+  - `action_mode`: `"topic"` (explicit action topic), `"none"` (`observation.state`-only; compatible with TelemetryGraph, TLB1 blocks, LeRobot v3.0 export, and HDF5 export), or `"shift_state"` (`action[t] = observation.state[t + 1]`, last frame clamped).

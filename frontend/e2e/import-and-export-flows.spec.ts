@@ -297,3 +297,165 @@ test("supports HDF5 natural-sorted episode preview, chunked upload, and HDF5 exp
   await exportDialog.getByRole("button", { name: /Uncompressed uint8|非圧縮 uint8/ }).click();
   await expect(exportDialog.getByRole("status")).toContainText("3.00 GiB");
 });
+
+test("imports ROS 2 CDR MCAP files via summary inspect, mapping panel, and chunked upload", async ({
+  page,
+}) => {
+  await installMockRovonApi(page, { initialUser: "alice01" });
+
+  let capturedSessionBody: Record<string, unknown> | null = null;
+  let committedSession = false;
+
+  await page.route("**/api/datasets/import-mcap/inspect-summary", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        filename: "episode_0.mcap",
+        has_summary: true,
+        duration_s: 3.5,
+        message_count: 105,
+        topics: [
+          {
+            topic: "/cam/front/image_raw",
+            schema_name: "sensor_msgs/msg/Image",
+            message_encoding: "cdr",
+            message_count: 105,
+            category: "camera",
+            supported_fields: [],
+            estimated_hz: 30,
+            duration_s: 3.5,
+            warning: null,
+          },
+          {
+            topic: "/cam/depth/image_raw",
+            schema_name: "sensor_msgs/msg/Image",
+            message_encoding: "cdr",
+            message_count: 105,
+            category: "unsupported",
+            supported_fields: [],
+            estimated_hz: 30,
+            duration_s: 3.5,
+            warning: "Depth topic skipped.",
+          },
+          {
+            topic: "/follower/joint_states",
+            schema_name: "sensor_msgs/msg/JointState",
+            message_encoding: "cdr",
+            message_count: 105,
+            category: "vector",
+            supported_fields: ["position", "velocity", "effort"],
+            estimated_hz: 30,
+            duration_s: 3.5,
+            warning: null,
+          },
+        ],
+        suggested_mapping: {
+          fps: 30,
+          camera_topics: ["/cam/front/image_raw"],
+          state_topic: "/follower/joint_states",
+          state_field: "position",
+          action_mode: "none",
+          action_topic: null,
+          action_field: null,
+        },
+        warnings: [],
+      }),
+    });
+  });
+
+  await page.route("**/api/datasets/import-mcap/sessions", async (route) => {
+    capturedSessionBody = route.request().postDataJSON() as Record<string, unknown>;
+    await route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({
+        session_id: "mcap-e2e-sess",
+        dataset_name: "ros2_demo",
+        file_count: 2,
+        chunk_size_bytes: 32 * 1024 * 1024,
+        max_upload_bytes: 2 * 1024 * 1024 * 1024,
+      }),
+    });
+  });
+
+  await page.route("**/api/datasets/import-mcap/sessions/**", async (route) => {
+    const url = route.request().url();
+    if (url.endsWith("/commit")) {
+      committedSession = true;
+      await route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify({
+          job_id: "mcap-e2e-job",
+          source_type: "mcap_files",
+          dataset_name: "ros2_demo",
+          team_id: "team-personal",
+          status: "completed",
+          stage: "completed",
+          progress_percent: 100,
+          processed_episodes: 2,
+          total_episodes: 2,
+          result: {
+            dataset_id: "ros2_demo",
+            dataset_name: "ros2_demo",
+            team_id: "team-personal",
+            episodes_indexed: 2,
+            total_frames: 60,
+            robot_type: "ros2_arm",
+            message: "Imported",
+          },
+          error: null,
+          created_at: "2027-01-02T00:00:00Z",
+          updated_at: "2027-01-02T00:00:01Z",
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true }),
+    });
+  });
+
+  await page.goto("/datasets");
+  await page.getByRole("button", { name: /^(Import|インポート)$/ }).click();
+  await page.getByRole("tab", { name: "MCAP" }).click();
+
+  const fileInput = page.locator('[role="dialog"] input[type="file"][accept=".mcap"]');
+  await fileInput.setInputFiles([
+    { name: "episode_10.mcap", mimeType: "application/octet-stream", buffer: Buffer.from("10") },
+    { name: "episode_2.mcap", mimeType: "application/octet-stream", buffer: Buffer.from("2") },
+  ]);
+
+  // Verify natural numeric sort order and auto-inspected mapping panel
+  const items = page.locator('[role="dialog"] ul li');
+  await expect(items).toHaveCount(2);
+  await expect(items.nth(0)).toContainText("episode_2.mcap");
+  await expect(items.nth(1)).toContainText("episode_10.mcap");
+  await expect(page.getByText("/cam/front/image_raw")).toBeVisible();
+  await expect(page.getByText("/cam/depth/image_raw")).toBeVisible();
+
+  // Expand collapsible Advanced options and fill robot_type
+  await expect(page.locator("#rovon-mcap-robot-type")).toHaveCount(0);
+  await page.getByRole("button", { name: /Advanced options|詳細オプション/ }).click();
+  await page.locator("#rovon-mcap-robot-type").fill("ros2_arm");
+
+  // Switch action_mode to shift_state and submit
+  await page.getByRole("button", { name: /Shift next state|次フレームの state を使用/ }).click();
+  await page.locator("#rovon-import-mcap-name").fill("ros2_demo");
+  await page.locator('[role="dialog"] form button[type="submit"]').click();
+
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page).toHaveURL(/\/datasets\/ros2_demo$/);
+  expect(committedSession).toBe(true);
+  expect(capturedSessionBody).toMatchObject({
+    dataset_name: "ros2_demo",
+    options: {
+      fps: 30,
+      action_mode: "shift_state",
+      robot_type: "ros2_arm",
+    },
+  });
+});

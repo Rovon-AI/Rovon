@@ -16,10 +16,11 @@ from .database import dispose_engine, init_db, load_env
 from .dataset_import_jobs import dataset_import_job_manager
 from .export_jobs import export_job_manager
 from .hdf5_router import hdf5_router
-from .hdf5_upload_sessions import hdf5_upload_session_manager
+from .hdf5_upload_sessions import hdf5_upload_session_manager, mcap_upload_session_manager
 from .hf_import_jobs import hf_import_job_manager
 from .hf_router import hf_dataset_router, hf_user_router
 from .invite_router import invite_router
+from .mcap_router import mcap_router
 from .presence_router import presence_router
 from .realtime import dataset_event_hub
 from .routers import router
@@ -98,6 +99,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     finally:
         dataset_event_hub.stop()
         hdf5_upload_session_manager.shutdown()
+        mcap_upload_session_manager.shutdown()
         dataset_import_job_manager.shutdown()
         hf_import_job_manager.shutdown()
         export_job_manager.shutdown()
@@ -148,6 +150,7 @@ def create_app() -> FastAPI:
     application.include_router(presence_router)
     application.include_router(hf_dataset_router)
     application.include_router(hdf5_router)
+    application.include_router(mcap_router)
     application.include_router(router)
 
     @application.middleware("http")

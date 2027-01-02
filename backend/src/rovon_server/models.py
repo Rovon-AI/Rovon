@@ -572,6 +572,7 @@ class ImportDatasetResult(BaseModel):
     total_frames: int
     robot_type: str | None = None
     message: str
+    warnings: list[str] = Field(default_factory=list)
 
 
 class ScanResult(BaseModel):
@@ -681,10 +682,10 @@ class Hdf5LocalImportJobRequest(BaseModel):
 
 
 class DatasetImportJobStatus(BaseModel):
-    """Progress and outcome of an asynchronous HDF5 dataset import job."""
+    """Progress and outcome of an asynchronous HDF5 or MCAP dataset import job."""
 
     job_id: str
-    source_type: Literal["hdf5_files", "hdf5_zip", "hdf5_local"]
+    source_type: Literal["hdf5_files", "hdf5_zip", "hdf5_local", "mcap_files", "mcap_local"]
     dataset_name: str
     team_id: str
     status: Literal["queued", "running", "completed", "failed", "cancelled"]
@@ -696,6 +697,107 @@ class DatasetImportJobStatus(BaseModel):
     error: str | None = None
     created_at: str
     updated_at: str
+
+
+McapActionMode = Literal["topic", "none", "shift_state"]
+
+
+class McapTopicSummary(BaseModel):
+    """Inspected topic entry from an MCAP Summary or message scan."""
+
+    topic: str
+    schema_name: str
+    message_encoding: str
+    message_count: int = 0
+    category: Literal["camera", "vector", "unsupported"]
+    supported_fields: list[str] = Field(default_factory=list)
+    estimated_hz: float | None = None
+    duration_s: float | None = None
+    warning: str | None = None
+
+
+class McapSuggestedMapping(BaseModel):
+    """Auto-suggested topic-to-LeRobot mapping derived from inspected MCAP topics."""
+
+    fps: float = Field(default=30.0, gt=0, le=1000.0)
+    camera_topics: list[str] = Field(default_factory=list)
+    state_topic: str | None = None
+    state_field: str | None = None
+    action_mode: McapActionMode = "none"
+    action_topic: str | None = None
+    action_field: str | None = None
+
+
+class McapInspectResponse(BaseModel):
+    """Inspection result for MCAP summary slice, uploaded session, or local path."""
+
+    filename: str
+    has_summary: bool
+    duration_s: float | None = None
+    message_count: int | None = None
+    topics: list[McapTopicSummary] = Field(default_factory=list)
+    suggested_mapping: McapSuggestedMapping | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
+class McapVectorTopicBindingModel(BaseModel):
+    """Explicit binding of one ROS 2 numeric vector topic (and field) to state/action."""
+
+    topic: str = Field(min_length=1, max_length=512)
+    field: str | None = Field(default=None, max_length=64)
+
+
+class McapCameraBindingModel(BaseModel):
+    """Explicit binding of one ROS 2 color image topic to a LeRobot camera key."""
+
+    topic: str = Field(min_length=1, max_length=512)
+    camera_name: str | None = Field(default=None, max_length=128)
+
+
+class McapImportOptionsModel(BaseModel):
+    """Topic mapping and conversion options for ROS 2 CDR MCAP imports."""
+
+    fps: float | None = Field(default=None, gt=0, le=1000.0)
+    cameras: list[McapCameraBindingModel] = Field(default_factory=list)
+    state_topic: McapVectorTopicBindingModel | None = None
+    action_mode: McapActionMode = "none"
+    action_topic: McapVectorTopicBindingModel | None = None
+    include_joint_velocity: StrictBool = False
+    include_joint_effort: StrictBool = False
+    robot_type: str | None = Field(default=None, max_length=128)
+    default_task: str | None = Field(default=None, max_length=500)
+    swap_bgr_rgb: StrictBool = False
+
+
+class McapUploadSessionCreateRequest(BaseModel):
+    """Request to create a staged chunked MCAP upload session."""
+
+    dataset_name: str | None = Field(default=None, max_length=128)
+    team_id: str | None = None
+    files: list[Hdf5UploadSessionFileSpec] = Field(min_length=1)
+    options: McapImportOptionsModel = Field(default_factory=McapImportOptionsModel)
+
+
+class McapUploadSessionCommitRequest(BaseModel):
+    """Optional override payload when committing a chunked MCAP upload session."""
+
+    options: McapImportOptionsModel | None = None
+
+
+class McapLocalInspectRequest(BaseModel):
+    """Request to inspect topics from a local MCAP file or dataset folder."""
+
+    source_path: str = Field(min_length=1)
+    team_id: str | None = None
+
+
+class McapLocalImportJobRequest(BaseModel):
+    """Request to start an async ROS 2 CDR MCAP import from a local folder or file."""
+
+    source_path: str = Field(min_length=1)
+    dataset_name: str | None = Field(default=None, max_length=128)
+    team_id: str | None = None
+    options: McapImportOptionsModel = Field(default_factory=McapImportOptionsModel)
 
 
 class HuggingFaceTokenStatusResponse(BaseModel):

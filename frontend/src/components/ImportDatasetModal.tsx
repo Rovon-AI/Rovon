@@ -4,12 +4,15 @@ import {
   FileBox,
   FolderOpen,
   Loader2,
+  Radio,
   Upload,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Hdf5SourceMode, ImportHdf5Tab } from "@/components/datasets/ImportHdf5Tab";
 import { ImportHuggingFaceTab } from "@/components/datasets/ImportHuggingFaceTab";
 import { ImportLocalTab } from "@/components/datasets/ImportLocalTab";
+import { ImportMcapTab, type McapSourceMode } from "@/components/datasets/ImportMcapTab";
+import type { McapTopicMappingState } from "@/components/datasets/McapTopicMappingPanel";
 import { ImportZipTab } from "@/components/datasets/ImportZipTab";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,7 +31,13 @@ import {
   importHdf5Files,
   importLocalDataset,
   importLocalHdf5Dataset,
+  importLocalMcapDataset,
+  importMcapFiles,
+  inspectLocalMcap,
+  inspectMcapSummary,
   isAbortError,
+  type StagedMcapSessionHandle,
+  stageMcapSessionFiles,
   type UploadTaskHandle,
 } from "@/lib/api";
 import { isValidHfRepoId, normalizeHfRepoId } from "@/lib/huggingface";
@@ -39,15 +48,75 @@ import type {
   HuggingFaceTokenStatus,
   ImportDatasetResult,
   ImportUploadProgress,
+  McapImportOptions,
+  McapInspectResponse,
 } from "@/types/rovon";
 
-type ImportTab = "zip" | "local" | "hf" | "hdf5";
+type ImportTab = "zip" | "local" | "hf" | "hdf5" | "mcap";
 
 const NATURAL_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+const INITIAL_MCAP_MAPPING: McapTopicMappingState = {
+  selectedCameras: [],
+  stateTopic: "",
+  stateField: "",
+  includeVelocity: false,
+  includeEffort: false,
+  actionMode: "none",
+  actionTopic: "",
+  actionField: "",
+  fpsInput: "30",
+  robotType: "",
+  defaultTask: "",
+  swapBgrRgb: false,
+};
 
 function isHdf5FileCandidate(file: File): boolean {
   const lower = file.name.toLowerCase();
   return lower.endsWith(".hdf5") || lower.endsWith(".h5");
+}
+
+function isMcapFileCandidate(file: File): boolean {
+  return file.name.toLowerCase().endsWith(".mcap");
+}
+
+function applyMcapSuggestion(info: McapInspectResponse, prev: McapTopicMappingState): McapTopicMappingState {
+  const sug = info.suggested_mapping;
+  if (!sug) return prev;
+  return {
+    ...prev,
+    selectedCameras: [...sug.camera_topics],
+    stateTopic: sug.state_topic ?? "",
+    stateField: sug.state_field ?? "",
+    actionMode: sug.action_mode,
+    actionTopic: sug.action_topic ?? "",
+    actionField: sug.action_field ?? "",
+    fpsInput: String(sug.fps),
+    includeVelocity: false,
+    includeEffort: false,
+  };
+}
+
+function buildMcapImportOptions(mapping: McapTopicMappingState): McapImportOptions {
+  const parsedFps = Number.parseFloat(mapping.fpsInput);
+  const fps = Number.isFinite(parsedFps) && parsedFps > 0 ? parsedFps : 30;
+  return {
+    fps,
+    cameras: mapping.selectedCameras.map((topic) => ({ topic })),
+    state_topic: mapping.stateTopic
+      ? { topic: mapping.stateTopic, field: mapping.stateField || undefined }
+      : null,
+    action_mode: mapping.actionMode,
+    action_topic:
+      mapping.actionMode === "topic" && mapping.actionTopic
+        ? { topic: mapping.actionTopic, field: mapping.actionField || undefined }
+        : null,
+    include_joint_velocity: mapping.includeVelocity,
+    include_joint_effort: mapping.includeEffort,
+    robot_type: mapping.robotType.trim() || undefined,
+    default_task: mapping.defaultTask.trim() || undefined,
+    swap_bgr_rgb: mapping.swapBgrRgb,
+  };
 }
 
 const PROGRESS_MAX_PERCENT = 100;
@@ -88,6 +157,8 @@ export function ImportDatasetModal({
   const localAbortRef = useRef<AbortController | null>(null);
   const hfAbortRef = useRef<AbortController | null>(null);
   const hdf5AbortRef = useRef<AbortController | null>(null);
+  const mcapAbortRef = useRef<AbortController | null>(null);
+  const mcapStagedRef = useRef<StagedMcapSessionHandle | null>(null);
 
   const [activeTab, setActiveTab] = useState<ImportTab>("zip");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -110,6 +181,16 @@ export function ImportDatasetModal({
   const [hdf5DefaultTask, setHdf5DefaultTask] = useState<string>("");
   const [hdf5SwapBgrRgb, setHdf5SwapBgrRgb] = useState<boolean>(false);
   const [hdf5JobStatus, setHdf5JobStatus] = useState<DatasetImportJobStatus | null>(null);
+
+  const [mcapSourceMode, setMcapSourceMode] = useState<McapSourceMode>("upload");
+  const [mcapFiles, setMcapFiles] = useState<File[]>([]);
+  const [mcapLocalPath, setMcapLocalPath] = useState<string>("");
+  const [mcapDatasetName, setMcapDatasetName] = useState<string>("");
+  const [mcapInspectInfo, setMcapInspectInfo] = useState<McapInspectResponse | null>(null);
+  const [mcapMapping, setMcapMapping] = useState<McapTopicMappingState>(INITIAL_MCAP_MAPPING);
+  const [mcapIsInspecting, setMcapIsInspecting] = useState<boolean>(false);
+  const [mcapHasStagedSession, setMcapHasStagedSession] = useState<boolean>(false);
+  const [mcapJobStatus, setMcapJobStatus] = useState<DatasetImportJobStatus | null>(null);
 
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [isImporting, setIsImporting] = useState<boolean>(false);
@@ -137,6 +218,16 @@ export function ImportDatasetModal({
       hdf5AbortRef.current = null;
       controller.abort();
     }
+    if (mcapAbortRef.current) {
+      const controller = mcapAbortRef.current;
+      mcapAbortRef.current = null;
+      controller.abort();
+    }
+    if (mcapStagedRef.current) {
+      const handle = mcapStagedRef.current;
+      mcapStagedRef.current = null;
+      void handle.abort();
+    }
   }, []);
 
   const resetForm = useCallback(() => {
@@ -160,6 +251,15 @@ export function ImportDatasetModal({
     setHdf5DefaultTask("");
     setHdf5SwapBgrRgb(false);
     setHdf5JobStatus(null);
+    setMcapSourceMode("upload");
+    setMcapFiles([]);
+    setMcapLocalPath("");
+    setMcapDatasetName("");
+    setMcapInspectInfo(null);
+    setMcapMapping(INITIAL_MCAP_MAPPING);
+    setMcapIsInspecting(false);
+    setMcapHasStagedSession(false);
+    setMcapJobStatus(null);
     setUploadProgress(INITIAL_PROGRESS);
     setErrorMessage("");
     setIsImporting(false);
@@ -217,6 +317,138 @@ export function ImportDatasetModal({
   const handleRemoveHdf5File = useCallback((index: number) => {
     setHdf5Files((prev) => prev.filter((_, i) => i !== index));
   }, []);
+
+  const discardStagedMcapSession = useCallback(() => {
+    if (mcapStagedRef.current) {
+      const handle = mcapStagedRef.current;
+      mcapStagedRef.current = null;
+      void handle.abort();
+    }
+    setMcapHasStagedSession(false);
+  }, []);
+
+  const runMcapSummaryInspect = useCallback(async (file: File) => {
+    const controller = new AbortController();
+    mcapAbortRef.current = controller;
+    setMcapIsInspecting(true);
+    setErrorMessage("");
+    try {
+      const info = await inspectMcapSummary(file, controller.signal);
+      setMcapInspectInfo(info);
+      setMcapMapping((prev) => applyMcapSuggestion(info, prev));
+    } catch (err) {
+      if (!isAbortError(err)) {
+        setErrorMessage(err instanceof Error ? err.message : m.mcapImportError);
+      }
+    } finally {
+      if (mcapAbortRef.current === controller) {
+        mcapAbortRef.current = null;
+      }
+      setMcapIsInspecting(false);
+    }
+  }, [m.mcapImportError]);
+
+  const handleAddMcapFiles = useCallback(
+    (incoming: FileList | File[]) => {
+      setErrorMessage("");
+      const list = Array.from(incoming);
+      const valid = list.filter(isMcapFileCandidate);
+      if (valid.length !== list.length) {
+        setErrorMessage(m.mcapInvalidExtError);
+      }
+      if (valid.length === 0) return;
+      discardStagedMcapSession();
+      const hadFiles = mcapFiles.length > 0;
+      const merged = [...mcapFiles, ...valid];
+      merged.sort((a, b) => NATURAL_COLLATOR.compare(a.name, b.name));
+      setMcapFiles(merged);
+      if (!hadFiles && merged[0]) {
+        void runMcapSummaryInspect(merged[0]);
+      }
+    },
+    [discardStagedMcapSession, m.mcapInvalidExtError, mcapFiles, runMcapSummaryInspect],
+  );
+
+  const handleMoveMcapFile = useCallback((index: number, direction: -1 | 1) => {
+    discardStagedMcapSession();
+    setMcapFiles((prev) => {
+      const target = index + direction;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  }, [discardStagedMcapSession]);
+
+  const handleRemoveMcapFile = useCallback((index: number) => {
+    discardStagedMcapSession();
+    setMcapFiles((prev) => {
+      const next = prev.filter((_, i) => i !== index);
+      if (next.length === 0) {
+        setMcapInspectInfo(null);
+        setMcapMapping(INITIAL_MCAP_MAPPING);
+      }
+      return next;
+    });
+  }, [discardStagedMcapSession]);
+
+  const handleInspectLocalMcap = useCallback(async () => {
+    const trimmed = mcapLocalPath.trim();
+    if (!trimmed) return;
+    const controller = new AbortController();
+    mcapAbortRef.current = controller;
+    setMcapIsInspecting(true);
+    setErrorMessage("");
+    try {
+      const info = await inspectLocalMcap(trimmed, teamId, controller.signal);
+      setMcapInspectInfo(info);
+      setMcapMapping((prev) => applyMcapSuggestion(info, prev));
+    } catch (err) {
+      if (!isAbortError(err)) {
+        setErrorMessage(err instanceof Error ? err.message : m.mcapImportError);
+      }
+    } finally {
+      if (mcapAbortRef.current === controller) {
+        mcapAbortRef.current = null;
+      }
+      setMcapIsInspecting(false);
+    }
+  }, [m.mcapImportError, mcapLocalPath, teamId]);
+
+  const handleUploadAndInspectMcap = useCallback(async () => {
+    if (mcapFiles.length === 0) return;
+    const controller = new AbortController();
+    mcapAbortRef.current = controller;
+    setMcapIsInspecting(true);
+    setErrorMessage("");
+    setUploadProgress(INITIAL_PROGRESS);
+    try {
+      discardStagedMcapSession();
+      const handle = await stageMcapSessionFiles(mcapFiles, {
+        datasetName: mcapDatasetName.trim() || undefined,
+        teamId,
+        mcapOptions: buildMcapImportOptions(mcapMapping),
+        signal: controller.signal,
+        onUploadProgress: setUploadProgress,
+      });
+      mcapStagedRef.current = handle;
+      setMcapHasStagedSession(true);
+      const info = await handle.inspect(controller.signal);
+      setMcapInspectInfo(info);
+      setMcapMapping((prev) => applyMcapSuggestion(info, prev));
+    } catch (err) {
+      if (!isAbortError(err)) {
+        setErrorMessage(err instanceof Error ? err.message : m.mcapImportError);
+      }
+    } finally {
+      if (mcapAbortRef.current === controller) {
+        mcapAbortRef.current = null;
+      }
+      setMcapIsInspecting(false);
+      setUploadProgress(INITIAL_PROGRESS);
+    }
+  }, [discardStagedMcapSession, m.mcapImportError, mcapDatasetName, mcapFiles, mcapMapping, teamId]);
 
   const handleCancelOrClose = useCallback(() => {
     // Why: Closing or cancelling mid-transfer aborts the active XHR/fetch cleanly and resets state.
@@ -418,6 +650,87 @@ export function ImportDatasetModal({
       return;
     }
 
+    if (activeTab === "mcap") {
+      if (mcapSourceMode === "upload" && mcapFiles.length === 0) {
+        setErrorMessage(m.mcapRequiredError);
+        return;
+      }
+      if (mcapSourceMode === "local" && !mcapLocalPath.trim()) {
+        setErrorMessage(m.mcapRequiredError);
+        return;
+      }
+      const mcapOptions = buildMcapImportOptions(mcapMapping);
+      if (mcapMapping.actionMode === "shift_state" && !mcapOptions.state_topic) {
+        setErrorMessage(m.mcapShiftStateRequiresStateError);
+        return;
+      }
+      if (
+        mcapInspectInfo?.topics.length &&
+        mcapOptions.cameras.length === 0 &&
+        !mcapOptions.state_topic &&
+        mcapOptions.action_mode !== "topic"
+      ) {
+        setErrorMessage(m.mcapTopicRequiredError);
+        return;
+      }
+
+      onImportStart?.();
+      const controller = new AbortController();
+      mcapAbortRef.current = controller;
+      setIsImporting(true);
+      setErrorMessage("");
+      setMcapJobStatus(null);
+      setUploadProgress(INITIAL_PROGRESS);
+      try {
+        let result: ImportDatasetResult;
+        if (mcapSourceMode === "upload") {
+          if (mcapStagedRef.current) {
+            const stagedHandle = mcapStagedRef.current;
+            mcapStagedRef.current = null;
+            result = await stagedHandle.commit(mcapOptions, {
+              signal: controller.signal,
+              onJobProgress: setMcapJobStatus,
+            });
+          } else {
+            result = await importMcapFiles(mcapFiles, {
+              datasetName: mcapDatasetName.trim() || undefined,
+              teamId,
+              mcapOptions,
+              signal: controller.signal,
+              onUploadProgress: setUploadProgress,
+              onJobProgress: setMcapJobStatus,
+            });
+          }
+        } else {
+          result = await importLocalMcapDataset(
+            {
+              source_path: mcapLocalPath.trim(),
+              dataset_name: mcapDatasetName.trim() || undefined,
+              team_id: teamId,
+              options: mcapOptions,
+            },
+            {
+              signal: controller.signal,
+              onJobProgress: setMcapJobStatus,
+            },
+          );
+        }
+        mcapAbortRef.current = null;
+        resetForm();
+        onOpenChange(false);
+        onImported(result);
+      } catch (err) {
+        mcapAbortRef.current = null;
+        if (!isAbortError(err)) {
+          setErrorMessage(err instanceof Error ? err.message : m.mcapImportError);
+          setIsImporting(false);
+          setMcapJobStatus(null);
+          setUploadProgress(INITIAL_PROGRESS);
+        }
+      }
+      return;
+    }
+
     if (activeTab === "hf") {
       const normalizedRepo = normalizeHfRepoId(hfRepoId);
       if (!isValidHfRepoId(normalizedRepo)) {
@@ -502,8 +815,12 @@ export function ImportDatasetModal({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="border border-slate-200 bg-white sm:max-w-lg dark:border-neutral-800 dark:bg-neutral-900">
-        <DialogHeader>
+      <DialogContent
+        className={`flex max-h-[90vh] flex-col overflow-hidden border border-slate-200 bg-white dark:border-neutral-800 dark:bg-neutral-900 ${
+          activeTab === "mcap" ? "sm:max-w-xl" : "sm:max-w-lg"
+        }`}
+      >
+        <DialogHeader className="shrink-0">
           <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-neutral-50">
             <span>{m.title}</span>
             {teamName && (
@@ -517,7 +834,8 @@ export function ImportDatasetModal({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-0.5 pb-4">
           <Tabs
             value={activeTab}
             onValueChange={(nextValue) => {
@@ -540,6 +858,9 @@ export function ImportDatasetModal({
               </TabsTrigger>
               <TabsTrigger value="hdf5" disabled={isImporting}>
                 {m.tabHdf5}
+              </TabsTrigger>
+              <TabsTrigger value="mcap" disabled={isImporting}>
+                {m.tabMcap}
               </TabsTrigger>
             </TabsList>
 
@@ -615,6 +936,43 @@ export function ImportDatasetModal({
                 onSwapBgrRgbChange={setHdf5SwapBgrRgb}
               />
             </TabsContent>
+
+            <TabsContent value="mcap">
+              <ImportMcapTab
+                isImporting={isImporting}
+                isInspecting={mcapIsInspecting}
+                sourceMode={mcapSourceMode}
+                selectedFiles={mcapFiles}
+                localPath={mcapLocalPath}
+                datasetName={mcapDatasetName}
+                inspectInfo={mcapInspectInfo}
+                mapping={mcapMapping}
+                hasStagedSession={mcapHasStagedSession}
+                uploadProgress={uploadProgress}
+                jobStatus={mcapJobStatus}
+                onSourceModeChange={(mode) => {
+                  discardStagedMcapSession();
+                  setMcapInspectInfo(null);
+                  setMcapMapping(INITIAL_MCAP_MAPPING);
+                  setMcapSourceMode(mode);
+                }}
+                onAddFiles={handleAddMcapFiles}
+                onMoveFile={handleMoveMcapFile}
+                onRemoveFile={handleRemoveMcapFile}
+                onLocalPathChange={(val) => {
+                  setMcapLocalPath(val);
+                  setMcapInspectInfo(null);
+                }}
+                onDatasetNameChange={setMcapDatasetName}
+                onInspectLocal={() => {
+                  void handleInspectLocalMcap();
+                }}
+                onUploadAndInspect={() => {
+                  void handleUploadAndInspectMcap();
+                }}
+                onMappingChange={(patch) => setMcapMapping((prev) => ({ ...prev, ...patch }))}
+              />
+            </TabsContent>
           </Tabs>
 
           {errorMessage && (
@@ -623,8 +981,9 @@ export function ImportDatasetModal({
               <span>{errorMessage}</span>
             </div>
           )}
+          </div>
 
-          <DialogFooter className="border-t border-slate-100 bg-slate-50 dark:border-neutral-800 dark:bg-neutral-950">
+          <DialogFooter className="shrink-0 border-t border-slate-100 bg-slate-50 dark:border-neutral-800 dark:bg-neutral-950">
             <Button
               type="button"
               variant="outline"
@@ -639,6 +998,7 @@ export function ImportDatasetModal({
               size="sm"
               disabled={
                 isImporting ||
+                mcapIsInspecting ||
                 (activeTab === "zip"
                   ? !selectedFile
                   : activeTab === "local"
@@ -647,7 +1007,11 @@ export function ImportDatasetModal({
                       ? hdf5SourceMode === "upload"
                         ? hdf5Files.length === 0
                         : !hdf5LocalPath.trim()
-                      : !hfRepoId.trim())
+                      : activeTab === "mcap"
+                        ? mcapSourceMode === "upload"
+                          ? mcapFiles.length === 0
+                          : !mcapLocalPath.trim()
+                        : !hfRepoId.trim())
               }
               className="bg-blue-600 text-xs text-white hover:bg-blue-700 dark:hover:bg-blue-500"
             >
@@ -670,6 +1034,11 @@ export function ImportDatasetModal({
                 <>
                   <FileBox className="h-3.5 w-3.5" />
                   <span>{m.submitHdf5Button}</span>
+                </>
+              ) : activeTab === "mcap" ? (
+                <>
+                  <Radio className="h-3.5 w-3.5" />
+                  <span>{m.submitMcapButton}</span>
                 </>
               ) : (
                 <>

@@ -225,6 +225,8 @@ class _StreamingHdf5MultipartState:
     charset: str
     target_dir: Path
     max_total_bytes: int
+    allowed_extensions: tuple[str, ...] = (".hdf5", ".h5")
+    format_label: str = "HDF5"
     partial_header_name: bytearray = field(default_factory=bytearray)
     partial_header_value: bytearray = field(default_factory=bytearray)
     header_bytes_seen: int = 0
@@ -284,9 +286,10 @@ class _StreamingHdf5MultipartState:
             raw_filename = _decode_bytes(options[b"filename"], self.charset).strip()
             safe_name = Path(raw_filename).name
             lower_name = safe_name.lower()
-            if not safe_name or not (lower_name.endswith(".hdf5") or lower_name.endswith(".h5")):
+            if not safe_name or not any(lower_name.endswith(ext) for ext in self.allowed_extensions):
+                exts = " or ".join(self.allowed_extensions)
                 raise ImportValidationError(
-                    f"Unsupported HDF5 upload filename '{safe_name}'. Expected .hdf5 or .h5."
+                    f"Unsupported {self.format_label} upload filename '{safe_name}'. Expected {exts}."
                 )
             idx = len(self.saved_files)
             dst_path = self.target_dir / f"{idx:06d}_{safe_name}"
@@ -339,8 +342,8 @@ class _StreamingHdf5MultipartState:
     def _check_size_limit(self, incoming_bytes: int) -> None:
         if self.max_total_bytes > 0 and (self.total_bytes_written + incoming_bytes) > self.max_total_bytes:
             raise ImportValidationError(
-                f"HDF5 upload exceeds maximum allowed size ({self.max_total_bytes} bytes). "
-                "Use chunked browser upload, local path import, or raise ROVON_MAX_HDF5_UPLOAD_BYTES."
+                f"{self.format_label} upload exceeds maximum allowed size ({self.max_total_bytes} bytes). "
+                "Use chunked browser upload, local path import, or raise ROVON_MAX_DIRECT_UPLOAD_BYTES."
             )
 
     async def flush_file_buffer(self, *, force: bool) -> None:
@@ -368,11 +371,46 @@ async def stream_multipart_hdf5_to_staging(
     max_total_bytes: int = 2 * 1024 * 1024 * 1024,
 ) -> tuple[list[Path], dict[str, str]]:
     """Stream one or more ``.hdf5``/``.h5`` multipart parts directly onto ``target_dir``."""
+    return await _stream_multipart_files_to_staging(
+        request,
+        target_dir,
+        max_total_bytes=max_total_bytes,
+        allowed_extensions=(".hdf5", ".h5"),
+        format_label="HDF5",
+    )
+
+
+async def stream_multipart_mcap_to_staging(
+    request: Request,
+    target_dir: Path,
+    *,
+    max_total_bytes: int = 2 * 1024 * 1024 * 1024,
+) -> tuple[list[Path], dict[str, str]]:
+    """Stream one or more ``.mcap`` multipart parts directly onto ``target_dir``."""
+    return await _stream_multipart_files_to_staging(
+        request,
+        target_dir,
+        max_total_bytes=max_total_bytes,
+        allowed_extensions=(".mcap",),
+        format_label="MCAP",
+    )
+
+
+async def _stream_multipart_files_to_staging(
+    request: Request,
+    target_dir: Path,
+    *,
+    max_total_bytes: int,
+    allowed_extensions: tuple[str, ...],
+    format_label: str,
+) -> tuple[list[Path], dict[str, str]]:
     boundary, charset = _parse_multipart_header(request.headers.get("content-type", ""))
     state = _StreamingHdf5MultipartState(
         charset=charset,
         target_dir=target_dir,
         max_total_bytes=max_total_bytes,
+        allowed_extensions=allowed_extensions,
+        format_label=format_label,
     )
     callbacks: dict[str, Any] = {
         "on_part_begin": state.on_part_begin,
@@ -403,5 +441,6 @@ async def stream_multipart_hdf5_to_staging(
         state.close_open_file()
 
     if not state.saved_files:
-        raise ImportValidationError("No .hdf5 or .h5 files were uploaded.")
+        exts = " or ".join(allowed_extensions)
+        raise ImportValidationError(f"No {exts} files were uploaded.")
     return state.saved_files, state.fields

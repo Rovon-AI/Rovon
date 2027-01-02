@@ -24,24 +24,42 @@ from .import_validation import (
     create_import_staging_dir,
     sanitize_dataset_name,
 )
+from .mcap_importer import McapImportOptions
+from .mcap_schema import MAX_MCAP_EPISODES, is_mcap_filename
 
 DEFAULT_HDF5_UPLOAD_CHUNK_BYTES = 32 * 1024 * 1024  # 32 MiB per PUT chunk
-DEFAULT_MAX_HDF5_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB total cumulative upload cap
+DEFAULT_MAX_DIRECT_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB total cumulative upload cap
+DEFAULT_MAX_HDF5_UPLOAD_BYTES = DEFAULT_MAX_DIRECT_UPLOAD_BYTES
 HDF5_UPLOAD_SESSION_TTL_SECONDS = 3600.0
 UPLOADS_SUBDIR_NAME = "uploads"
 MAX_UPLOAD_SESSION_FILES = MAX_HDF5_EPISODES
 
 
-def get_max_hdf5_upload_bytes() -> int:
-    """Return ``ROVON_MAX_HDF5_UPLOAD_BYTES`` (``0`` = unlimited, default ``2 GiB``)."""
-    raw = os.getenv("ROVON_MAX_HDF5_UPLOAD_BYTES", "").strip()
+def _parse_non_negative_env_bytes(name: str) -> int | None:
+    raw = os.getenv(name, "").strip()
     if not raw:
-        return DEFAULT_MAX_HDF5_UPLOAD_BYTES
+        return None
     try:
         parsed = int(raw)
     except ValueError:
-        return DEFAULT_MAX_HDF5_UPLOAD_BYTES
+        return None
     return max(0, parsed)
+
+
+def get_max_direct_upload_bytes() -> int:
+    """Return ``ROVON_MAX_DIRECT_UPLOAD_BYTES`` (fallback: ``ROVON_MAX_HDF5_UPLOAD_BYTES``, default ``2 GiB``)."""
+    direct = _parse_non_negative_env_bytes("ROVON_MAX_DIRECT_UPLOAD_BYTES")
+    if direct is not None:
+        return direct
+    legacy = _parse_non_negative_env_bytes("ROVON_MAX_HDF5_UPLOAD_BYTES")
+    if legacy is not None:
+        return legacy
+    return DEFAULT_MAX_DIRECT_UPLOAD_BYTES
+
+
+def get_max_hdf5_upload_bytes() -> int:
+    """Backward-compatible alias for ``get_max_direct_upload_bytes()``."""
+    return get_max_direct_upload_bytes()
 
 
 def _format_bytes_human(value: int) -> str:
@@ -97,9 +115,20 @@ class Hdf5UploadSessionManager:
     must be routed to the same server (sticky sessions) or share ``ROVON_DATASETS_DIR``.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        format_label: str = "HDF5",
+        extension_checker=is_hdf5_filename,
+        extension_hint: str = ".hdf5 or .h5",
+        max_files: int = MAX_UPLOAD_SESSION_FILES,
+    ) -> None:
         self._lock = threading.Lock()
         self._sessions: dict[str, _UploadSession] = {}
+        self._format_label = format_label
+        self._extension_checker = extension_checker
+        self._extension_hint = extension_hint
+        self._max_files = max_files
 
     def _purge_expired_locked(self) -> list[Path]:
         now = time.monotonic()
@@ -133,21 +162,21 @@ class Hdf5UploadSessionManager:
     ) -> dict[str, Any]:
         """Validate file manifest and allocate a staging directory for chunked HDF5 uploads."""
         if not files_manifest:
-            raise ImportValidationError("At least one .hdf5 or .h5 file is required.")
-        if len(files_manifest) > MAX_UPLOAD_SESSION_FILES:
+            raise ImportValidationError(f"At least one {self._extension_hint} file is required.")
+        if len(files_manifest) > self._max_files:
             raise ImportValidationError(
-                f"Too many HDF5 files ({len(files_manifest)}); maximum is {MAX_UPLOAD_SESSION_FILES}."
+                f"Too many {self._format_label} files ({len(files_manifest)}); maximum is {self._max_files}."
             )
 
-        max_upload_bytes = get_max_hdf5_upload_bytes()
+        max_upload_bytes = get_max_direct_upload_bytes()
         total_declared = 0
         cleaned_manifest: list[tuple[str, int]] = []
         for idx, item in enumerate(files_manifest):
             raw_name = str(item.get("filename") or "").strip()
             safe_name = Path(raw_name).name
-            if not safe_name or not is_hdf5_filename(safe_name):
+            if not safe_name or not self._extension_checker(safe_name):
                 raise ImportValidationError(
-                    f"File #{idx} ('{raw_name}') must have an .hdf5 or .h5 extension."
+                    f"File #{idx} ('{raw_name}') must have an {self._extension_hint} extension."
                 )
             raw_size = int(item.get("size_bytes", 0))
             if raw_size <= 0:
@@ -157,9 +186,9 @@ class Hdf5UploadSessionManager:
 
         if max_upload_bytes > 0 and total_declared > max_upload_bytes:
             raise UploadSessionSizeLimitError(
-                f"Selected HDF5 files total {_format_bytes_human(total_declared)}, exceeding the "
+                f"Selected {self._format_label} files total {_format_bytes_human(total_declared)}, exceeding the "
                 f"browser upload limit ({_format_bytes_human(max_upload_bytes)}). "
-                "Use local path import (import-local) for large datasets or raise ROVON_MAX_HDF5_UPLOAD_BYTES "
+                "Use local path import (import-local) for large datasets or raise ROVON_MAX_DIRECT_UPLOAD_BYTES "
                 "(set 0 for unlimited) on self-hosted instances."
             )
 
@@ -258,7 +287,7 @@ class Hdf5UploadSessionManager:
             if sess.max_upload_bytes > 0 and (sess.total_written_bytes + len(chunk_bytes)) > sess.max_upload_bytes:
                 raise UploadSessionSizeLimitError(
                     f"Upload exceeded maximum allowed size ({_format_bytes_human(sess.max_upload_bytes)}). "
-                    "Use local path import (import-local) for large datasets or raise ROVON_MAX_HDF5_UPLOAD_BYTES."
+                    "Use local path import (import-local) for large datasets or raise ROVON_MAX_DIRECT_UPLOAD_BYTES."
                 )
 
             # Enforce per-file cap (allow slight slack only if client sent declared_size accurately).
@@ -288,17 +317,35 @@ class Hdf5UploadSessionManager:
                 "total_written_bytes": sess.total_written_bytes,
             }
 
+    def get_first_staged_file(self, *, session_id: str, user_id: uuid.UUID) -> Path:
+        """Return the path of the first uploaded file in an uncommitted session for inspection."""
+        with self._lock:
+            sess = self._sessions.get(session_id)
+            if sess is None or sess.committed or sess.user_id != user_id:
+                raise UploadSessionNotFoundError(
+                    f"{self._format_label} upload session '{session_id}' not found."
+                )
+            first = sess.files[0]
+            if first.bytes_written != first.declared_size or not first.target_path.is_file():
+                raise ImportValidationError(
+                    f"File '{first.original_filename}' has not finished uploading yet."
+                )
+            return first.target_path
+
     def commit_session(
         self,
         *,
         session_id: str,
         user_id: uuid.UUID,
-    ) -> tuple[Path, list[Path], str, uuid.UUID, Hdf5ImportOptions]:
+        options_override: Any | None = None,
+    ) -> tuple[Path, list[Path], str, uuid.UUID, Any]:
         """Finalize upload session and hand ownership of ``staging_dir`` to the import job."""
         with self._lock:
             sess = self._sessions.get(session_id)
             if sess is None or sess.committed or sess.user_id != user_id:
-                raise UploadSessionNotFoundError(f"HDF5 upload session '{session_id}' not found.")
+                raise UploadSessionNotFoundError(
+                    f"{self._format_label} upload session '{session_id}' not found."
+                )
 
             incomplete = [
                 fstate.original_filename
@@ -313,7 +360,8 @@ class Hdf5UploadSessionManager:
             sess.committed = True
             self._sessions.pop(session_id, None)
             ordered_files = [fstate.target_path for fstate in sorted(sess.files, key=lambda f: f.file_index)]
-            return sess.staging_dir, ordered_files, sess.dataset_name, sess.team_id, sess.options
+            final_options = options_override if options_override is not None else sess.options
+            return sess.staging_dir, ordered_files, sess.dataset_name, sess.team_id, final_options
 
     def abort_session(self, *, session_id: str, user_id: uuid.UUID) -> bool:
         """Delete an uncommitted upload session and remove its staged files immediately."""
@@ -335,3 +383,11 @@ class Hdf5UploadSessionManager:
 
 
 hdf5_upload_session_manager = Hdf5UploadSessionManager()
+mcap_upload_session_manager = Hdf5UploadSessionManager(
+    format_label="MCAP",
+    extension_checker=is_mcap_filename,
+    extension_hint=".mcap",
+    max_files=MAX_MCAP_EPISODES,
+)
+# Type export convenience for callers configuring MCAP sessions.
+McapUploadOptions = McapImportOptions

@@ -272,6 +272,7 @@ export interface ImportDatasetResult {
   total_frames: number;
   robot_type: string | null;
   message: string;
+  warnings?: string[];
 }
 
 export type LocalImportMode = "link" | "copy";
@@ -533,7 +534,7 @@ export interface Hdf5LocalImportRequest extends Hdf5ImportOptions {
 
 export interface DatasetImportJobStatus {
   job_id: string;
-  source_type: "hdf5_files" | "hdf5_zip" | "hdf5_local";
+  source_type: "hdf5_files" | "hdf5_zip" | "hdf5_local" | "mcap_files" | "mcap_local";
   dataset_name: string;
   team_id: string;
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
@@ -545,6 +546,70 @@ export interface DatasetImportJobStatus {
   error: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export type McapActionMode = "topic" | "none" | "shift_state";
+
+export interface McapTopicSummary {
+  topic: string;
+  schema_name: string;
+  message_encoding: string;
+  message_count: number;
+  category: "camera" | "vector" | "unsupported";
+  supported_fields: string[];
+  estimated_hz: number | null;
+  duration_s: number | null;
+  warning: string | null;
+}
+
+export interface McapSuggestedMapping {
+  fps: number;
+  camera_topics: string[];
+  state_topic: string | null;
+  state_field: string | null;
+  action_mode: McapActionMode;
+  action_topic: string | null;
+  action_field: string | null;
+}
+
+export interface McapInspectResponse {
+  filename: string;
+  has_summary: boolean;
+  duration_s: number | null;
+  message_count: number | null;
+  topics: McapTopicSummary[];
+  suggested_mapping: McapSuggestedMapping | null;
+  warnings: string[];
+}
+
+export interface McapVectorTopicBinding {
+  topic: string;
+  field?: string | null;
+}
+
+export interface McapCameraBinding {
+  topic: string;
+  camera_name?: string | null;
+}
+
+export interface McapImportOptions {
+  fps?: number | null;
+  cameras: McapCameraBinding[];
+  state_topic?: McapVectorTopicBinding | null;
+  action_mode: McapActionMode;
+  action_topic?: McapVectorTopicBinding | null;
+  include_joint_velocity?: boolean;
+  include_joint_effort?: boolean;
+  robot_type?: string | null;
+  default_task?: string | null;
+  swap_bgr_rgb?: boolean;
+}
+
+export interface McapLocalImportRequest {
+  source_path: string;
+  dataset_name?: string;
+  team_id?: string;
+  options: McapImportOptions;
 }
 
 export interface HuggingFaceTokenStatus {

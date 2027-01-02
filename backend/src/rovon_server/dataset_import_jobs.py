@@ -40,6 +40,11 @@ from .importer import (
     index_staged_dataset_import,
     resolve_and_validate_local_import_source,
 )
+from .mcap_importer import (
+    McapImportOptions,
+    convert_mcap_to_v3,
+    discover_mcap_episode_files,
+)
 from .models import DatasetImportJobStatus, ImportDatasetResult
 from .realtime import dataset_event_hub, emit_job_cancel_in_tx
 from .scanner_metadata import load_task_lookup
@@ -225,7 +230,7 @@ class DatasetImportJobManager:
         team_id: uuid.UUID,
         created_by: uuid.UUID,
         episode_files: list[Path],
-        options: Hdf5ImportOptions,
+        options: Hdf5ImportOptions | McapImportOptions,
         staging_dir: Path,
         target_datasets_dir: Path,
         session: Session | None = None,
@@ -328,6 +333,81 @@ class DatasetImportJobManager:
         try:
             return self._enqueue_job(
                 source_type=source_type,
+                dataset_name=final_name,
+                team_id=team_id,
+                created_by=created_by,
+                episode_files=episode_files,
+                options=options,
+                staging_dir=staging_dir,
+                target_datasets_dir=target_datasets_dir,
+                session=session,
+            )
+        except BaseException:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            raise
+
+    def start_staged_mcap_job(
+        self,
+        *,
+        staging_dir: Path,
+        target_datasets_dir: Path,
+        episode_files: list[Path],
+        dataset_name: str,
+        team_id: uuid.UUID,
+        created_by: uuid.UUID,
+        options: McapImportOptions,
+        source_type: str = "mcap_files",
+        session: Session | None = None,
+    ) -> DatasetImportJobStatus:
+        """Queue async conversion for already-staged MCAP files."""
+        final_name = sanitize_dataset_name(dataset_name)
+        if not episode_files:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            raise ImportValidationError("No .mcap files found for import.")
+        try:
+            return self._enqueue_job(
+                source_type=source_type,
+                dataset_name=final_name,
+                team_id=team_id,
+                created_by=created_by,
+                episode_files=episode_files,
+                options=options,
+                staging_dir=staging_dir,
+                target_datasets_dir=target_datasets_dir,
+                session=session,
+            )
+        except BaseException:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            raise
+
+    def start_local_mcap_job(
+        self,
+        *,
+        source_path: str,
+        dataset_name: str | None,
+        team_id: uuid.UUID,
+        created_by: uuid.UUID,
+        options: McapImportOptions,
+        datasets_dir: Path | None = None,
+        session: Session | None = None,
+    ) -> DatasetImportJobStatus:
+        """Validate local path security upfront and queue async MCAP conversion."""
+        resolved_source, target_datasets_dir = resolve_and_validate_local_import_source(
+            source_path,
+            datasets_dir=datasets_dir,
+            allow_file=True,
+        )
+        episode_files = discover_mcap_episode_files(resolved_source)
+        fallback_name = (
+            resolved_source.stem if resolved_source.is_file() else resolved_source.name
+        )
+        final_name = sanitize_dataset_name(
+            dataset_name if dataset_name and dataset_name.strip() else fallback_name
+        )
+        _, staging_dir = create_import_staging_dir(target_datasets_dir)
+        try:
+            return self._enqueue_job(
+                source_type="mcap_local",
                 dataset_name=final_name,
                 team_id=team_id,
                 created_by=created_by,
@@ -457,7 +537,7 @@ class DatasetImportJobManager:
         team_id: uuid.UUID,
         created_by: uuid.UUID,
         episode_files: list[Path],
-        options: Hdf5ImportOptions,
+        options: Hdf5ImportOptions | McapImportOptions,
         staging_dir: Path,
         target_datasets_dir: Path,
         cancel_event: threading.Event,
@@ -490,13 +570,25 @@ class DatasetImportJobManager:
                 ):
                     cancel_event.set()
 
-            info, episode_rows, subtasks_by_ep = convert_hdf5_to_v3(
-                episode_files,
-                converted_root,
-                options,
-                cancel_event=cancel_event,
-                on_progress=_on_progress,
-            )
+            warnings: list[str] = []
+            if source_type in ("mcap_files", "mcap_local"):
+                assert isinstance(options, McapImportOptions)
+                info, episode_rows, subtasks_by_ep, warnings = convert_mcap_to_v3(
+                    episode_files,
+                    converted_root,
+                    options,
+                    progress_callback=_on_progress,
+                    cancel_event=cancel_event,
+                )
+            else:
+                assert isinstance(options, Hdf5ImportOptions)
+                info, episode_rows, subtasks_by_ep = convert_hdf5_to_v3(
+                    episode_files,
+                    converted_root,
+                    options,
+                    cancel_event=cancel_event,
+                    on_progress=_on_progress,
+                )
             check_cancelled(cancel_event)
 
             final_id = str(uuid.uuid4())
@@ -541,6 +633,8 @@ class DatasetImportJobManager:
                 team_id=team_id,
                 created_by=created_by,
             )
+            if warnings:
+                result = result.model_copy(update={"warnings": warnings})
             indexed_ok = True
             self._update_db_state(
                 job_id,
@@ -572,14 +666,15 @@ class DatasetImportJobManager:
                 finished=True,
             )
         except Exception as exc:
-            logger.exception("HDF5 import job %s (%s) failed.", job_id, source_type)
+            label = "MCAP" if source_type.startswith("mcap_") else "HDF5"
+            logger.exception("%s import job %s (%s) failed.", label, job_id, source_type)
             if not indexed_ok:
                 self._cleanup_uncommitted(uploaded_s3_key, promoted_dest)
             self._update_db_state(
                 job_id,
                 status="failed",
                 stage="failed",
-                error=f"HDF5 import failed: {exc}",
+                error=f"{label} import failed: {exc}",
                 finished=True,
             )
         finally:
