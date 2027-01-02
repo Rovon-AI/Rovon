@@ -213,6 +213,16 @@ def _parse_subtasks_attr(raw: Any, ep_length: int) -> list[dict[str, Any]]:
             }
         )
     subtasks.sort(key=lambda s: (s["start_frame"], s["end_frame"]))
+    # Verify subtasks match Rovon's contiguous [0..ep_length) invariant; skip if malformed/gapped.
+    cursor = 0
+    for item in subtasks:
+        if item["start_frame"] != cursor:
+            logger.warning("Ignoring non-contiguous HDF5 subtasks attr (gap/overlap at frame %d).", cursor)
+            return []
+        cursor = item["end_frame"]
+    if subtasks and cursor != ep_length:
+        logger.warning("Ignoring HDF5 subtasks attr ending at %d instead of episode length %d.", cursor, ep_length)
+        return []
     return subtasks
 
 
@@ -265,7 +275,10 @@ def _resolve_compress_len_row(
     idx = order.index(cam_name)
     if idx >= cl_ds.shape[0]:
         return None
-    return np.asarray(cl_ds[idx], dtype=np.int64)
+    raw_row = np.asarray(cl_ds[idx], dtype=np.float64)
+    # Guard against NaN/Inf/negative values in float32 compress_len (seen in real ALOHA datasets).
+    sanitized = np.where(np.isfinite(raw_row) & (raw_row > 0), raw_row, 0.0)
+    return sanitized.astype(np.int64)
 
 
 def _validate_single_hdf5(
@@ -291,6 +304,10 @@ def _validate_single_hdf5(
             if not isinstance(ds, h5py.Dataset) or ds.ndim not in (1, 2):
                 raise ImportValidationError(
                     f"'{path.name}' dataset '/{h5_path}' must be a 1D or 2D numeric array."
+                )
+            if not (np.issubdtype(ds.dtype, np.number) or np.issubdtype(ds.dtype, np.bool_)):
+                raise ImportValidationError(
+                    f"'{path.name}' dataset '/{h5_path}' must have a numeric dtype, got {ds.dtype}."
                 )
             rows = int(ds.shape[0])
             dim = 1 if ds.ndim == 1 else int(ds.shape[1])
@@ -359,6 +376,11 @@ def _validate_single_hdf5(
                 if height <= 0 or width <= 0 or height > MAX_HDF5_IMAGE_DIM or width > MAX_HDF5_IMAGE_DIM:
                     raise ImportValidationError(
                         f"'{path.name}' camera '{cam_name}' has unsupported resolution {width}x{height}."
+                    )
+                if (width % 2) != 0 or (height % 2) != 0:
+                    raise ImportValidationError(
+                        f"'{path.name}' camera '{cam_name}' has odd resolution {width}x{height}; "
+                        "H.264 yuv420p encoding requires even width and height."
                     )
                 camera_shapes[hdf5_to_lerobot_camera_key(cam_name)] = (height, width)
 
@@ -525,13 +547,26 @@ def _write_episode_parquet(
         fields.append(pa.field(lr_key, vec_type))
 
         f64 = raw.astype(np.float64)
-        ep_min = np.min(f64, axis=0)
-        ep_max = np.max(f64, axis=0)
-        ep_mean = np.mean(f64, axis=0)
-        ep_m2 = np.sum((f64 - ep_mean) ** 2, axis=0)
-        running_stats[lr_key] = pool_running_stats(
-            running_stats.get(lr_key), (ep_len, ep_min, ep_max, ep_mean, ep_m2)
-        )
+        finite_mask = np.isfinite(f64)
+        if np.all(finite_mask):
+            ep_min = np.min(f64, axis=0)
+            ep_max = np.max(f64, axis=0)
+            ep_mean = np.mean(f64, axis=0)
+            ep_m2 = np.sum((f64 - ep_mean) ** 2, axis=0)
+            running_stats[lr_key] = pool_running_stats(
+                running_stats.get(lr_key), (ep_len, ep_min, ep_max, ep_mean, ep_m2)
+            )
+        elif np.any(finite_mask):
+            # Preserve NaN/Inf data rows in Parquet while keeping meta/stats.json valid RFC 8259 JSON.
+            safe_f64 = np.where(finite_mask, f64, np.nan)
+            with np.errstate(invalid="ignore"):
+                ep_min = np.nan_to_num(np.nanmin(safe_f64, axis=0), nan=0.0, posinf=0.0, neginf=0.0)
+                ep_max = np.nan_to_num(np.nanmax(safe_f64, axis=0), nan=0.0, posinf=0.0, neginf=0.0)
+                ep_mean = np.nan_to_num(np.nanmean(safe_f64, axis=0), nan=0.0, posinf=0.0, neginf=0.0)
+                ep_m2 = np.nan_to_num(np.nansum((safe_f64 - ep_mean) ** 2, axis=0), nan=0.0, posinf=0.0, neginf=0.0)
+            running_stats[lr_key] = pool_running_stats(
+                running_stats.get(lr_key), (ep_len, ep_min, ep_max, ep_mean, ep_m2)
+            )
 
     frame_indices = np.arange(ep_len, dtype=np.int64)
     timestamps = (frame_indices / float(fps)).astype(np.float32)
@@ -775,15 +810,15 @@ def convert_hdf5_to_v3(
         count, agg_min, agg_max, agg_mean, agg_m2 = running
         std_arr = np.sqrt(np.maximum(0.0, agg_m2 / count))
         stats_payload[feat_key] = {
-            "min": agg_min.tolist(),
-            "max": agg_max.tolist(),
-            "mean": agg_mean.tolist(),
-            "std": std_arr.tolist(),
+            "min": np.nan_to_num(agg_min, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
+            "max": np.nan_to_num(agg_max, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
+            "mean": np.nan_to_num(agg_mean, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
+            "std": np.nan_to_num(std_arr, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
             "count": [count],
         }
     if stats_payload:
         (dst_root / STATS_REL_PATH).write_text(
-            json.dumps(stats_payload, indent=2) + "\n", encoding="utf-8"
+            json.dumps(stats_payload, indent=2, allow_nan=False) + "\n", encoding="utf-8"
         )
 
     return info, episode_rows, subtasks_by_ep_index

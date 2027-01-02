@@ -232,7 +232,7 @@ class Hdf5UnitTests(unittest.TestCase):
                 fps=None if idx == 0 else 25.0,
                 robot_type=None if idx == 0 else "custom_bot",
                 task=None if idx == 0 else "explicit attr task",
-                subtasks=[{"start_frame": 0, "end_frame": 3, "label": "reach"}],
+                subtasks=[{"start_frame": 0, "end_frame": 6, "label": "reach"}],
                 sim=True,
                 state_names=["j0", "j1", "j2", "j3", "j4", "j5"],
                 action_names=["a0", "a1", "a2", "a3", "a4", "a5"],
@@ -417,6 +417,72 @@ class Hdf5UnitTests(unittest.TestCase):
         assert cancelled is not None
         self.assertEqual(cancelled.status, "cancelled")
 
+    def test_real_world_byte_string_jpegs_and_chaos_guards(self) -> None:
+        # 1. Fixed-length |S<N> byte-string JPEG (RoboTwin format) & variable-length object bytes
+        for label, use_vlen_str in (("fixed_bytes", False), ("object_bytes", True)):
+            p = self.tmp / f"{label}.hdf5"
+            jpg = encode_rgb_frame_to_jpeg(_make_rgb_frame(32, 48, (20, 200, 40)), quality=90)
+            with h5py.File(p, "w") as hf:
+                hf.create_dataset("observations/qpos", data=np.zeros((4, 3), dtype="float32"))
+                hf.create_dataset("action", data=np.zeros((4, 3), dtype="float32"))
+                if use_vlen_str:
+                    dt = h5py.vlen_dtype(np.dtype("uint8"))
+                    ds = hf.create_dataset("observations/images/cam_high", shape=(4,), dtype=dt)
+                    for t in range(4):
+                        ds[t] = np.frombuffer(jpg, dtype="uint8")
+                else:
+                    hf.create_dataset("observations/images/cam_high", data=np.array([jpg] * 4, dtype=f"S{len(jpg) + 8}"))
+            info, _, _ = convert_hdf5_to_v3([p], self.tmp / f"out_{label}", Hdf5ImportOptions())
+            self.assertEqual(info["total_frames"], 4)
+
+        # 2. Odd image resolution rejected cleanly (prevents libx264 yuv420p ExternalError)
+        odd = self.tmp / "odd.hdf5"
+        with h5py.File(odd, "w") as hf:
+            hf.create_dataset("observations/qpos", data=np.zeros((4, 2), dtype="float32"))
+            hf.create_dataset("observations/images/cam_high", data=np.zeros((4, 33, 47, 3), dtype="uint8"))
+        with self.assertRaises(ImportValidationError):
+            convert_hdf5_to_v3([odd], self.tmp / "out_odd", Hdf5ImportOptions())
+
+        # 3. String dtype in qpos and float32 4D image rejected cleanly
+        strq = self.tmp / "strq.hdf5"
+        with h5py.File(strq, "w") as hf:
+            hf.create_dataset("observations/qpos", data=np.array([["a", "b"], ["c", "d"]], dtype="S4"))
+        with self.assertRaises(ImportValidationError):
+            convert_hdf5_to_v3([strq], self.tmp / "out_strq", Hdf5ImportOptions())
+
+        f32_img = self.tmp / "f32_img.hdf5"
+        with h5py.File(f32_img, "w") as hf:
+            hf.create_dataset("observations/qpos", data=np.zeros((4, 2), dtype="float32"))
+            hf.create_dataset("observations/images/cam_high", data=np.zeros((4, 32, 32, 3), dtype="float32"))
+        with self.assertRaises(ImportValidationError):
+            convert_hdf5_to_v3([f32_img], self.tmp / "out_f32_img", Hdf5ImportOptions())
+
+        # 4. NaN/Inf in qpos yields strict RFC 8259 meta/stats.json; NaN/Inf/neg compress_len falls back to EOI
+        nanq = self.tmp / "nanq.hdf5"
+        jpg_small = encode_rgb_frame_to_jpeg(_make_rgb_frame(32, 32, (100, 120, 140)), quality=90)
+        with h5py.File(nanq, "w") as hf:
+            hf.attrs["compress"] = True
+            hf.attrs["subtasks"] = json.dumps([{"start_frame": 1, "end_frame": 3, "label": "gapped"}])
+            hf.create_dataset(
+                "observations/qpos",
+                data=np.array([[1.0, 2.0], [np.nan, np.inf], [3.0, -np.inf], [5.0, 6.0]], dtype="float32"),
+            )
+            buf = np.zeros((4, len(jpg_small)), dtype="uint8")
+            for t in range(4):
+                buf[t] = np.frombuffer(jpg_small, dtype="uint8")
+            hf.create_dataset("observations/images/cam_high", data=buf)
+            hf.create_dataset("compress_len", data=np.array([[np.nan, -5.0, 9999999.0, np.inf]], dtype="float32"))
+        out_nan = self.tmp / "out_nanq"
+        _info, _, subtasks_by_ep = convert_hdf5_to_v3([nanq], out_nan, Hdf5ImportOptions())
+        # Non-contiguous subtask attr safely dropped so future edits never hit 400.
+        self.assertEqual(subtasks_by_ep, {})
+        stats_text = (out_nan / "meta" / "stats.json").read_text(encoding="utf-8")
+
+        def _reject_non_finite(token: str) -> None:
+            raise AssertionError(f"Invalid JSON constant in stats.json: {token}")
+
+        json.loads(stats_text, parse_constant=_reject_non_finite)
+
 
 class Hdf5IntegrationTests(PostgreSQLTransactionTestCase):
     """PostgreSQL-backed round-trip, export limits, RBAC, and API tests for HDF5 interop."""
@@ -468,7 +534,7 @@ class Hdf5IntegrationTests(PostgreSQLTransactionTestCase):
                 fps=30.0,
                 robot_type="aloha_vx300s",
                 task=f"task_{idx}",
-                subtasks=[{"start_frame": 0, "end_frame": num_frames // 2, "label": f"sub_{idx}"}],
+                subtasks=[{"start_frame": 0, "end_frame": num_frames, "label": f"sub_{idx}"}],
                 sim=True,
                 state_names=[f"s{i}" for i in range(6)],
                 action_names=[f"a{i}" for i in range(6)],
@@ -521,7 +587,7 @@ class Hdf5IntegrationTests(PostgreSQLTransactionTestCase):
         ]
         curated[0].frame_count = 6
         curated[0].task_text = "edited_task"
-        curated[0].subtasks = [{"id": str(uuid.uuid4()), "start_frame": 1, "end_frame": 4, "label": "grasp"}]
+        curated[0].subtasks = [{"id": str(uuid.uuid4()), "start_frame": 0, "end_frame": 6, "label": "grasp"}]
         curated[1].is_deleted = True
         self.db.flush()
 
@@ -548,7 +614,7 @@ class Hdf5IntegrationTests(PostgreSQLTransactionTestCase):
             self.assertEqual(h5f.attrs["fps"], 30)
             self.assertEqual(h5f.attrs["robot_type"], "aloha_vx300s")
             self.assertEqual(h5f.attrs["task"], "edited_task")
-            self.assertEqual(json.loads(h5f.attrs["subtasks"]), [{"start_frame": 1, "end_frame": 4, "label": "grasp"}])
+            self.assertEqual(json.loads(h5f.attrs["subtasks"]), [{"start_frame": 0, "end_frame": 6, "label": "grasp"}])
             self.assertEqual(json.loads(h5f.attrs["compress_len_cameras"]), ["cam_high"])
             self.assertEqual(json.loads(h5f.attrs["state_names"]), [f"s{i}" for i in range(6)])
             self.assertEqual(h5f["observations/qpos"].shape, (6, 6))
@@ -590,8 +656,8 @@ class Hdf5IntegrationTests(PostgreSQLTransactionTestCase):
         self.assertEqual(info2["robot_type"], "aloha_vx300s")
         self.assertEqual(ep_rows2[0]["tasks"], ["edited_task"])
         self.assertEqual(subtasks2[0][0]["label"], "grasp")
-        self.assertEqual(subtasks2[0][0]["start_frame"], 1)
-        self.assertEqual(subtasks2[0][0]["end_frame"], 4)
+        self.assertEqual(subtasks2[0][0]["start_frame"], 0)
+        self.assertEqual(subtasks2[0][0]["end_frame"], 6)
 
         # 4. Runtime max_export_bytes overflow guard on both HDF5 and LeRobot exporters
         with self.assertRaises(ExportSizeLimitExceededError):
@@ -765,12 +831,10 @@ class Hdf5IntegrationTests(PostgreSQLTransactionTestCase):
         )
         self.assertEqual(st_other_job, 404)
 
-        # Owner cancels job -> DB row marks cancel_requested & status=cancelled
-        with patch("rovon_server.dataset_import_jobs.emit_job_cancel_in_tx") as emit_mock:
-            st_cancel, _, resp_cancel = self.request("POST", f"/api/datasets/import/jobs/{job_id}/cancel")
+        # Owner cancels job -> executes real PG NOTIFY (no mock!) and marks cancel_requested & status=cancelled
+        st_cancel, _, resp_cancel = self.request("POST", f"/api/datasets/import/jobs/{job_id}/cancel")
         self.assertEqual(st_cancel, 200)
         self.assertEqual(json.loads(resp_cancel)["status"], "cancelled")
-        emit_mock.assert_called_once()
         db_row = self.db.get(DatasetImportJob, job_id)
         self.assertIsNotNone(db_row)
         assert db_row is not None
@@ -781,3 +845,79 @@ class Hdf5IntegrationTests(PostgreSQLTransactionTestCase):
         self.assertIsNotNone(ds_row)
         # Ensure unused threading import lint stays clean
         self.assertIsNotNone(threading.Event())
+
+    def test_zero_camera_round_trip_and_session_chaos_edges(self) -> None:
+        self.authenticate_test_user()
+        _, _, teams_body = self.request("GET", "/api/teams")
+        team_id = json.loads(teams_body)[0]["id"]
+
+        # 0-camera HDF5 round-trip
+        nocam_path = self.tmp / "nocam.hdf5"
+        with h5py.File(nocam_path, "w") as hf:
+            hf.attrs["fps"] = 20
+            hf.create_dataset("observations/qpos", data=np.linspace(0, 1, 18, dtype="float32").reshape(6, 3))
+            hf.create_dataset("action", data=np.linspace(-1, 1, 18, dtype="float32").reshape(6, 3))
+        ds_id = str(uuid.uuid4())
+        ds_dest = self.datasets_dir / team_id / ds_id
+        info, ep_rows, subs = convert_hdf5_to_v3([nocam_path], ds_dest, Hdf5ImportOptions())
+        index_single_dataset(
+            dataset_root=ds_dest,
+            datasets_dir=self.datasets_dir,
+            session=self.db,
+            preloaded_info=info,
+            preloaded_episode_rows=ep_rows,
+            preloaded_subtasks_by_episode=subs,
+            team_id=uuid.UUID(team_id),
+            dataset_id=ds_id,
+            dataset_name="nocam_ci",
+        )
+        self.db.flush()
+        tmp_zip_dir, zip_path, _ = export_dataset_hdf5_zip(
+            ds_id,
+            options=Hdf5ExportOptions(compression="jpeg"),
+            session=self.db,
+        )
+        self.addCleanup(lambda: shutil.rmtree(tmp_zip_dir, ignore_errors=True))
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            self.assertIsNone(zf.testzip())
+            self.assertEqual(len(zf.namelist()), 1)
+
+        # Session chaos: traversal+duplicate filenames sanitized, premature commit -> 400, >32 MiB chunk -> 413, post-abort PUT -> 404
+        st_s, _, b_s = self.request(
+            "POST",
+            "/api/datasets/import-hdf5/sessions",
+            json_body={
+                "team_id": team_id,
+                "dataset_name": "chaos_sess",
+                "files": [
+                    {"filename": "../../evil.hdf5", "size_bytes": 10},
+                    {"filename": "evil.hdf5", "size_bytes": 10},
+                ],
+            },
+        )
+        self.assertEqual(st_s, 201)
+        sid = json.loads(b_s)["session_id"]
+
+        st_pre, _, _ = self.request("POST", f"/api/datasets/import-hdf5/sessions/{sid}/commit")
+        self.assertEqual(st_pre, 400)
+
+        st_big, _, _ = asyncio.run(
+            asgi_request(
+                "PUT",
+                f"/api/datasets/import-hdf5/sessions/{sid}/files/0/chunks/0",
+                headers={**self.auth_headers, "content-type": "application/octet-stream"},
+                body=b"x" * (DEFAULT_HDF5_UPLOAD_CHUNK_BYTES + 1),
+            )
+        )
+        self.assertEqual(st_big, 413)
+
+        self.assertEqual(self.request("DELETE", f"/api/datasets/import-hdf5/sessions/{sid}")[0], 200)
+        st_pa, _, _ = asyncio.run(
+            asgi_request(
+                "PUT",
+                f"/api/datasets/import-hdf5/sessions/{sid}/files/0/chunks/0",
+                headers={**self.auth_headers, "content-type": "application/octet-stream"},
+                body=b"0123456789",
+            )
+        )
+        self.assertEqual(st_pa, 404)

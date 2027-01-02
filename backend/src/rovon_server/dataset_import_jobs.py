@@ -689,7 +689,7 @@ class DatasetImportJobManager:
             row.updated_at = now
             row.finished_at = now
             row.expires_at = now + timedelta(seconds=IMPORT_JOB_TTL_SECONDS)
-            emit_job_cancel_in_tx(db, "dataset_import", job_id)
+            emit_job_cancel_in_tx(db, job_kind="dataset_import", job_id=job_id)
             if ev is not None:
                 ev.set()
             return self._row_to_status(row)

@@ -178,6 +178,21 @@ def is_vlen_uint8_dataset(ds: h5py.Dataset) -> bool:
     return vlen_dtype is not None and np.dtype(vlen_dtype) == np.dtype(np.uint8)
 
 
+def _decode_bytes_scalar(raw_val: Any, *, compress_len: int | None, label: str) -> bytes:
+    if isinstance(raw_val, (bytes, np.bytes_)):
+        raw_bytes = bytes(raw_val)
+    elif isinstance(raw_val, np.ndarray):
+        raw_bytes = raw_val.tobytes()
+    else:
+        raise ImportValidationError(f"Unsupported byte-string element in {label}: {type(raw_val).__name__}")
+    if compress_len is not None and 0 < compress_len <= len(raw_bytes):
+        return raw_bytes[:compress_len]
+    eoi_pos = raw_bytes.rfind(_JPEG_EOI)
+    if eoi_pos >= 0:
+        return raw_bytes[: eoi_pos + 2]
+    return raw_bytes.rstrip(b"\x00")
+
+
 def decode_hdf5_camera_frame(
     ds: h5py.Dataset,
     frame_idx: int,
@@ -188,13 +203,15 @@ def decode_hdf5_camera_frame(
 ) -> np.ndarray:
     """Decode one frame from an ALOHA HDF5 camera dataset into ``(H, W, 3)`` ``uint8`` RGB.
 
-    Supports all three ALOHA encodings:
+    Supports all common ALOHA / RoboTwin encodings:
     1. Uncompressed 4D ``uint8``: shape ``(T, H, W, 3)``
     2. ALOHA 2D zero-padded JPEG ``uint8``: shape ``(T, max_len)`` with optional ``compress_len``
     3. Variable-length 1D ``uint8`` JPEG bytes: shape ``(T,)`` with ``vlen=uint8``
+    4. Fixed- or variable-length 1D byte string JPEG: shape ``(T,)`` with ``dtype=|S<N>`` or ``object`` bytes
     """
     label = f"{ds.name}[{frame_idx}]"
-    if ds.ndim == 4 and ds.shape[3] == 3 and not is_compressed:
+    if ds.ndim == 4 and ds.shape[3] == 3 and ds.dtype == np.uint8:
+        # Tolerate mislabeled attrs["compress"]=True when dataset is actually raw (T, H, W, 3).
         frame = np.asarray(ds[frame_idx], dtype=np.uint8)
         if swap_bgr_rgb:
             frame = np.ascontiguousarray(frame[..., ::-1])
@@ -208,12 +225,9 @@ def decode_hdf5_camera_frame(
         raw = np.asarray(ds[frame_idx], dtype=np.uint8).tobytes()
         return _decode_jpeg_bytes(raw, swap_bgr_rgb=swap_bgr_rgb, label=label)
 
-    if ds.ndim == 4 and ds.shape[3] == 3 and is_compressed:
-        # Tolerate mislabeled attrs["compress"]=True when dataset is actually raw (T, H, W, 3).
-        frame = np.asarray(ds[frame_idx], dtype=np.uint8)
-        if swap_bgr_rgb:
-            frame = np.ascontiguousarray(frame[..., ::-1])
-        return frame
+    if ds.ndim == 1 and ds.dtype.kind in ("S", "O"):
+        raw = _decode_bytes_scalar(ds[frame_idx], compress_len=compress_len, label=label)
+        return _decode_jpeg_bytes(raw, swap_bgr_rgb=swap_bgr_rgb, label=label)
 
     raise ImportValidationError(
         f"Unsupported HDF5 image dataset format for {ds.name}: shape={ds.shape}, dtype={ds.dtype}."
