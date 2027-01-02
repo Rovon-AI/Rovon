@@ -25,7 +25,7 @@ from .import_validation import ImportValidationError
 MCAP_MAGIC = b"\x89MCAP0\r\n"
 MCAP_FILE_EXTENSIONS = (".mcap",)
 DEFAULT_MCAP_IMPORT_FPS = 30.0
-STANDARD_FPS_CANDIDATES: tuple[float, ...] = (10.0, 15.0, 20.0, 24.0, 25.0, 30.0, 50.0, 60.0)
+STANDARD_FPS_CANDIDATES: tuple[float, ...] = (10.0, 15.0, 20.0, 24.0, 25.0, 30.0, 50.0, 60.0, 100.0, 120.0)
 
 MAX_MCAP_EPISODES = 10_000
 MAX_MCAP_CAMERAS = 16
@@ -138,7 +138,12 @@ def mcap_topic_to_camera_key(topic: str, *, used_names: set[str] | None = None) 
     cleaned = [p for p in parts if p not in _CAM_SUFFIX_TOKENS]
     if not cleaned:
         cleaned = parts or ["camera"]
-    raw_name = "_".join(cleaned)
+    # Collapse adjacent duplicate segments (e.g. /camera/camera/color/image_raw -> camera).
+    deduped: list[str] = []
+    for seg in cleaned:
+        if not deduped or deduped[-1] != seg:
+            deduped.append(seg)
+    raw_name = "_".join(deduped)
     raw_name = _NON_ALNUM_RE.sub("_", raw_name)
     raw_name = _MULTI_UNDERSCORE_RE.sub("_", raw_name).strip("_") or "camera"
     if raw_name[0].isdigit():

@@ -45,6 +45,7 @@ from rovon_server.mcap_schema import (
     inspect_mcap_file,
     inspect_mcap_summary_slice,
     is_mcap_filename,
+    mcap_topic_to_camera_key,
 )
 from rovon_server.scanner import index_single_dataset
 from rovon_server.storage_backend import reset_storage_backend_cache
@@ -490,6 +491,21 @@ class TestMcapConverterUnit(unittest.TestCase):
             clear=False,
         ):
             self.assertEqual(get_max_direct_upload_bytes(), 99999)
+
+        # Real-world camera topic dedup (e.g. BrainCo /camera/camera/color/image_raw/compressed)
+        self.assertEqual(
+            mcap_topic_to_camera_key("/camera/camera/color/image_raw/compressed"),
+            "observation.images.camera",
+        )
+        # 100 Hz telemetry snaps cleanly to 100.0 instead of 99.97
+        hz_msgs = [
+            ("/joint_states", "sensor_msgs/msg/JointState", k * 10_000_000, _cdr_joint_state([float(k)]))
+            for k in range(51)
+        ]
+        hz_path = _write_mcap(self.tmpdir / "hz100.mcap", hz_msgs)
+        hz_info = inspect_mcap_file(hz_path)
+        assert hz_info.suggested_mapping is not None
+        self.assertEqual(hz_info.suggested_mapping.fps, 100.0)
 
         # Session validation checks (traversal, oversize, abort-after-PUT)
         mgr = Hdf5UploadSessionManager(
