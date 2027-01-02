@@ -518,7 +518,10 @@ class S3EndToEndStudioAndSafetyTests(PostgreSQLTransactionTestCase):
         hf_mgr = HfImportJobManager(persist_to_db=True)
         hf_mgr._executor = mock_executor
 
-        with patch("rovon_server.exporter.get_storage_backend", return_value=backend):
+        with (
+            patch("rovon_server.exporter.get_storage_backend", return_value=backend),
+            patch("rovon_server.export_limits.get_storage_backend", return_value=backend),
+        ):
             exp_mgr.start_job(dataset_id, created_by_user_id=str(user.id), session=self.db)
         hf_mgr.start_job(
             repo_id="org/repo",

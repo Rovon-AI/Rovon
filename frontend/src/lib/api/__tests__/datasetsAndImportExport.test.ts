@@ -17,11 +17,15 @@ import {
   triggerScan,
 } from "../datasets";
 import {
+  abortHdf5UploadSession,
   downloadExportJobZip,
   exportDatasetZip,
+  fetchExportEstimate,
   fetchExportJobStatus,
   importDatasetZip,
+  importHdf5Files,
   importLocalDataset,
+  importLocalHdf5Dataset,
   startExportJob,
 } from "../importExport";
 
@@ -282,5 +286,139 @@ describe("importExport API client", () => {
     ) as unknown as typeof fetch;
     await expect(startExportJob("ds/1", 10)).resolves.toMatchObject({ job_id: "j2" });
     await expect(fetchExportJobStatus("ds/1", "j2")).resolves.toMatchObject({ status: "running" });
+  });
+
+  it("supports export estimate, HDF5 export options, chunked HDF5 upload, and async HDF5 ZIP", async () => {
+    // fetchExportEstimate serializes format and compression
+    const estimateSpy = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          dataset_id: "ds/1",
+          export_format: "hdf5",
+          hdf5_compression: "jpeg",
+          estimated_bytes: 1024,
+          exceeds_warning: false,
+          exceeds_limit: false,
+          exceeds_available_disk: false,
+        }),
+        { status: 200 },
+      ),
+    );
+    globalThis.fetch = estimateSpy as unknown as typeof fetch;
+    const est = await fetchExportEstimate("ds/1", {
+      exportFormat: "hdf5",
+      hdf5Compression: "jpeg",
+    });
+    expect(est.estimated_bytes).toBe(1024);
+    expect(String((estimateSpy.mock.calls[0] as unknown as [string])[0])).toMatch(
+      /\/api\/datasets\/ds%2F1\/export\/estimate\?export_format=hdf5&hdf5_compression=jpeg$/,
+    );
+
+    // startExportJob forwards export_format + hdf5_compression
+    const startSpy = vi.fn(async () =>
+      new Response(JSON.stringify({ job_id: "jh5", dataset_id: "ds/1", status: "queued" }), {
+        status: 202,
+      }),
+    );
+    globalThis.fetch = startSpy as unknown as typeof fetch;
+    await startExportJob("ds/1", { exportFormat: "hdf5", hdf5Compression: "uncompressed" });
+    expect(JSON.parse(String((startSpy.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toEqual({
+      export_format: "hdf5",
+      hdf5_compression: "uncompressed",
+    });
+
+    // importHdf5Files sends session -> sequential chunks in exact array order -> commit -> poll
+    const calls: Array<{ url: string; method: string }> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({ url, method });
+      if (url.endsWith("/api/datasets/import-hdf5/sessions")) {
+        return new Response(
+          JSON.stringify({
+            session_id: "sess-1",
+            dataset_name: "h5_ds",
+            file_count: 2,
+            chunk_size_bytes: 4,
+            max_upload_bytes: 1024,
+          }),
+          { status: 201 },
+        );
+      }
+      if (url.includes("/chunks/")) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.endsWith("/commit")) {
+        return new Response(
+          JSON.stringify({
+            job_id: "imp-1",
+            source_type: "hdf5_files",
+            dataset_name: "h5_ds",
+            team_id: "t1",
+            status: "running",
+            stage: "converting_episodes",
+            progress_percent: 40,
+            processed_episodes: 1,
+            total_episodes: 2,
+            result: null,
+            error: null,
+          }),
+          { status: 202 },
+        );
+      }
+      if (url.endsWith("/api/datasets/import/jobs/imp-1")) {
+        return new Response(
+          JSON.stringify({
+            job_id: "imp-1",
+            source_type: "hdf5_files",
+            dataset_name: "h5_ds",
+            team_id: "t1",
+            status: "completed",
+            stage: "completed",
+            progress_percent: 100,
+            processed_episodes: 2,
+            total_episodes: 2,
+            result: { dataset_id: "new-h5", dataset_name: "h5_ds", episodes_indexed: 2, total_frames: 10, robot_type: null, message: "ok" },
+            error: null,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const f1 = new File([new Uint8Array(6)], "episode_2.hdf5");
+    const f2 = new File([new Uint8Array(3)], "episode_10.hdf5");
+    const res = await importHdf5Files([f1, f2], {
+      datasetName: "h5_ds",
+      fps: 50,
+    });
+    expect(res.dataset_id).toBe("new-h5");
+    // 1 create + 2 chunks for f1 + 1 chunk for f2 + 1 commit + 1 poll
+    expect(calls.map((c) => `${c.method} ${c.url.split("/api/")[1]}`)).toEqual([
+      "POST datasets/import-hdf5/sessions",
+      "PUT datasets/import-hdf5/sessions/sess-1/files/0/chunks/0",
+      "PUT datasets/import-hdf5/sessions/sess-1/files/0/chunks/1",
+      "PUT datasets/import-hdf5/sessions/sess-1/files/1/chunks/0",
+      "POST datasets/import-hdf5/sessions/sess-1/commit",
+      "GET datasets/import/jobs/imp-1",
+    ]);
+
+    await abortHdf5UploadSession("sess-1");
+
+    // importLocalHdf5Dataset polls until completed
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/local/jobs")) {
+        return new Response(
+          JSON.stringify({ job_id: "loc-1", status: "completed", stage: "completed", progress_percent: 100, result: { dataset_id: "loc-ds" } }),
+          { status: 202 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as unknown as typeof fetch;
+    await expect(importLocalHdf5Dataset({ source_path: "/data/h5" })).resolves.toMatchObject({
+      dataset_id: "loc-ds",
+    });
   });
 });

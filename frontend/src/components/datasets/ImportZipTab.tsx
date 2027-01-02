@@ -3,7 +3,7 @@ import type { DragEvent, KeyboardEvent, RefObject } from "react";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { formatMessage, useLocale } from "@/lib/i18n";
-import type { ImportUploadProgress } from "@/types/rovon";
+import type { DatasetImportJobStatus, ImportUploadProgress } from "@/types/rovon";
 
 const BYTES_PER_MB = 1024 * 1024;
 const BYTES_PER_GB = 1024 * 1024 * 1024;
@@ -23,6 +23,7 @@ interface ImportZipTabProps {
   zipDatasetName: string;
   uploadProgress: ImportUploadProgress;
   isPhaseTwoProcessing: boolean;
+  asyncJobStatus?: DatasetImportJobStatus | null;
   fileInputRef: RefObject<HTMLInputElement | null>;
   onAcceptZipFile: (file: File | null) => void;
   onZipDatasetNameChange: (value: string) => void;
@@ -40,6 +41,7 @@ export function ImportZipTab({
   zipDatasetName,
   uploadProgress,
   isPhaseTwoProcessing,
+  asyncJobStatus = null,
   fileInputRef,
   onAcceptZipFile,
   onZipDatasetNameChange,
@@ -137,7 +139,21 @@ export function ImportZipTab({
       {isImporting && (
         <div className="space-y-2 rounded-md border border-blue-200 bg-blue-50/60 p-3 dark:border-blue-900/80 dark:bg-blue-950/40">
           <div className="flex items-center justify-between gap-2 text-xs text-slate-800 dark:text-neutral-200">
-            {isPhaseTwoProcessing ? (
+            {asyncJobStatus ? (
+              <span className="flex min-w-0 items-center gap-1.5 font-medium text-blue-700 dark:text-blue-300">
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                <span className="truncate">
+                  {formatMessage(
+                    m.hdf5.stages[asyncJobStatus.stage as keyof typeof m.hdf5.stages] ??
+                      asyncJobStatus.stage,
+                    {
+                      done: asyncJobStatus.processed_episodes,
+                      total: asyncJobStatus.total_episodes,
+                    },
+                  )}
+                </span>
+              </span>
+            ) : isPhaseTwoProcessing ? (
               <span className="flex items-center gap-1.5 font-medium text-blue-700 dark:text-blue-300">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 <span>{m.zip.processing}</span>
@@ -153,7 +169,13 @@ export function ImportZipTab({
             )}
           </div>
           <Progress
-            value={isPhaseTwoProcessing ? PROGRESS_MAX_PERCENT : uploadProgress.percent}
+            value={
+              asyncJobStatus
+                ? asyncJobStatus.progress_percent
+                : isPhaseTwoProcessing
+                  ? PROGRESS_MAX_PERCENT
+                  : uploadProgress.percent
+            }
           />
         </div>
       )}

@@ -64,12 +64,16 @@
 - `POST /api/datasets/{dataset_id}/presence/leave`（`navigator.sendBeacon` 対応）
 - `GET /api/teams/{team_id}/presence` — チーム内データセット別アクティブ参加者一覧
 
-### ワークスペース・データセット・エクスポート・SSE (`dataset_router.py`)
+### ワークスペース・データセット・エクスポート・SSE (`dataset_router.py` / `hdf5_router.py`)
 - `POST /api/scan`, `GET /api/workspace/bootstrap`, `GET /api/datasets`
 - `DELETE /api/datasets/{dataset_id}`, `POST /api/datasets/{dataset_id}/move`
-- `POST /api/datasets/import`, `POST /api/datasets/import-local`
-- `GET /api/datasets/{dataset_id}/export`
-- `POST /api/datasets/{dataset_id}/export/jobs`, `GET /api/datasets/{dataset_id}/export/jobs/{job_id}`, `GET /api/datasets/{dataset_id}/export/jobs/{job_id}/download`
+- `POST /api/datasets/import`（`?async_hdf5=true` 指定時、HDF5 ZIP を自動検出すると `202` `{async_job}` を返却）, `POST /api/datasets/import-local`
+- **ALOHA / ACT HDF5 インポート（`hdf5_router.py`）**:
+  - `POST /api/datasets/import-hdf5/sessions`, `PUT /api/datasets/import-hdf5/sessions/{session_id}/files/{file_index}/chunks/{chunk_index}`, `POST /api/datasets/import-hdf5/sessions/{session_id}/commit`, `DELETE /api/datasets/import-hdf5/sessions/{session_id}`（32 MiB チャンク分割の複数ファイル順次送信）
+  - `POST /api/datasets/import-hdf5/jobs`（直接 multipart）, `POST /api/datasets/import-hdf5/local/jobs`（ローカルパス、`ROVON_LOCAL_IMPORT_ALLOWED_ROOTS` を適用）
+  - `GET /api/datasets/import/jobs/{job_id}`, `POST /api/datasets/import/jobs/{job_id}/cancel`（クロスノード PG `NOTIFY` キャンセル）
+- `GET /api/datasets/{dataset_id}/export`, `GET /api/datasets/{dataset_id}/export/estimate`
+- `POST /api/datasets/{dataset_id}/export/jobs`（`export_format`: `"lerobot_v3"` | `"hdf5"`, `hdf5_compression`: `"jpeg"` | `"uncompressed"`, `jpeg_quality`: `1〜100` 既定 `90`。`ROVON_MAX_EXPORT_BYTES` / 空き容量超過時は `413`）, `GET /api/datasets/{dataset_id}/export/jobs/{job_id}`, `GET /api/datasets/{dataset_id}/export/jobs/{job_id}/download`
 - `GET /api/datasets/{dataset_id}/events` — SSE ストリーム（`dataset_mutated`, `presence_changed`, `permissions_changed`, `access_revoked`）
 
 ### エピソード・履歴・編集 (`episode_router.py`)

@@ -468,10 +468,32 @@ export interface TeamPresenceResponse {
   datasets: DatasetActiveUsersSummary[];
 }
 
+export type ExportFormat = "lerobot_v3" | "hdf5";
+export type Hdf5ImageCompression = "jpeg" | "uncompressed";
+
+export interface ExportEstimateResponse {
+  dataset_id: string;
+  export_format: ExportFormat;
+  hdf5_compression: Hdf5ImageCompression | null;
+  active_episodes: number;
+  active_frames: number;
+  estimated_bytes: number;
+  warning_threshold_bytes: number;
+  max_export_bytes: number;
+  available_disk_bytes: number | null;
+  exceeds_warning: boolean;
+  exceeds_limit: boolean;
+  exceeds_available_disk: boolean;
+  warning_message: string | null;
+  limit_error_message: string | null;
+}
+
 export interface ExportJobStatus {
   job_id: string;
   dataset_id: string;
   target?: "zip" | "huggingface";
+  export_format?: ExportFormat;
+  hdf5_compression?: Hdf5ImageCompression | null;
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
   stage: string;
   progress_percent: number;
@@ -483,6 +505,43 @@ export interface ExportJobStatus {
   hf_repo_url?: string | null;
   hf_commit_url?: string | null;
   hf_pr_url?: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Hdf5ImportOptions {
+  fps?: number;
+  robot_type?: string;
+  default_task?: string;
+  swap_bgr_rgb?: boolean;
+}
+
+export interface Hdf5UploadSessionResponse {
+  session_id: string;
+  dataset_name: string;
+  file_count: number;
+  chunk_size_bytes: number;
+  max_upload_bytes: number;
+}
+
+export interface Hdf5LocalImportRequest extends Hdf5ImportOptions {
+  source_path: string;
+  dataset_name?: string;
+  team_id?: string;
+}
+
+export interface DatasetImportJobStatus {
+  job_id: string;
+  source_type: "hdf5_files" | "hdf5_zip" | "hdf5_local";
+  dataset_name: string;
+  team_id: string;
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  stage: string;
+  progress_percent: number;
+  processed_episodes: number;
+  total_episodes: number;
+  result: ImportDatasetResult | null;
   error: string | null;
   created_at: string;
   updated_at: string;

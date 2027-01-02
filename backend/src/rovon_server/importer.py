@@ -17,6 +17,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .database import Dataset, get_datasets_dir, get_session, init_db
+from .hdf5_importer import (
+    Hdf5ImportOptions,
+    convert_hdf5_to_v3,
+    discover_hdf5_episode_files,
+    is_hdf5_dataset_dir,
+)
 from .import_validation import (
     COPY_SUBDIR_NAME,
     DATASET_NAME_PATTERN,
@@ -72,30 +78,49 @@ class StagedDatasetImport:
     storage_bytes: int | None = None
     storage_key: str | None = None
     preloaded_task_lookup: dict[int, str] | None = None
+    preloaded_subtasks_by_episode: dict[int, list[dict[str, Any]]] | None = None
 
 
-def prepare_staged_zip_import(
+def extract_zip_to_staging_and_detect_hdf5(
     zip_path: Path,
     staging_dir: Path,
-    target_datasets_dir: Path,
     original_filename: str,
+    *,
+    cancel_event: threading.Event | None = None,
+    unlink_source_zip: bool = True,
+) -> tuple[Path, str, bool]:
+    """Extract a ZIP into ``staging_dir`` and report whether it contains an ALOHA HDF5 dataset."""
+    extract_dir = staging_dir / EXTRACT_SUBDIR_NAME
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    validate_and_extract_zip(zip_path, extract_dir, cancel_event=cancel_event)
+    if unlink_source_zip:
+        zip_path.unlink(missing_ok=True)
+    check_cancelled(cancel_event)
+    fallback_name = Path(original_filename or "imported_dataset").stem
+    if is_hdf5_dataset_dir(extract_dir):
+        subdirs = [
+            p
+            for p in extract_dir.iterdir()
+            if p.is_dir() and p.name not in IGNORED_IMPORT_NAMES and not p.name.startswith(".")
+        ]
+        detected_name = subdirs[0].name if len(subdirs) == 1 else fallback_name
+        return extract_dir, detected_name, True
+    return extract_dir, fallback_name, False
+
+
+def promote_extracted_lerobot_dataset(
+    *,
+    extract_dir: Path,
+    staging_dir: Path,
+    target_datasets_dir: Path,
+    fallback_name: str,
     dataset_name: str | None = None,
     cancel_event: threading.Event | None = None,
-    *,
     team_id: uuid.UUID | None = None,
     name_exists_checker: Callable[[str], bool] | None = None,
-    unlink_source_zip: bool = True,
 ) -> StagedDatasetImport:
-    """Extract a staged ZIP archive, validate its schema, and promote it atomically."""
+    """Validate and promote an already-extracted LeRobot v2.1/v3.0+ staging directory."""
     try:
-        extract_dir = staging_dir / EXTRACT_SUBDIR_NAME
-        extract_dir.mkdir(parents=True, exist_ok=True)
-        validate_and_extract_zip(zip_path, extract_dir, cancel_event=cancel_event)
-        if unlink_source_zip:
-            zip_path.unlink(missing_ok=True)
-
-        check_cancelled(cancel_event)
-        fallback_name = Path(original_filename or "imported_dataset").stem
         source_root, detected_name = locate_dataset_root(extract_dir, fallback_name)
         final_name = sanitize_dataset_name(
             dataset_name if dataset_name and dataset_name.strip() else detected_name
@@ -128,6 +153,84 @@ def prepare_staged_zip_import(
         storage_key: str | None = None
         task_lookup: dict[int, str] | None = None
         if storage_backend.backend_name == "s3":
+            task_lookup = load_task_lookup(promote_root)
+            storage_key = f"{team_id}/{final_id}" if team_id else final_id
+            storage_bytes = storage_backend.upload_directory(promote_root, storage_key)
+        else:
+            atomic_promote_from_staging(promote_root, destination, final_id)
+        return StagedDatasetImport(
+            target_datasets_dir=target_datasets_dir,
+            destination=destination,
+            dataset_id=final_id,
+            dataset_name=final_name,
+            info=info,
+            episode_rows=episode_rows,
+            storage_bytes=storage_bytes,
+            storage_key=storage_key,
+            preloaded_task_lookup=task_lookup,
+        )
+    finally:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+
+
+def prepare_staged_zip_import(
+    zip_path: Path,
+    staging_dir: Path,
+    target_datasets_dir: Path,
+    original_filename: str,
+    dataset_name: str | None = None,
+    cancel_event: threading.Event | None = None,
+    *,
+    team_id: uuid.UUID | None = None,
+    name_exists_checker: Callable[[str], bool] | None = None,
+    unlink_source_zip: bool = True,
+) -> StagedDatasetImport:
+    """Extract a staged ZIP archive, validate its schema, and promote it atomically."""
+    try:
+        extract_dir, fallback_name, is_hdf5 = extract_zip_to_staging_and_detect_hdf5(
+            zip_path,
+            staging_dir,
+            original_filename,
+            cancel_event=cancel_event,
+            unlink_source_zip=unlink_source_zip,
+        )
+        if not is_hdf5:
+            return promote_extracted_lerobot_dataset(
+                extract_dir=extract_dir,
+                staging_dir=staging_dir,
+                target_datasets_dir=target_datasets_dir,
+                fallback_name=fallback_name,
+                dataset_name=dataset_name,
+                cancel_event=cancel_event,
+                team_id=team_id,
+                name_exists_checker=name_exists_checker,
+            )
+
+        final_name = sanitize_dataset_name(
+            dataset_name if dataset_name and dataset_name.strip() else fallback_name
+        )
+        if name_exists_checker is not None and name_exists_checker(final_name):
+            raise DatasetConflictError(
+                f"Dataset '{final_name}' already exists in this team. Provide a different dataset name."
+            )
+        final_id = str(uuid.uuid4())
+        destination = check_destination_available(target_datasets_dir, final_id, team_id=team_id)
+        episode_files = discover_hdf5_episode_files(extract_dir)
+        converted_root = staging_dir / CONVERTED_SUBDIR_NAME
+        info, episode_rows, subtasks_by_ep = convert_hdf5_to_v3(
+            episode_files,
+            converted_root,
+            Hdf5ImportOptions(),
+            cancel_event=cancel_event,
+        )
+        promote_root = converted_root
+
+        check_cancelled(cancel_event)
+        storage_backend = get_storage_backend()
+        storage_bytes: int | None = None
+        storage_key: str | None = None
+        task_lookup: dict[int, str] | None = None
+        if storage_backend.backend_name == "s3":
             # Load tasks lookup before uploading so a corrupt tasks.parquet fails before any S3 write.
             task_lookup = load_task_lookup(promote_root)
             storage_key = f"{team_id}/{final_id}" if team_id else final_id
@@ -144,6 +247,7 @@ def prepare_staged_zip_import(
             storage_bytes=storage_bytes,
             storage_key=storage_key,
             preloaded_task_lookup=task_lookup,
+            preloaded_subtasks_by_episode=subtasks_by_ep,
         )
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
@@ -214,6 +318,7 @@ def index_staged_dataset_import(
                 preloaded_info=staged.info,
                 preloaded_episode_rows=staged.episode_rows,
                 preloaded_task_lookup=staged.preloaded_task_lookup,
+                preloaded_subtasks_by_episode=staged.preloaded_subtasks_by_episode,
                 team_id=resolved_team_id,
                 created_by=created_by,
                 dataset_id=staged.dataset_id,
@@ -234,6 +339,7 @@ def index_staged_dataset_import(
                     preloaded_info=staged.info,
                     preloaded_episode_rows=staged.episode_rows,
                     preloaded_task_lookup=staged.preloaded_task_lookup,
+                    preloaded_subtasks_by_episode=staged.preloaded_subtasks_by_episode,
                     team_id=resolved_team_id,
                     created_by=created_by,
                     dataset_id=staged.dataset_id,
@@ -370,28 +476,18 @@ def _validate_no_escaping_symlinks(root_dir: Path) -> None:
                     stack.append(entry_path)
 
 
-def prepare_local_dataset_import(
+def resolve_and_validate_local_import_source(
     source_path: str,
-    mode: LocalImportMode = "link",
-    dataset_name: str | None = None,
-    datasets_dir: Path | None = None,
-    cancel_event: threading.Event | None = None,
     *,
-    team_id: uuid.UUID | None = None,
-    name_exists_checker: Callable[[str], bool] | None = None,
-) -> StagedDatasetImport:
-    """Validate an existing local folder and place it under ``data/datasets/<team_id>/<dataset_id>``."""
-    check_cancelled(cancel_event)
+    datasets_dir: Path | None = None,
+    allow_file: bool = False,
+) -> tuple[Path, Path]:
+    """Validate local import source against allowed roots, existence, and Rovon-managed dirs."""
     raw_source = source_path.strip()
     if not raw_source:
         raise ImportValidationError("Source path is required.")
 
     storage_backend = get_storage_backend()
-    if mode == "link" and not storage_backend.supports_local_link:
-        raise ImportValidationError(
-            "Local 'link' mode is not supported when ROVON_STORAGE_BACKEND=s3; use 'copy' mode instead."
-        )
-
     allowed_roots = get_allowed_local_import_roots()
     if storage_backend.backend_name == "s3" and not allowed_roots:
         raise ImportValidationError(
@@ -412,7 +508,10 @@ def prepare_local_dataset_import(
 
     if not candidate_source.exists():
         raise ImportValidationError(f"Source directory does not exist: {raw_source}")
-    if not candidate_source.is_dir():
+    if allow_file:
+        if not (candidate_source.is_dir() or candidate_source.is_file()):
+            raise ImportValidationError(f"Source path must be a directory or file: {raw_source}")
+    elif not candidate_source.is_dir():
         raise ImportValidationError(f"Source path must be a directory: {raw_source}")
 
     resolved_source = candidate_source.resolve()
@@ -449,6 +548,34 @@ def prepare_local_dataset_import(
             raise ImportValidationError(
                 "Source directory cannot be inside a team-managed Rovon datasets directory."
             )
+
+    if resolved_source.is_dir():
+        _validate_no_escaping_symlinks(resolved_source)
+    return resolved_source, target_datasets_dir
+
+
+def prepare_local_dataset_import(
+    source_path: str,
+    mode: LocalImportMode = "link",
+    dataset_name: str | None = None,
+    datasets_dir: Path | None = None,
+    cancel_event: threading.Event | None = None,
+    *,
+    team_id: uuid.UUID | None = None,
+    name_exists_checker: Callable[[str], bool] | None = None,
+) -> StagedDatasetImport:
+    """Validate an existing local folder and place it under ``data/datasets/<team_id>/<dataset_id>``."""
+    check_cancelled(cancel_event)
+    storage_backend = get_storage_backend()
+    if mode == "link" and not storage_backend.supports_local_link:
+        raise ImportValidationError(
+            "Local 'link' mode is not supported when ROVON_STORAGE_BACKEND=s3; use 'copy' mode instead."
+        )
+    resolved_source, target_datasets_dir = resolve_and_validate_local_import_source(
+        source_path,
+        datasets_dir=datasets_dir,
+        allow_file=False,
+    )
 
     final_name = sanitize_dataset_name(
         dataset_name if dataset_name and dataset_name.strip() else resolved_source.name
@@ -582,10 +709,13 @@ __all__ = [
     "ImportValidationError",
     "StagedDatasetImport",
     "create_import_staging_dir",
+    "extract_zip_to_staging_and_detect_hdf5",
     "import_dataset_zip",
     "import_dataset_zip_stream",
     "import_local_dataset",
     "index_staged_dataset_import",
     "prepare_local_dataset_import",
     "prepare_staged_zip_import",
+    "promote_extracted_lerobot_dataset",
+    "resolve_and_validate_local_import_source",
 ]

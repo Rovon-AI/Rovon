@@ -64,12 +64,16 @@ Implementation: [`authorization.py`](../backend/src/rovon_server/authorization.p
 - `POST /api/datasets/{dataset_id}/presence/leave` (`navigator.sendBeacon`-compatible)
 - `GET /api/teams/{team_id}/presence` — Active participants grouped by dataset within a team
 
-### Workspace, Datasets, Export & SSE (`dataset_router.py`)
+### Workspace, Datasets, Export & SSE (`dataset_router.py` / `hdf5_router.py`)
 - `POST /api/scan`, `GET /api/workspace/bootstrap`, `GET /api/datasets`
 - `DELETE /api/datasets/{dataset_id}`, `POST /api/datasets/{dataset_id}/move`
-- `POST /api/datasets/import`, `POST /api/datasets/import-local`
-- `GET /api/datasets/{dataset_id}/export`
-- `POST /api/datasets/{dataset_id}/export/jobs`, `GET /api/datasets/{dataset_id}/export/jobs/{job_id}`, `GET /api/datasets/{dataset_id}/export/jobs/{job_id}/download`
+- `POST /api/datasets/import` (supports `?async_hdf5=true` returning `202` `{async_job}` on auto-detected HDF5 ZIPs), `POST /api/datasets/import-local`
+- **ALOHA / ACT HDF5 Import (`hdf5_router.py`)**:
+  - `POST /api/datasets/import-hdf5/sessions`, `PUT /api/datasets/import-hdf5/sessions/{session_id}/files/{file_index}/chunks/{chunk_index}`, `POST /api/datasets/import-hdf5/sessions/{session_id}/commit`, `DELETE /api/datasets/import-hdf5/sessions/{session_id}` (32 MiB proxy-safe chunked multi-file upload)
+  - `POST /api/datasets/import-hdf5/jobs` (direct multipart), `POST /api/datasets/import-hdf5/local/jobs` (local path, enforces `ROVON_LOCAL_IMPORT_ALLOWED_ROOTS`)
+  - `GET /api/datasets/import/jobs/{job_id}`, `POST /api/datasets/import/jobs/{job_id}/cancel` (cross-node PG `NOTIFY`)
+- `GET /api/datasets/{dataset_id}/export`, `GET /api/datasets/{dataset_id}/export/estimate`
+- `POST /api/datasets/{dataset_id}/export/jobs` (`export_format`: `"lerobot_v3"` | `"hdf5"`, `hdf5_compression`: `"jpeg"` | `"uncompressed"`, `jpeg_quality`: `1..100` default `90`; returns `413` on `ROVON_MAX_EXPORT_BYTES` / free-disk limit), `GET /api/datasets/{dataset_id}/export/jobs/{job_id}`, `GET /api/datasets/{dataset_id}/export/jobs/{job_id}/download`
 - `GET /api/datasets/{dataset_id}/events` — SSE stream (`dataset_mutated`, `presence_changed`, `permissions_changed`, `access_revoked`)
 
 ### Episodes, History & Editing (`episode_router.py`)

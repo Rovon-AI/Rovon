@@ -167,3 +167,39 @@ pip install "rovon[s3]"
 - 招待 URL はフラグメント形式（`/invites#<token>`）、プレビュー／参加 API は `POST`（JSON body）のため、サーバー／プロキシのアクセスログやクエリ文字列にトークンは残りません。
 - 招待リンクの作成・復号コピーはチームの `owner` または `admin` ロールのみ可能です（`custom` で `can_manage_members` を持つメンバーは一覧確認・失効のみ可能）。
 - 再コピー用の暗号化保存には `ROVON_SECRET_KEY`（ドメイン分離 HKDF-SHA256＋AES-256-GCM、`(team_id, invite_id)` AAD）を共有します。複数サーバー運用時は**全 App サーバーで同一の `ROVON_SECRET_KEY`** を指定してください。鍵を変更すると既存リンクの再コピーは `409` になりますが、SHA-256 ハッシュによる参加判定自体は引き続き動作します。
+
+---
+
+## HDF5（ALOHA / ACT）相互互換仕様
+
+Rovon は内部標準形式を **LeRobot v3.0（Parquet + MP4）** に単一化したまま、標準依存 `h5py` を用いて ALOHA / ACT HDF5（`episode_*.hdf5`）との双方向変換を行います。
+
+### 環境変数によるサイズ上限
+
+| 変数名 | 既定値 | 用途 |
+| :--- | :--- | :--- |
+| `ROVON_MAX_EXPORT_BYTES` | `10737418240`（10 GiB） | **全エクスポート形式共通**（`lerobot_v3` および `hdf5` の JPEG / 非圧縮）の最大出力サイズ。`0` で無制限。実行前の推定サイズ＋空き容量チェック、および書き込み中の実サイズチェックの両方でガードします。 |
+| `ROVON_MAX_HDF5_UPLOAD_BYTES` | `2147483648`（2 GiB） | ブラウザ／直接 HDF5 アップロードの合計上限。`0` で無制限。数 GB 規模のデータセットはローカルパス取り込み（`POST /api/datasets/import-hdf5/local/jobs`）を利用してください。 |
+
+### データ対応表・往復属性
+
+| HDF5 パス / 属性 | LeRobot v3.0 / Rovon | 備考 |
+| :--- | :--- | :--- |
+| `/observations/qpos` `(T, D)` float32 | `observation.state` | 軸名は `attrs["state_names"]`（JSON）に保持 |
+| `/action` `(T, D)` float32 | `action` | 軸名は `attrs["action_names"]`（JSON）に保持 |
+| `/observations/qvel` `(T, D)` float32 | `observation.velocity` | 任意。存在時のみ相互変換 |
+| `/observations/effort` `(T, D)` float32 | `observation.effort` | 任意。存在時のみ相互変換 |
+| `/observations/images/<cam>` | `observation.images.<cam>` | 読取時は非圧縮 4D `uint8` / 2D ゼロパディング JPEG + `/compress_len` / 1D `vlen=uint8` JPEG の 3 形式に自動対応 |
+| `attrs["fps"]`, `robot_type`, `task`, `subtasks`, `sim` | データセット／エピソードメタデータ | ファイル内 attrs を優先（未記載時の既定 `fps=50`）。`subtasks` は JSON `[{"start_frame", "end_frame", "label"}]` |
+
+### JPEG 圧縮格納規約と非可逆再圧縮の注意
+
+- **エクスポート時（`hdf5_compression="jpeg"`、既定）**:
+  - 内部 MP4 からデコードした RGB `uint8` フレームを Pillow JPEG（`jpeg_quality` 既定 **`90`**、API のみ `1〜100` 指定可・UI には非表示）でエンコードします。
+  - `/observations/images/<cam>` は末尾 `0x00` パディング付きの 2D `uint8` 配列 `(T, max_len)` として格納します。
+  - `/compress_len` はソート済みカメラ順（`attrs["compress_len_cameras"]`）の `int64` 配列 `(num_cams, T)` として格納します。
+  - ルート属性に `attrs["compress"] = True` を設定します。
+  - ZIP 梱包時は CPU 負荷を抑えるため **`ZIP_STORED`**（無圧縮格納）を使用し、1 エピソード追加ごとに一時 `.hdf5` を即削除してディスク二重保持を防ぎます。
+- **非可逆再圧縮に関する注意**: 内部 MP4 映像から JPEG へ再圧縮する構造上、`jpeg_quality=100` を指定しても**元データと完全一致せず容量だけ大きく増加します**。通常は既定値の `90` で十分です。
+- **複数 App サーバー時のチャンク送信注意**: ブラウザ直接アップロードは Nginx / Cloudflare の 1 リクエスト上限回避のため **32 MiB** チャンクで 1 ファイルずつ送信します。ローカルステージングディスクを使う複数サーバー構成では、同一セッションのチャンクを同一ノードへ届けるスティッキーセッション（または `ROVON_DATASETS_DIR` 共有）を設定してください。
+- **セキュリティ**: インポート時に HDF5 の `ExternalLink`・`SoftLink`・外部ストレージ（`ds.external`）はすべて拒否します。ローカル HDF5 取り込みにも `ROVON_LOCAL_IMPORT_ALLOWED_ROOTS` およびシンボリックリンク脱出拒否がそのまま適用されます。

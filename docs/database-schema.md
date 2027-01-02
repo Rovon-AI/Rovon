@@ -17,10 +17,10 @@ Rovon targets **PostgreSQL exclusively** (SQLAlchemy 2.0 + `psycopg` v3); SQLite
 
 ---
 
-## 2. Tables (16 Total)
+## 2. Tables (17 Total)
 
 > [!NOTE]
-> Beyond the core tables below, the schema also includes `user_huggingface_tokens`, `team_invitations`, `team_bans`, `team_audit_logs`, `export_jobs`, and `hf_import_jobs` (plus `datasets.storage_bytes`, `datasets.hf_repo_id`, `datasets.hf_revision`, `curated_episodes.subtasks`, `curated_episodes.subtasks_updated_version`, and `teams.allow_invite_links`). See `backend/src/rovon_server/database.py` for full column definitions.
+> Beyond the core tables below, the schema also includes `user_huggingface_tokens`, `team_invitations`, `team_bans`, `team_audit_logs`, `export_jobs` (with `export_format`, `hdf5_compression`, `jpeg_quality`), `hf_import_jobs`, and `dataset_import_jobs` (plus `datasets.storage_bytes`, `datasets.hf_repo_id`, `datasets.hf_revision`, `curated_episodes.subtasks`, `curated_episodes.subtasks_updated_version`, and `teams.allow_invite_links`). See `backend/src/rovon_server/database.py` for full column definitions.
 
 ### Datasets & Curation
 

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -31,10 +31,18 @@ from .authorization import (
     verify_sse_dataset_access_short_lived,
 )
 from .database import Dataset, TeamMember, User, get_db
+from .dataset_import_jobs import dataset_import_job_manager
 from .editor import EditNotFoundError, EditValidationError
 from .editor_reset import ResetOptions, preview_reset_dataset, reset_dataset
 from .export_jobs import ExportJobNotReadyError, export_job_manager
+from .export_limits import (
+    ExportFormat,
+    ExportSizeLimitExceededError,
+    Hdf5ImageCompression,
+    estimate_export_size,
+)
 from .exporter import ExportNotFoundError, ExportValidationError, export_dataset_zip
+from .hdf5_importer import Hdf5ImportOptions, discover_hdf5_episode_files
 from .importer import (
     ZIP_UPLOAD_FILENAME,
     DatasetConflictError,
@@ -42,13 +50,16 @@ from .importer import (
     ImportValidationError,
     StagedDatasetImport,
     create_import_staging_dir,
+    extract_zip_to_staging_and_detect_hdf5,
     index_staged_dataset_import,
     prepare_local_dataset_import,
     prepare_staged_zip_import,
+    promote_extracted_lerobot_dataset,
 )
 from .models import (
     DatasetSummary,
     DeleteDatasetResponse,
+    ExportEstimateResponse,
     ExportJobCreateRequest,
     ExportJobStatus,
     ImportDatasetResult,
@@ -294,9 +305,10 @@ def post_move_dataset(
 async def post_import_dataset(
     request: Request,
     team_id: str | None = Query(default=None),
+    async_hdf5: bool = Query(default=False),
     current_user: User = Depends(require_authenticated_user),
 ) -> ImportDatasetResult | Response:
-    """Stream-unpack a LeRobot v3.0+ ZIP directly onto the dataset volume and index it."""
+    """Stream-unpack a LeRobot v3.0+ (or auto-detected ALOHA HDF5) ZIP and index it."""
     resolved_team_id = await _resolve_import_team_short_lived(request.app, current_user, team_id)
     target_datasets_dir, staging_dir = await run_in_threadpool(create_import_staging_dir)
     zip_path = staging_dir / ZIP_UPLOAD_FILENAME
@@ -313,17 +325,76 @@ async def post_import_dataset(
             await run_in_threadpool(shutil.rmtree, staging_dir, True)
             raise
 
-        staged = await _run_cancellable_in_threadpool(
-            request,
-            prepare_staged_zip_import,
-            zip_path=zip_path,
-            staging_dir=staging_dir,
-            target_datasets_dir=target_datasets_dir,
-            original_filename=original_filename,
-            dataset_name=dataset_name,
-            team_id=resolved_team_id,
-            unlink_source_zip=True,
-        )
+        if async_hdf5:
+            try:
+                extract_dir, detected_name, is_hdf5 = await _run_cancellable_in_threadpool(
+                    request,
+                    extract_zip_to_staging_and_detect_hdf5,
+                    zip_path,
+                    staging_dir,
+                    original_filename,
+                    unlink_source_zip=True,
+                )
+            except BaseException:
+                await run_in_threadpool(shutil.rmtree, staging_dir, True)
+                raise
+
+            if is_hdf5:
+                episode_files = await run_in_threadpool(discover_hdf5_episode_files, extract_dir)
+                final_name = (
+                    dataset_name.strip() if dataset_name and dataset_name.strip() else detected_name
+                )
+                user_id = current_user.id
+
+                def _start_zip_hdf5(db: Session):
+                    return dataset_import_job_manager.start_staged_hdf5_job(
+                        staging_dir=staging_dir,
+                        target_datasets_dir=target_datasets_dir,
+                        episode_files=episode_files,
+                        dataset_name=final_name,
+                        team_id=resolved_team_id,
+                        created_by=user_id,
+                        options=Hdf5ImportOptions(),
+                        source_type="hdf5_zip",
+                        session=db,
+                    )
+
+                job = await run_with_short_lived_db(request.app, _start_zip_hdf5)
+                return JSONResponse(status_code=202, content={"async_job": job.model_dump()})
+
+            # Already extracted LeRobot ZIP: continue validating/promoting from extract_dir.
+            staged = await _run_cancellable_in_threadpool(
+                request,
+                prepare_staged_zip_import,
+                zip_path=zip_path,
+                staging_dir=staging_dir,
+                target_datasets_dir=target_datasets_dir,
+                original_filename=original_filename,
+                dataset_name=dataset_name,
+                team_id=resolved_team_id,
+                unlink_source_zip=True,
+            ) if zip_path.exists() else await _run_cancellable_in_threadpool(
+                request,
+                promote_extracted_lerobot_dataset,
+                extract_dir=extract_dir,
+                staging_dir=staging_dir,
+                target_datasets_dir=target_datasets_dir,
+                fallback_name=detected_name,
+                dataset_name=dataset_name,
+                team_id=resolved_team_id,
+            )
+        else:
+            staged = await _run_cancellable_in_threadpool(
+                request,
+                prepare_staged_zip_import,
+                zip_path=zip_path,
+                staging_dir=staging_dir,
+                target_datasets_dir=target_datasets_dir,
+                original_filename=original_filename,
+                dataset_name=dataset_name,
+                team_id=resolved_team_id,
+                unlink_source_zip=True,
+            )
         try:
             return await _index_staged_dataset(
                 request.app,
@@ -435,6 +506,31 @@ async def get_export_dataset(
     )
 
 
+@router.get("/datasets/{dataset_id}/export/estimate", response_model=ExportEstimateResponse)
+def get_export_estimate(
+    dataset_id: str,
+    export_format: ExportFormat = Query(default="lerobot_v3"),
+    hdf5_compression: Hdf5ImageCompression = Query(default="jpeg"),
+    jpeg_quality: int = Query(default=90, ge=1, le=100),
+    _auth_ctx: AuthorizedDatasetContext = Depends(require_dataset_permission("can_export")),
+    db: Session = Depends(get_db),
+) -> ExportEstimateResponse:
+    """Estimate export output size and check ROVON_MAX_EXPORT_BYTES + free disk before starting."""
+    try:
+        data = estimate_export_size(
+            dataset_id,
+            export_format=export_format,
+            hdf5_compression=hdf5_compression,
+            jpeg_quality=jpeg_quality,
+            session=db,
+        )
+        return ExportEstimateResponse(**data)
+    except ExportNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ExportValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/datasets/{dataset_id}/export/jobs", response_model=ExportJobStatus, status_code=202)
 def post_start_export_job(
     dataset_id: str,
@@ -442,16 +538,21 @@ def post_start_export_job(
     auth_ctx: AuthorizedDatasetContext = Depends(require_dataset_permission("can_export")),
     db: Session = Depends(get_db),
 ) -> ExportJobStatus:
-    """Start an asynchronous sharded export job for ``dataset_id``."""
+    """Start an asynchronous sharded export job (LeRobot v3.0 or ALOHA HDF5)."""
     try:
         job = export_job_manager.start_job(
             dataset_id,
             episodes_per_shard=payload.episodes_per_shard if payload else None,
+            export_format=payload.export_format if payload else "lerobot_v3",
+            hdf5_compression=payload.hdf5_compression if payload else "jpeg",
+            jpeg_quality=payload.jpeg_quality if payload else 90,
             created_by_user_id=str(auth_ctx.user.id),
             session=db,
         )
         db.commit()
         return job
+    except ExportSizeLimitExceededError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except ExportNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ExportValidationError as exc:

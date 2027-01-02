@@ -1,0 +1,111 @@
+name: Weekly HDF5 & Live S3 Interop
+
+on:
+  schedule:
+    - cron: "0 3 * * 0" # Weekly on Sunday 03:00 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  live-s3-seaweedfs:
+    name: Live S3 Integration (PostgreSQL + SeaweedFS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rovon
+          POSTGRES_PASSWORD: rovon
+          POSTGRES_DB: rovon
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U rovon -d rovon"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      seaweedfs:
+        image: chrislusf/seaweedfs:4.60
+        command: "server -ip=0.0.0.0 -s3 -s3.port=8333"
+        ports:
+          - 8333:8333
+        options: >-
+          --health-cmd="wget -qO- http://127.0.0.1:9333/cluster/status || exit 1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Install backend dependencies (with s3 extra)
+        working-directory: backend
+        run: uv sync --frozen --extra s3
+
+      - name: Run live SeaweedFS S3 integration tests
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://rovon:rovon@127.0.0.1:5432/rovon
+          ROVON_LIVE_S3_TESTS: "1"
+          ROVON_S3_PROVIDER: seaweedfs
+          ROVON_S3_BUCKET: rovon-weekly-ci
+          ROVON_S3_ENDPOINT_URL: http://127.0.0.1:8333
+          ROVON_S3_PUBLIC_ENDPOINT_URL: http://127.0.0.1:8333
+          ROVON_S3_ACCESS_KEY_ID: any
+          ROVON_S3_SECRET_ACCESS_KEY: any
+        run: uv run python -m unittest tests.test_live_s3_providers -v
+
+  live-hf-hdf5-interop:
+    name: Live Hugging Face HDF5 <-> LeRobot Round-Trip
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rovon
+          POSTGRES_PASSWORD: rovon
+          POSTGRES_DB: rovon
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U rovon -d rovon"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Install backend dependencies (with s3 extra)
+        working-directory: backend
+        run: uv sync --frozen --extra s3
+
+      - name: Run live Hugging Face HDF5 <-> LeRobot tests
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://rovon:rovon@127.0.0.1:5432/rovon
+          ROVON_LIVE_HF_HDF5_TESTS: "1"
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: uv run python -m unittest tests.test_live_hf_hdf5 -v

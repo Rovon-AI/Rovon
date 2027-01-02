@@ -167,3 +167,39 @@ Security notes:
 - Invite URLs use fragment tokens (`/invites#<token>`) and `POST /api/invites/preview` / `POST /api/invites/accept` so tokens never appear in server/proxy access logs or query strings.
 - Only team `owner` and `admin` roles may create or decrypt/copy invite links (`custom` roles with `can_manage_members` can still inspect and revoke active links).
 - Reusable invite link copy storage reuses `ROVON_SECRET_KEY` (domain-separated HKDF-SHA256 + AES-256-GCM with `(team_id, invite_id)` AAD). **Set the same `ROVON_SECRET_KEY` across all App servers** in multi-instance deployments; rotating the key disables re-copy for existing rows (`409`) without breaking SHA-256 hash-based redemption.
+
+---
+
+## HDF5 (ALOHA / ACT) Interoperability Specification
+
+Rovon keeps **LeRobot v3.0 (Parquet + MP4)** as its canonical internal format and converts ALOHA / ACT HDF5 (`episode_*.hdf5`) bidirectionally on import and export (using core dependency `h5py`).
+
+### Environment Limits
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `ROVON_MAX_EXPORT_BYTES` | `10737418240` (10 GiB) | Maximum allowed export output size across **all** formats (`lerobot_v3` and `hdf5`, JPEG or uncompressed). Set `0` to disable. Enforced both before job start (estimate + free disk check) and during writing. |
+| `ROVON_MAX_HDF5_UPLOAD_BYTES` | `2147483648` (2 GiB) | Maximum cumulative size for browser/direct HDF5 uploads. Set `0` to disable. For multi-GB datasets, use local path import (`POST /api/datasets/import-hdf5/local/jobs`). |
+
+### Canonical Mapping & Round-Trip Attributes
+
+| HDF5 Path / Attribute | LeRobot v3.0 / Rovon | Notes |
+| :--- | :--- | :--- |
+| `/observations/qpos` `(T, D)` float32 | `observation.state` | Axis names saved in `attrs["state_names"]` (JSON) |
+| `/action` `(T, D)` float32 | `action` | Axis names saved in `attrs["action_names"]` (JSON) |
+| `/observations/qvel` `(T, D)` float32 | `observation.velocity` | Optional; preserved when present |
+| `/observations/effort` `(T, D)` float32 | `observation.effort` | Optional; preserved when present |
+| `/observations/images/<cam>` | `observation.images.<cam>` | Supports 4D raw `uint8`, 2D zero-padded JPEG + `/compress_len`, and 1D `vlen=uint8` JPEG on import |
+| `attrs["fps"]`, `robot_type`, `task`, `subtasks`, `sim` | Dataset / Episode metadata | Attrs take precedence over import form defaults (fallback `fps=50`); `subtasks` stored as JSON `[{"start_frame", "end_frame", "label"}]` |
+
+### JPEG Compression Storage Convention & Lossy Re-Compression Note
+
+- **Export (`hdf5_compression="jpeg"`, default)**:
+  - Each decoded RGB `uint8` frame is encoded with Pillow JPEG (`jpeg_quality` default **`90`**, API-only `1..100`; hidden from Export UI).
+  - `/observations/images/<cam>` is written as a 2D `uint8` dataset `(T, max_len)` with `0x00` right-padding.
+  - `/compress_len` is written as an `int64` dataset `(num_cams, T)` ordered by sorted camera names (`attrs["compress_len_cameras"]`).
+  - Root attribute `attrs["compress"] = True` is set.
+  - ZIP archives use **`ZIP_STORED`** (no double-compression CPU overhead), and each temporary `episode_*.hdf5` is unlinked immediately after being appended to the ZIP to avoid 2× disk bloat.
+- **Lossy Re-Compression Caveat**: Because Rovon exports JPEG frames by decoding its internal MP4 video, export is **lossy**. Even `jpeg_quality=100` will **not** reproduce pre-import uncompressed pixels bit-for-bit and only inflates output size; the default `90` is recommended for normal workflows.
+- **Multi-Server Chunked Upload Note**: Browser HDF5 uploads send files sequentially in **32 MiB** chunks (`PUT /api/datasets/import-hdf5/sessions/{session_id}/files/{file_index}/chunks/{chunk_index}`) to stay under Nginx / Cloudflare request limits. In multi-App-server deployments using local staging disks, configure sticky sessions (or share `ROVON_DATASETS_DIR`) so all chunks for one session reach the same server.
+- **Security**: HDF5 `ExternalLink`, `SoftLink`, and external-storage datasets (`ds.external`) are rejected on import. Local HDF5 imports follow the exact same `ROVON_LOCAL_IMPORT_ALLOWED_ROOTS` and symlink-escape protections as LeRobot local imports.

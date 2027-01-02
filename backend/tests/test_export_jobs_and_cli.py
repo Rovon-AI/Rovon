@@ -52,6 +52,10 @@ class ExportJobManagerTests(unittest.TestCase):
 
         with (
             patch("rovon_server.export_jobs.validate_exportable_dataset", return_value=2),
+            patch(
+                "rovon_server.export_jobs.estimate_export_size",
+                return_value={"exceeds_limit": False, "exceeds_available_disk": False, "limit_error_message": None},
+            ),
             patch("rovon_server.export_jobs.export_dataset_zip", side_effect=_fake_export),
         ):
             initial = manager.start_job("demo_ds", created_by_user_id="user-1")
@@ -97,6 +101,10 @@ class ExportJobManagerTests(unittest.TestCase):
         manager = ExportJobManager(persist_to_db=False)
         with (
             patch("rovon_server.export_jobs.validate_exportable_dataset", return_value=1),
+            patch(
+                "rovon_server.export_jobs.estimate_export_size",
+                return_value={"exceeds_limit": False, "exceeds_available_disk": False, "limit_error_message": None},
+            ),
             patch(
                 "rovon_server.export_jobs.export_dataset_zip",
                 side_effect=RuntimeError("ffmpeg failed"),
@@ -146,6 +154,10 @@ class ExportJobManagerTests(unittest.TestCase):
 
         with (
             patch("rovon_server.export_jobs.validate_exportable_dataset", return_value=1),
+            patch(
+                "rovon_server.export_jobs.estimate_export_size",
+                return_value={"exceeds_limit": False, "exceeds_available_disk": False, "limit_error_message": None},
+            ),
             patch("rovon_server.export_jobs.export_dataset_zip", side_effect=_blocking_export),
         ):
             jobs = [manager.start_job(f"ds_{i}") for i in range(4)]

@@ -583,10 +583,36 @@ class ScanResult(BaseModel):
     errors: list[str] = Field(default_factory=list)
 
 
+ExportFormat = Literal["lerobot_v3", "hdf5"]
+Hdf5ImageCompression = Literal["jpeg", "uncompressed"]
+
+
 class ExportJobCreateRequest(BaseModel):
     """Optional configuration for asynchronous sharded dataset export."""
 
     episodes_per_shard: int | None = Field(default=None, ge=1, le=10000)
+    export_format: ExportFormat = "lerobot_v3"
+    hdf5_compression: Hdf5ImageCompression = "jpeg"
+    jpeg_quality: int = Field(default=90, ge=1, le=100)
+
+
+class ExportEstimateResponse(BaseModel):
+    """Pre-export size estimate, warning flags, and server/disk limit check."""
+
+    dataset_id: str
+    export_format: ExportFormat = "lerobot_v3"
+    hdf5_compression: Hdf5ImageCompression | None = None
+    active_episodes: int = Field(ge=0)
+    active_frames: int = Field(ge=0)
+    estimated_bytes: int = Field(ge=0)
+    warning_threshold_bytes: int = Field(ge=0)
+    max_export_bytes: int = Field(ge=0)
+    available_disk_bytes: int | None = None
+    exceeds_warning: bool = False
+    exceeds_limit: bool = False
+    exceeds_available_disk: bool = False
+    warning_message: str | None = None
+    limit_error_message: str | None = None
 
 
 class ExportJobStatus(BaseModel):
@@ -595,6 +621,8 @@ class ExportJobStatus(BaseModel):
     job_id: str
     dataset_id: str
     target: Literal["zip", "huggingface"] = "zip"
+    export_format: ExportFormat = "lerobot_v3"
+    hdf5_compression: Hdf5ImageCompression | None = None
     status: Literal["queued", "running", "completed", "failed", "cancelled"]
     stage: str
     progress_percent: int = Field(ge=0, le=100)
@@ -606,6 +634,65 @@ class ExportJobStatus(BaseModel):
     hf_repo_url: str | None = None
     hf_commit_url: str | None = None
     hf_pr_url: str | None = None
+    error: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class Hdf5UploadSessionFileSpec(BaseModel):
+    """Declared file metadata for chunked multi-file HDF5 browser upload sessions."""
+
+    filename: str = Field(min_length=1, max_length=255)
+    size_bytes: int = Field(gt=0)
+
+
+class Hdf5UploadSessionCreateRequest(BaseModel):
+    """Request to create a staged chunked HDF5 upload session."""
+
+    dataset_name: str | None = Field(default=None, max_length=128)
+    team_id: str | None = None
+    files: list[Hdf5UploadSessionFileSpec] = Field(min_length=1)
+    fps: float = Field(default=50.0, gt=0, le=1000.0)
+    robot_type: str | None = Field(default=None, max_length=128)
+    default_task: str | None = Field(default=None, max_length=500)
+    swap_bgr_rgb: StrictBool = False
+
+
+class Hdf5UploadSessionResponse(BaseModel):
+    """Allocated chunked HDF5 upload session metadata."""
+
+    session_id: str
+    dataset_name: str
+    file_count: int = Field(ge=1)
+    chunk_size_bytes: int = Field(ge=1)
+    max_upload_bytes: int = Field(ge=0)
+
+
+class Hdf5LocalImportJobRequest(BaseModel):
+    """Request to start an async ALOHA/ACT HDF5 import from a local folder or file."""
+
+    source_path: str = Field(min_length=1)
+    dataset_name: str | None = Field(default=None, max_length=128)
+    team_id: str | None = None
+    fps: float = Field(default=50.0, gt=0, le=1000.0)
+    robot_type: str | None = Field(default=None, max_length=128)
+    default_task: str | None = Field(default=None, max_length=500)
+    swap_bgr_rgb: StrictBool = False
+
+
+class DatasetImportJobStatus(BaseModel):
+    """Progress and outcome of an asynchronous HDF5 dataset import job."""
+
+    job_id: str
+    source_type: Literal["hdf5_files", "hdf5_zip", "hdf5_local"]
+    dataset_name: str
+    team_id: str
+    status: Literal["queued", "running", "completed", "failed", "cancelled"]
+    stage: str
+    progress_percent: int = Field(ge=0, le=100)
+    processed_episodes: int = 0
+    total_episodes: int = 0
+    result: ImportDatasetResult | None = None
     error: str | None = None
     created_at: str
     updated_at: str

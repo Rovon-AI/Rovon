@@ -34,6 +34,7 @@ from .scanner_metadata import (
     extract_cameras,
     format_camera_label,
     load_episode_rows,
+    load_subtasks_lookup,
     load_task_lookup,
     make_episode_id,
     normalize_tasks,
@@ -53,11 +54,12 @@ def _sync_curated_episodes_on_scan(
     episode_values: list[dict[str, Any]],
     newly_inserted_ids: set[str],
     existing_deleted_by_source: dict[str, bool],
+    subtasks_by_episode: dict[int, list[dict[str, Any]]] | None = None,
 ) -> None:
     """Create initial ``curated_episodes`` or append only newly discovered source episodes.
 
     Why: rescans must only refresh physical Layer-1 ``episodes`` shards and never overwrite
-    existing Trim, Split, Merge, Task, or Delete curations in Layer-2 ``curated_episodes``.
+    existing Trim, Split, Merge, Task, Subtask, or Delete curations in Layer-2 ``curated_episodes``.
     """
     max_sort_key = session.scalar(
         select(CuratedEpisode.sort_key)
@@ -66,6 +68,22 @@ def _sync_curated_episodes_on_scan(
         .limit(1)
     )
     now_dt = datetime.now(UTC)
+
+    def _valid_subtasks_for(ep_val: dict[str, Any]) -> list[dict[str, Any]]:
+        if not subtasks_by_episode:
+            return []
+        ep_len = int(ep_val["length"])
+        raw_items = subtasks_by_episode.get(int(ep_val["episode_index"])) or []
+        return [
+            {
+                "id": str(item.get("id") or uuid.uuid4()),
+                "start_frame": int(item["start_frame"]),
+                "end_frame": int(item["end_frame"]),
+                "label": str(item.get("label", "")),
+            }
+            for item in raw_items
+            if 0 <= int(item["start_frame"]) < int(item["end_frame"]) <= ep_len
+        ]
 
     if max_sort_key is None:
         initial_keys = generate_initial_keys(len(episode_values))
@@ -88,6 +106,7 @@ def _sync_curated_episodes_on_scan(
                             "end_frame": max(0, ep_len - 1),
                         }
                     ],
+                    "subtasks": _valid_subtasks_for(ep_val),
                     "is_deleted": bool(existing_deleted_by_source.get(src_id, False)),
                     "updated_at": now_dt,
                 }
@@ -124,6 +143,7 @@ def _sync_curated_episodes_on_scan(
                         "end_frame": max(0, ep_len - 1),
                     }
                 ],
+                "subtasks": _valid_subtasks_for(ep_val),
                 "is_deleted": False,
                 "updated_at": now_dt,
             }
@@ -142,6 +162,7 @@ def _upsert_dataset_and_episodes(
     preloaded_info: dict[str, Any] | None = None,
     preloaded_episode_rows: list[dict[str, Any]] | None = None,
     preloaded_task_lookup: dict[int, str] | None = None,
+    preloaded_subtasks_by_episode: dict[int, list[dict[str, Any]]] | None = None,
     default_team_id: uuid.UUID | None = None,
     created_by: uuid.UUID | None = None,
     dataset_id: str | None = None,
@@ -282,12 +303,18 @@ def _upsert_dataset_and_episodes(
         session.execute(ep_stmt)
 
     session.flush()
+    subtasks_lookup = (
+        preloaded_subtasks_by_episode
+        if preloaded_subtasks_by_episode is not None
+        else load_subtasks_lookup(dataset_root)
+    )
     _sync_curated_episodes_on_scan(
         session=session,
         dataset_id=resolved_id,
         episode_values=episode_values,
         newly_inserted_ids=newly_inserted_ids,
         existing_deleted_by_source=existing_deleted_by_source,
+        subtasks_by_episode=subtasks_lookup,
     )
 
     return resolved_id, len(episode_rows)
@@ -405,6 +432,7 @@ def index_single_dataset(
     preloaded_info: dict[str, Any] | None = None,
     preloaded_episode_rows: list[dict[str, Any]] | None = None,
     preloaded_task_lookup: dict[int, str] | None = None,
+    preloaded_subtasks_by_episode: dict[int, list[dict[str, Any]]] | None = None,
     team_id: uuid.UUID | None = None,
     created_by: uuid.UUID | None = None,
     dataset_id: str | None = None,
@@ -425,6 +453,7 @@ def index_single_dataset(
                 preloaded_info=preloaded_info,
                 preloaded_episode_rows=preloaded_episode_rows,
                 preloaded_task_lookup=preloaded_task_lookup,
+                preloaded_subtasks_by_episode=preloaded_subtasks_by_episode,
                 default_team_id=team_id,
                 created_by=created_by,
                 dataset_id=dataset_id,
@@ -442,6 +471,7 @@ def index_single_dataset(
             preloaded_info=preloaded_info,
             preloaded_episode_rows=preloaded_episode_rows,
             preloaded_task_lookup=preloaded_task_lookup,
+            preloaded_subtasks_by_episode=preloaded_subtasks_by_episode,
             default_team_id=team_id,
             created_by=created_by,
             dataset_id=dataset_id,
