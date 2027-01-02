@@ -71,6 +71,11 @@
 - **ALOHA / ACT HDF5 インポート（`hdf5_router.py`）**:
   - `POST /api/datasets/import-hdf5/sessions`, `PUT /api/datasets/import-hdf5/sessions/{session_id}/files/{file_index}/chunks/{chunk_index}`, `POST /api/datasets/import-hdf5/sessions/{session_id}/commit`, `DELETE /api/datasets/import-hdf5/sessions/{session_id}`（32 MiB チャンク分割の複数ファイル順次送信）
   - `POST /api/datasets/import-hdf5/jobs`（直接 multipart）, `POST /api/datasets/import-hdf5/local/jobs`（ローカルパス、`ROVON_LOCAL_IMPORT_ALLOWED_ROOTS` を適用）
+- **ROS 2 CDR MCAP インポート（`mcap_router.py`）**:
+  - `POST /api/datasets/import-mcap/inspect-summary`（送信前の末尾 8 MiB スライス＋任意の `head_magic` 検査）, `POST /api/datasets/import-mcap/inspect-local`（`ROVON_LOCAL_IMPORT_ALLOWED_ROOTS` 適用）
+  - `POST /api/datasets/import-mcap/sessions`, `PUT /api/datasets/import-mcap/sessions/{session_id}/files/{file_index}/chunks/{chunk_index}`, `POST /api/datasets/import-mcap/sessions/{session_id}/inspect`（未インデックス向けアップロード後検査）, `POST /api/datasets/import-mcap/sessions/{session_id}/commit`（オプション上書き可）, `DELETE /api/datasets/import-mcap/sessions/{session_id}`
+  - `POST /api/datasets/import-mcap/jobs`（直接 multipart）, `POST /api/datasets/import-mcap/local/jobs`（ローカルパス、`ROVON_LOCAL_IMPORT_ALLOWED_ROOTS` 適用）
+- **共通非同期インポートジョブ管理（`hdf5_router.py`）**:
   - `GET /api/datasets/import/jobs/{job_id}`, `POST /api/datasets/import/jobs/{job_id}/cancel`（クロスノード PG `NOTIFY` キャンセル）
 - `GET /api/datasets/{dataset_id}/export`, `GET /api/datasets/{dataset_id}/export/estimate`
 - `POST /api/datasets/{dataset_id}/export/jobs`（`export_format`: `"lerobot_v3"` | `"hdf5"`, `hdf5_compression`: `"jpeg"` | `"uncompressed"`, `jpeg_quality`: `1〜100` 既定 `90`。`ROVON_MAX_EXPORT_BYTES` / 空き容量超過時は `413`）, `GET /api/datasets/{dataset_id}/export/jobs/{job_id}`, `GET /api/datasets/{dataset_id}/export/jobs/{job_id}/download`

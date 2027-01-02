@@ -71,6 +71,11 @@ Implementation: [`authorization.py`](../backend/src/rovon_server/authorization.p
 - **ALOHA / ACT HDF5 Import (`hdf5_router.py`)**:
   - `POST /api/datasets/import-hdf5/sessions`, `PUT /api/datasets/import-hdf5/sessions/{session_id}/files/{file_index}/chunks/{chunk_index}`, `POST /api/datasets/import-hdf5/sessions/{session_id}/commit`, `DELETE /api/datasets/import-hdf5/sessions/{session_id}` (32 MiB proxy-safe chunked multi-file upload)
   - `POST /api/datasets/import-hdf5/jobs` (direct multipart), `POST /api/datasets/import-hdf5/local/jobs` (local path, enforces `ROVON_LOCAL_IMPORT_ALLOWED_ROOTS`)
+- **ROS 2 CDR MCAP Import (`mcap_router.py`)**:
+  - `POST /api/datasets/import-mcap/inspect-summary` (pre-upload tail slice `<= 8 MiB` + optional `head_magic`), `POST /api/datasets/import-mcap/inspect-local` (enforces `ROVON_LOCAL_IMPORT_ALLOWED_ROOTS`)
+  - `POST /api/datasets/import-mcap/sessions`, `PUT /api/datasets/import-mcap/sessions/{session_id}/files/{file_index}/chunks/{chunk_index}`, `POST /api/datasets/import-mcap/sessions/{session_id}/inspect` (unindexed fallback), `POST /api/datasets/import-mcap/sessions/{session_id}/commit` (optional options override), `DELETE /api/datasets/import-mcap/sessions/{session_id}`
+  - `POST /api/datasets/import-mcap/jobs` (direct multipart), `POST /api/datasets/import-mcap/local/jobs` (local path, enforces `ROVON_LOCAL_IMPORT_ALLOWED_ROOTS`)
+- **Shared Async Import Job Tracking (`hdf5_router.py`)**:
   - `GET /api/datasets/import/jobs/{job_id}`, `POST /api/datasets/import/jobs/{job_id}/cancel` (cross-node PG `NOTIFY`)
 - `GET /api/datasets/{dataset_id}/export`, `GET /api/datasets/{dataset_id}/export/estimate`
 - `POST /api/datasets/{dataset_id}/export/jobs` (`export_format`: `"lerobot_v3"` | `"hdf5"`, `hdf5_compression`: `"jpeg"` | `"uncompressed"`, `jpeg_quality`: `1..100` default `90`; returns `413` on `ROVON_MAX_EXPORT_BYTES` / free-disk limit), `GET /api/datasets/{dataset_id}/export/jobs/{job_id}`, `GET /api/datasets/{dataset_id}/export/jobs/{job_id}/download`

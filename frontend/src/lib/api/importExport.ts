@@ -11,6 +11,9 @@ import type {
   ImportDatasetResult,
   ImportUploadProgress,
   LocalImportRequest,
+  McapImportOptions,
+  McapInspectResponse,
+  McapLocalImportRequest,
 } from "@/types/rovon";
 import {
   API_BASE_URL,
@@ -587,6 +590,325 @@ export async function importLocalHdf5Dataset(
       robot_type: payload.robot_type?.trim() || undefined,
       default_task: payload.default_task?.trim() || undefined,
       swap_bgr_rgb: Boolean(payload.swap_bgr_rgb),
+    }),
+    signal: options?.signal,
+  });
+  options?.onJobProgress?.(job);
+  return pollDatasetImportJob(job, {
+    signal: options?.signal,
+    onProgress: options?.onJobProgress,
+  });
+}
+
+const MCAP_INSPECT_TAIL_BYTES = 8 * 1024 * 1024;
+const MCAP_MAGIC_BYTES = 8;
+
+async function readErrorDetail(response: Response, fallback: string): Promise<string> {
+  try {
+    const parsed = (await response.json()) as { detail?: string };
+    if (typeof parsed.detail === "string" && parsed.detail.length > 0) {
+      return parsed.detail;
+    }
+  } catch {
+    // Ignore non-JSON error body.
+  }
+  return fallback;
+}
+
+function serializeMcapImportOptions(options: McapImportOptions): Record<string, unknown> {
+  return {
+    fps: options.fps ?? undefined,
+    cameras: options.cameras.map((cam) => ({
+      topic: cam.topic.trim(),
+      camera_name: cam.camera_name?.trim() || undefined,
+    })),
+    state_topic: options.state_topic?.topic?.trim()
+      ? {
+          topic: options.state_topic.topic.trim(),
+          field: options.state_topic.field?.trim() || undefined,
+        }
+      : undefined,
+    action_mode: options.action_mode,
+    action_topic:
+      options.action_mode === "topic" && options.action_topic?.topic?.trim()
+        ? {
+            topic: options.action_topic.topic.trim(),
+            field: options.action_topic.field?.trim() || undefined,
+          }
+        : undefined,
+    include_joint_velocity: Boolean(options.include_joint_velocity),
+    include_joint_effort: Boolean(options.include_joint_effort),
+    robot_type: options.robot_type?.trim() || undefined,
+    default_task: options.default_task?.trim() || undefined,
+    swap_bgr_rgb: Boolean(options.swap_bgr_rgb),
+  };
+}
+
+export async function inspectMcapSummary(
+  file: File,
+  signal?: AbortSignal,
+): Promise<McapInspectResponse> {
+  if (IS_DEMO_MODE) {
+    throw new ApiError(
+      "MCAP import is disabled in the static browser demo.",
+      403,
+      { code: "demo_mode_disabled" },
+    );
+  }
+  const formData = new FormData();
+  const isPartial = file.size > MCAP_INSPECT_TAIL_BYTES;
+  const tailSlice = isPartial
+    ? file.slice(file.size - MCAP_INSPECT_TAIL_BYTES, file.size)
+    : file;
+  formData.append("tail_file", tailSlice, file.name);
+  formData.append("total_size", String(file.size));
+  formData.append("filename", file.name);
+  if (isPartial) {
+    formData.append("head_magic", file.slice(0, MCAP_MAGIC_BYTES), "head.bin");
+  }
+  const response = await fetch(`${API_BASE_URL}/api/datasets/import-mcap/inspect-summary`, {
+    method: "POST",
+    credentials: "include",
+    body: formData,
+    signal,
+  });
+  if (!response.ok) {
+    if (response.status === 401) {
+      notifyUnauthorized();
+    }
+    const detail = await readErrorDetail(response, `MCAP inspect failed: ${response.status}`);
+    throw new ApiError(detail, response.status);
+  }
+  return (await response.json()) as McapInspectResponse;
+}
+
+export async function inspectLocalMcap(
+  sourcePath: string,
+  teamId?: string,
+  signal?: AbortSignal,
+): Promise<McapInspectResponse> {
+  return requestJson<McapInspectResponse>("/api/datasets/import-mcap/inspect-local", {
+    ...jsonRequestInit("POST", {
+      source_path: sourcePath.trim(),
+      team_id: teamId?.trim() || undefined,
+    }),
+    signal,
+  });
+}
+
+export async function createMcapUploadSession(
+  files: File[],
+  options: {
+    datasetName?: string;
+    teamId?: string;
+    mcapOptions: McapImportOptions;
+  },
+  signal?: AbortSignal,
+): Promise<Hdf5UploadSessionResponse> {
+  return requestJson<Hdf5UploadSessionResponse>("/api/datasets/import-mcap/sessions", {
+    ...jsonRequestInit("POST", {
+      dataset_name: options.datasetName?.trim() || undefined,
+      team_id: options.teamId?.trim() || undefined,
+      files: files.map((file) => ({ filename: file.name, size_bytes: file.size })),
+      options: serializeMcapImportOptions(options.mcapOptions),
+    }),
+    signal,
+  });
+}
+
+export async function uploadMcapSessionChunk(
+  sessionId: string,
+  fileIndex: number,
+  chunkIndex: number,
+  chunk: Blob,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/datasets/import-mcap/sessions/${encodeURIComponent(sessionId)}/files/${fileIndex}/chunks/${chunkIndex}`,
+    {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: chunk,
+      signal,
+    },
+  );
+  if (!response.ok) {
+    if (response.status === 401) {
+      notifyUnauthorized();
+    }
+    const detail = await readErrorDetail(response, `MCAP chunk upload failed: ${response.status}`);
+    throw new ApiError(detail, response.status);
+  }
+}
+
+export async function inspectMcapSession(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<McapInspectResponse> {
+  return requestJson<McapInspectResponse>(
+    `/api/datasets/import-mcap/sessions/${encodeURIComponent(sessionId)}/inspect`,
+    { method: "POST", signal },
+  );
+}
+
+export async function commitMcapUploadSession(
+  sessionId: string,
+  overrideOptions?: McapImportOptions,
+  signal?: AbortSignal,
+): Promise<DatasetImportJobStatus> {
+  const init: RequestInit = overrideOptions
+    ? {
+        ...jsonRequestInit("POST", { options: serializeMcapImportOptions(overrideOptions) }),
+        signal,
+      }
+    : { method: "POST", signal };
+  return requestJson<DatasetImportJobStatus>(
+    `/api/datasets/import-mcap/sessions/${encodeURIComponent(sessionId)}/commit`,
+    init,
+  );
+}
+
+export async function abortMcapUploadSession(sessionId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(
+    `/api/datasets/import-mcap/sessions/${encodeURIComponent(sessionId)}`,
+    { method: "DELETE" },
+  ).catch(() => {});
+}
+
+export interface StagedMcapSessionHandle {
+  sessionId: string;
+  inspect: (signal?: AbortSignal) => Promise<McapInspectResponse>;
+  commit: (
+    overrideOptions?: McapImportOptions,
+    options?: { signal?: AbortSignal; onJobProgress?: (job: DatasetImportJobStatus) => void },
+  ) => Promise<ImportDatasetResult>;
+  abort: () => Promise<void>;
+}
+
+export async function stageMcapSessionFiles(
+  orderedFiles: File[],
+  options: {
+    datasetName?: string;
+    teamId?: string;
+    mcapOptions: McapImportOptions;
+    signal?: AbortSignal;
+    onUploadProgress?: (progress: ImportUploadProgress) => void;
+  },
+): Promise<StagedMcapSessionHandle> {
+  if (IS_DEMO_MODE) {
+    throw new ApiError(
+      "MCAP import is disabled in the static browser demo.",
+      403,
+      { code: "demo_mode_disabled" },
+    );
+  }
+  const session = await createMcapUploadSession(
+    orderedFiles,
+    {
+      datasetName: options.datasetName,
+      teamId: options.teamId,
+      mcapOptions: options.mcapOptions,
+    },
+    options.signal,
+  );
+  const totalBytes = orderedFiles.reduce((acc, f) => acc + f.size, 0);
+  let uploadedBytes = 0;
+
+  try {
+    for (let fileIdx = 0; fileIdx < orderedFiles.length; fileIdx += 1) {
+      const file = orderedFiles[fileIdx];
+      let offset = 0;
+      let chunkIdx = 0;
+      while (offset < file.size) {
+        if (options.signal?.aborted) {
+          throw new DOMException("Upload cancelled.", "AbortError");
+        }
+        const nextEnd = Math.min(file.size, offset + session.chunk_size_bytes);
+        const slice = file.slice(offset, nextEnd);
+        await uploadMcapSessionChunk(session.session_id, fileIdx, chunkIdx, slice, options.signal);
+        uploadedBytes += nextEnd - offset;
+        offset = nextEnd;
+        chunkIdx += 1;
+        const percent =
+          totalBytes > 0
+            ? Math.min(PROGRESS_PERCENT_MAX, Math.round((uploadedBytes / totalBytes) * PROGRESS_PERCENT_MAX))
+            : PROGRESS_PERCENT_MAX;
+        options.onUploadProgress?.({ loaded: uploadedBytes, total: totalBytes, percent });
+      }
+    }
+  } catch (err) {
+    void abortMcapUploadSession(session.session_id);
+    throw err;
+  }
+
+  let committed = false;
+  return {
+    sessionId: session.session_id,
+    inspect: (signal?: AbortSignal) => inspectMcapSession(session.session_id, signal),
+    commit: async (overrideOptions, commitOpts) => {
+      const job = await commitMcapUploadSession(
+        session.session_id,
+        overrideOptions,
+        commitOpts?.signal,
+      );
+      committed = true;
+      commitOpts?.onJobProgress?.(job);
+      return pollDatasetImportJob(job, {
+        signal: commitOpts?.signal,
+        onProgress: commitOpts?.onJobProgress,
+      });
+    },
+    abort: async () => {
+      if (!committed) {
+        await abortMcapUploadSession(session.session_id);
+      }
+    },
+  };
+}
+
+export async function importMcapFiles(
+  orderedFiles: File[],
+  options: {
+    datasetName?: string;
+    teamId?: string;
+    mcapOptions: McapImportOptions;
+    signal?: AbortSignal;
+    onUploadProgress?: (progress: ImportUploadProgress) => void;
+    onJobProgress?: (job: DatasetImportJobStatus) => void;
+  },
+): Promise<ImportDatasetResult> {
+  const handle = await stageMcapSessionFiles(orderedFiles, {
+    datasetName: options.datasetName,
+    teamId: options.teamId,
+    mcapOptions: options.mcapOptions,
+    signal: options.signal,
+    onUploadProgress: options.onUploadProgress,
+  });
+  try {
+    return await handle.commit(undefined, {
+      signal: options.signal,
+      onJobProgress: options.onJobProgress,
+    });
+  } catch (err) {
+    await handle.abort();
+    throw err;
+  }
+}
+
+export async function importLocalMcapDataset(
+  payload: McapLocalImportRequest,
+  options?: {
+    signal?: AbortSignal;
+    onJobProgress?: (job: DatasetImportJobStatus) => void;
+  },
+): Promise<ImportDatasetResult> {
+  const job = await requestJson<DatasetImportJobStatus>("/api/datasets/import-mcap/local/jobs", {
+    ...jsonRequestInit("POST", {
+      source_path: payload.source_path.trim(),
+      dataset_name: payload.dataset_name?.trim() || undefined,
+      team_id: payload.team_id?.trim() || undefined,
+      options: serializeMcapImportOptions(payload.options),
     }),
     signal: options?.signal,
   });

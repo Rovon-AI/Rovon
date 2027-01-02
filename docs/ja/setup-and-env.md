@@ -179,7 +179,7 @@ Rovon は内部標準形式を **LeRobot v3.0（Parquet + MP4）** に単一化�
 | 変数名 | 既定値 | 用途 |
 | :--- | :--- | :--- |
 | `ROVON_MAX_EXPORT_BYTES` | `10737418240`（10 GiB） | **全エクスポート形式共通**（`lerobot_v3` および `hdf5` の JPEG / 非圧縮）の最大出力サイズ。`0` で無制限。実行前の推定サイズ＋空き容量チェック、および書き込み中の実サイズチェックの両方でガードします。 |
-| `ROVON_MAX_HDF5_UPLOAD_BYTES` | `2147483648`（2 GiB） | ブラウザ／直接 HDF5 アップロードの合計上限。`0` で無制限。数 GB 規模のデータセットはローカルパス取り込み（`POST /api/datasets/import-hdf5/local/jobs`）を利用してください。 |
+| `ROVON_MAX_DIRECT_UPLOAD_BYTES` | `2147483648`（2 GiB） | ブラウザ／直接 HDF5 および MCAP アップロードの合計上限（未設定時は旧 `ROVON_MAX_HDF5_UPLOAD_BYTES` へフォールバック）。`0` で無制限。数 GB 規模のデータセットはローカルパス取り込み（`POST /api/datasets/import-hdf5/local/jobs` / `POST /api/datasets/import-mcap/local/jobs`）を利用してください。 |
 
 ### データ対応表・往復属性
 
@@ -203,3 +203,20 @@ Rovon は内部標準形式を **LeRobot v3.0（Parquet + MP4）** に単一化�
 - **非可逆再圧縮に関する注意**: 内部 MP4 映像から JPEG へ再圧縮する構造上、`jpeg_quality=100` を指定しても**元データと完全一致せず容量だけ大きく増加します**。通常は既定値の `90` で十分です。
 - **複数 App サーバー時のチャンク送信注意**: ブラウザ直接アップロードは Nginx / Cloudflare の 1 リクエスト上限回避のため **32 MiB** チャンクで 1 ファイルずつ送信します。ローカルステージングディスクを使う複数サーバー構成では、同一セッションのチャンクを同一ノードへ届けるスティッキーセッション（または `ROVON_DATASETS_DIR` 共有）を設定してください。
 - **セキュリティ**: インポート時に HDF5 の `ExternalLink`・`SoftLink`・外部ストレージ（`ds.external`）はすべて拒否します。ローカル HDF5 取り込みにも `ROVON_LOCAL_IMPORT_ALLOWED_ROOTS` およびシンボリックリンク脱出拒否がそのまま適用されます。
+
+---
+
+## ROS 2 CDR MCAP インポート仕様
+
+Rovon は純 Python の `mcap`（MIT）・`rosbags`（Apache-2.0、`Stores.ROS2_JAZZY`）・`zstandard`・`lz4` を用いて、**ROS 2 CDR `.mcap`**（`1 .mcap = 1 episode`）を内部標準の **LeRobot v3.0（Parquet + MP4）** へ変換して取り込みます（ROS 2 本体不要）。
+
+- **取り込み経路**: ブラウザ 32 MiB チャンク分割送信（**MCAP** タブ、送信前に末尾 8 MiB スライスで Summary 検査／未インデックス時はアップロード後セッション検査）と、許可済みローカルパス取り込み（`ROVON_LOCAL_IMPORT_ALLOWED_ROOTS`）。誤取り込み防止のため ZIP 内 `.mcap` の自動判別は対象外としています。
+- **対応 ROS 2 CDR スキーマ（v1）**:
+  - カラーカメラ: `sensor_msgs/msg/Image`（`rgb8` / `bgr8` / `rgba8` / `bgra8` / `mono8`、偶数解像度・最大 `4096`）、`sensor_msgs/msg/CompressedImage`（JPEG/PNG、`compressedDepth` 拒否）。
+  - 数値ベクトル（v1 は単一トピック割当）: `sensor_msgs/msg/JointState`（`position` / `velocity` / `effort`、任意の `observation.velocity`・`observation.effort` 同時出力）、`std_msgs/msg/Float32MultiArray` / `Float64MultiArray` / `Int32MultiArray`、`geometry_msgs/msg/Twist` / `TwistStamped`、`Pose` / `PoseStamped`、`trajectory_msgs/msg/JointTrajectoryPoint`。
+  - 未選択の深度画像（`16UC1` / `32FC1` / `mono16`）・点群・`/tf`・カスタム `.msg`/`.idl` はスキップし、明示割当された場合のみ `400` で拒否します。
+- **時間同期・`action_mode`**:
+  - 両パスとも `log_time_order=True` で走査し、非単調格納に対応します。
+  - 全割当トピックの `log_time` 共通区間 `[max(first), min(last)]` 上で、整数ナノ秒の固定 FPS グリッド＋厳密 **ZOH（直前値保持）** のみでリサンプリングします（線形補間による角度／クォータニオンのワープを防止）。
+  - `max(1.0s, 10 / fps)` 以上の欠損ギャップを検知した場合は、取り込みを止めず `ImportDatasetResult.warnings` に警告を返します。
+  - `action_mode`: `"topic"`（明示トピック）、`"none"`（`observation.state` のみ。TelemetryGraph・TLB1・LeRobot / HDF5 エクスポートと互換）、`"shift_state"`（`action[t] = observation.state[t + 1]`、最終フレームは保持）。
