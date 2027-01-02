@@ -22,6 +22,7 @@ from .scanner import DEFAULT_DATA_PATH, DEFAULT_VIDEO_PATH, EPISODES_REL_DIR, IN
 SUPPORTED_VERSION_PREFIX = "v3"
 SUPPORTED_V21_VERSION = "v2.1"
 MACOS_METADATA_DIR = "__MACOSX"
+IGNORED_IMPORT_NAMES = frozenset({".git", MACOS_METADATA_DIR, ".DS_Store"})
 STAGING_DIR_PREFIX = ".staging_"
 UPLOAD_STREAM_CHUNK_BYTES = 1_048_576  # 1 MiB streaming buffer onto destination volume
 EXTRACT_CHUNK_BYTES = 1_048_576  # 1 MiB chunked ZIP member write so cancellation aborts quickly

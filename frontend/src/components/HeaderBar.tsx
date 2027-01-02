@@ -48,6 +48,7 @@ interface HeaderBarProps {
   authSession: AuthSession;
   isLoggingOut?: boolean;
   logoutError?: string;
+  supportsLocalScan?: boolean;
   onRescan: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -92,6 +93,7 @@ function HeaderBarInner({
   authSession,
   isLoggingOut = false,
   logoutError = "",
+  supportsLocalScan = true,
   onRescan,
   onUndo,
   onRedo,
@@ -260,21 +262,23 @@ function HeaderBarInner({
             <Redo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
           </Button>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onRescan}
-            disabled={isScanning || !canImport}
-            title={isScanning ? "Rescanning..." : "Rescan datasets"}
-            aria-label={isScanning ? "Rescanning datasets" : "Rescan datasets"}
-            className="h-7 rounded border-neutral-200 bg-white px-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 sm:px-2.5 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${isScanning ? "animate-spin" : ""}`}
-              strokeWidth={1.75}
-            />
-            <span className="hidden sm:inline">{isScanning ? "Rescanning..." : "Rescan"}</span>
-          </Button>
+          {supportsLocalScan && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onRescan}
+              disabled={isScanning || !canImport}
+              title={isScanning ? "Rescanning..." : "Rescan datasets"}
+              aria-label={isScanning ? "Rescanning datasets" : "Rescan datasets"}
+              className="h-7 rounded border-neutral-200 bg-white px-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 sm:px-2.5 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isScanning ? "animate-spin" : ""}`}
+                strokeWidth={1.75}
+              />
+              <span className="hidden sm:inline">{isScanning ? "Rescanning..." : "Rescan"}</span>
+            </Button>
+          )}
         </div>
 
         <div className="flex items-center gap-0.5">

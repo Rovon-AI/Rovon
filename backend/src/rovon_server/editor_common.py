@@ -243,16 +243,22 @@ def resolve_optimistic_concurrency(
             reason="field_conflict",
         )
 
-    if op_scope == "clips" and int(ce.clips_updated_version) > int(expected_version):
+    if op_scope == "clips" and (
+        int(ce.clips_updated_version) > int(expected_version)
+        or int(ce.subtasks_updated_version) > int(expected_version)
+    ):
         raise EditConflictError(
-            f"Episode '{ce.id}' clips were modified by another editor "
+            f"Episode '{ce.id}' clips or subtasks were modified by another editor "
             f"(expected version {expected_version}, current version {current_version}).",
             reason="field_conflict",
         )
 
-    if op_scope == "subtasks" and int(ce.subtasks_updated_version) > int(expected_version):
+    if op_scope == "subtasks" and (
+        int(ce.subtasks_updated_version) > int(expected_version)
+        or int(ce.clips_updated_version) > int(expected_version)
+    ):
         raise EditConflictError(
-            f"Episode '{ce.id}' subtasks were modified by another editor "
+            f"Episode '{ce.id}' subtasks or clips were modified by another editor "
             f"(expected version {expected_version}, current version {current_version}).",
             reason="field_conflict",
         )
@@ -330,9 +336,58 @@ def compute_episode_ordinal_index(db: Session, dataset_id: str, sort_key: str) -
     return int(count or 0)
 
 
-def _get_curated_episode_for_update(db: Session, episode_id: str) -> CuratedEpisode:
-    """Fetch and row-lock a ``CuratedEpisode`` by UUID string or raise ``EditNotFoundError``."""
+def _acquire_dataset_edit_lock(db: Session, dataset_id: str) -> None:
+    """Shared lock allowing concurrent edits/undo/redo while blocking ``reset_dataset``."""
+    db.execute(
+        select(
+            func.pg_advisory_xact_lock_shared(
+                func.hashtext("rovon_ds_reset"),
+                func.hashtext(dataset_id),
+            )
+        )
+    )
+
+
+def _acquire_dataset_reset_lock(db: Session, dataset_id: str) -> None:
+    """Exclusive lock serializing ``reset_dataset`` against all concurrent edits and undo/redo."""
+    db.execute(
+        select(
+            func.pg_advisory_xact_lock(
+                func.hashtext("rovon_ds_reset"),
+                func.hashtext(dataset_id),
+            )
+        )
+    )
+
+
+def _acquire_actor_history_lock(db: Session, dataset_id: str, actor_id: str) -> None:
+    """Serialize history mutations for the same ``(dataset_id, actor_id)`` pair only."""
+    db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtext(dataset_id), func.hashtext(actor_id)))
+    )
+
+
+def _get_curated_episode_for_update(
+    db: Session,
+    episode_id: str,
+    *,
+    actor_id: str | None = None,
+) -> CuratedEpisode:
+    """Fetch and row-lock a ``CuratedEpisode`` using canonical lock ordering.
+
+    Why read ``dataset_id`` unlocked first: acquiring the dataset shared lock and actor
+    history advisory lock BEFORE row-locking ``CuratedEpisode`` prevents AB-BA deadlocks
+    with Undo/Redo and ``reset_dataset``.
+    """
     parsed_id = parse_curated_id(episode_id)
+    if actor_id is not None:
+        dataset_id = db.scalar(
+            select(CuratedEpisode.dataset_id).where(CuratedEpisode.id == parsed_id)
+        )
+        if dataset_id is None:
+            raise EditNotFoundError(f"Episode '{episode_id}' not found")
+        _acquire_dataset_edit_lock(db, str(dataset_id))
+        _acquire_actor_history_lock(db, str(dataset_id), normalize_actor_id(actor_id))
     row = db.scalar(
         select(CuratedEpisode).where(CuratedEpisode.id == parsed_id).with_for_update()
     )

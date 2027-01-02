@@ -13,15 +13,11 @@ from starlette.concurrency import run_in_threadpool
 
 from .auth import require_authenticated_user
 from .authorization import (
-    AuthorizedDatasetContext,
-    AuthorizedEpisodeContext,
     authorize_dataset_access,
     authorize_episode_access,
-    require_dataset_permission,
-    require_episode_permission,
     run_with_short_lived_db,
 )
-from .database import User, get_db
+from .database import User
 from .media_paths import (
     resolve_dataset_sprite_block_key_specs,
     resolve_dataset_telemetry_block_key_specs,
@@ -644,57 +640,95 @@ async def get_dataset_telemetry_block(
     "/datasets/{dataset_id}/videos/{camera_key}/{chunk_index}/{file_index}",
     methods=["GET", "HEAD"],
 )
-def stream_dataset_video(
+async def stream_dataset_video(
     dataset_id: str,
     camera_key: str,
     chunk_index: int,
     file_index: int,
     request: Request,
-    _auth: AuthorizedDatasetContext = Depends(require_dataset_permission("can_view")),
-    db: Session = Depends(get_db),
+    current_user: User = Depends(require_authenticated_user),
 ) -> Response:
     """Stream a physical dataset camera MP4 shard with bounded HTTP Range support."""
     not_found_detail = (
         f"Video stream not found for dataset '{dataset_id}' camera '{camera_key}' "
         f"(chunk {chunk_index}, file {file_index})"
     )
+    user_id = current_user.id
     backend = get_storage_backend()
     if isinstance(backend, S3StorageBackend):
-        key = resolve_dataset_video_key(dataset_id, camera_key, chunk_index, file_index, session=db)
+        def _resolve_key(db: Session) -> str | None:
+            fresh_user = db.get(User, user_id)
+            if fresh_user is None:
+                raise HTTPException(status_code=401, detail="Authentication required.")
+            authorize_dataset_access(db, fresh_user, dataset_id, "can_view")
+            return resolve_dataset_video_key(
+                dataset_id, camera_key, chunk_index, file_index, session=db
+            )
+
+        key = await run_with_short_lived_db(request.app, _resolve_key)
         if key is None:
             raise HTTPException(status_code=404, detail=not_found_detail)
-        return _build_s3_video_stream_response(
-            backend, key, request, not_found_detail=not_found_detail
+        return await run_in_threadpool(
+            _build_s3_video_stream_response,
+            backend,
+            key,
+            request,
+            not_found_detail=not_found_detail,
         )
 
-    video_path = resolve_dataset_video_path(
-        dataset_id, camera_key, chunk_index, file_index, session=db
-    )
+    def _resolve_path(db: Session) -> Path | None:
+        fresh_user = db.get(User, user_id)
+        if fresh_user is None:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        authorize_dataset_access(db, fresh_user, dataset_id, "can_view")
+        return resolve_dataset_video_path(
+            dataset_id, camera_key, chunk_index, file_index, session=db
+        )
+
+    video_path = await run_with_short_lived_db(request.app, _resolve_path)
     if video_path is None:
         raise HTTPException(status_code=404, detail=not_found_detail)
     return _build_video_stream_response(video_path, request)
 
 
 @router.api_route("/episodes/{episode_id}/videos/{camera_key}", methods=["GET", "HEAD"])
-def stream_episode_video(
+async def stream_episode_video(
     episode_id: str,
     camera_key: str,
     request: Request,
-    _auth: AuthorizedEpisodeContext = Depends(require_episode_permission("can_view")),
-    db: Session = Depends(get_db),
+    current_user: User = Depends(require_authenticated_user),
 ) -> Response:
     """Stream an episode's MP4 file with bounded HTTP Range (206 Partial Content) support."""
     not_found_detail = f"Video stream not found for episode '{episode_id}' camera '{camera_key}'"
+    user_id = current_user.id
     backend = get_storage_backend()
     if isinstance(backend, S3StorageBackend):
-        key = resolve_episode_video_key(episode_id, camera_key, session=db)
+        def _resolve_key(db: Session) -> str | None:
+            fresh_user = db.get(User, user_id)
+            if fresh_user is None:
+                raise HTTPException(status_code=401, detail="Authentication required.")
+            authorize_episode_access(db, fresh_user, episode_id, "can_view")
+            return resolve_episode_video_key(episode_id, camera_key, session=db)
+
+        key = await run_with_short_lived_db(request.app, _resolve_key)
         if key is None:
             raise HTTPException(status_code=404, detail=not_found_detail)
-        return _build_s3_video_stream_response(
-            backend, key, request, not_found_detail=not_found_detail
+        return await run_in_threadpool(
+            _build_s3_video_stream_response,
+            backend,
+            key,
+            request,
+            not_found_detail=not_found_detail,
         )
 
-    video_path = resolve_episode_video_path(episode_id, camera_key, session=db)
+    def _resolve_path(db: Session) -> Path | None:
+        fresh_user = db.get(User, user_id)
+        if fresh_user is None:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        authorize_episode_access(db, fresh_user, episode_id, "can_view")
+        return resolve_episode_video_path(episode_id, camera_key, session=db)
+
+    video_path = await run_with_short_lived_db(request.app, _resolve_path)
     if video_path is None:
         raise HTTPException(status_code=404, detail=not_found_detail)
     return _build_video_stream_response(video_path, request)

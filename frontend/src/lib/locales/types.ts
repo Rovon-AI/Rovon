@@ -783,7 +783,9 @@ export interface AppMessages {
       loadError: string;
       retryButton: string;
       volumeTitle: string;
+      volumeTitleS3: string;
       volumeLogicalPathHint: string;
+      volumeHintS3: string;
       volumeUsedOfTotal: string;
       cacheVolumeTitle: string;
       freeSpace: string;
@@ -792,6 +794,8 @@ export interface AppMessages {
       linkedDatasetMeta: string;
       spriteCache: string;
       telemetryCache: string;
+      exportArtifacts: string;
+      objectCache: string;
       fileCountMeta: string;
       teamsTitle: string;
       teamsDescription: string;
@@ -814,13 +818,17 @@ export interface AppMessages {
       targetSpritesDesc: string;
       targetTelemetryLabel: string;
       targetTelemetryDesc: string;
+      targetObjectsLabel: string;
+      targetObjectsDesc: string;
       clearCacheButton: string;
       clearingButton: string;
       noEditableTeamsNotice: string;
       clearSuccess: string;
+      clearSuccessObjects: string;
       clearSuccessZero: string;
       clearDialogTitle: string;
       clearDialogScopeAll: string;
+      clearDialogScopeObjects: string;
       clearDialogScopeTeam: string;
       clearDialogTargetLabel: string;
       clearDialogEstimateLabel: string;

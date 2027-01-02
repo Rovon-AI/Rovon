@@ -56,8 +56,8 @@ Implementation: [`authorization.py`](../backend/src/rovon_server/authorization.p
 - `POST /api/teams/{team_id}/transfer-ownership`
 
 ### Storage & Cache (`storage_router.py`)
-- `GET /api/storage/summary` — Per-team dataset and preview cache usage (`Cache-Control: private, no-store`)
-- `POST /api/storage/cache/clear` — Clear preview caches (requires `can_edit` on target teams)
+- `GET /api/storage/summary` — Per-team dataset, export artifact, and node-local preview/object cache usage (`Cache-Control: private, no-store`)
+- `POST /api/storage/cache/clear` — Clear local preview caches on the handling App server node (`can_edit` on target teams for `all`/`sprites`/`telemetry`; Default-team `can_edit` without `team_id` for shared `target="objects"`)
 
 ### Soft Presence (`presence_router.py`)
 - `GET /api/datasets/{dataset_id}/presence`, `PUT /api/datasets/{dataset_id}/presence`, `DELETE /api/datasets/{dataset_id}/presence`

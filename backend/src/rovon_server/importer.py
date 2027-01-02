@@ -22,6 +22,7 @@ from .import_validation import (
     DATASET_NAME_PATTERN,
     EXTRACT_CHUNK_BYTES,
     EXTRACT_SUBDIR_NAME,
+    IGNORED_IMPORT_NAMES,
     MACOS_METADATA_DIR,
     REQUIRED_EPISODE_COLUMNS,
     REQUIRED_INFO_KEYS,
@@ -326,6 +327,49 @@ def import_dataset_zip_stream(
     )
 
 
+def get_allowed_local_import_roots() -> list[Path] | None:
+    """Parse ``ROVON_LOCAL_IMPORT_ALLOWED_ROOTS`` (``os.pathsep`` or comma-separated)."""
+    raw = os.getenv("ROVON_LOCAL_IMPORT_ALLOWED_ROOTS", "").strip()
+    if not raw:
+        return None
+    parts: list[str] = []
+    for chunk in raw.split(os.pathsep):
+        parts.extend(chunk.split(","))
+    roots: list[Path] = []
+    for token in parts:
+        cleaned = token.strip()
+        if cleaned:
+            roots.append(Path(cleaned).expanduser().resolve())
+    return roots or None
+
+
+def _validate_no_escaping_symlinks(root_dir: Path) -> None:
+    """Reject symlinks inside ``root_dir`` that escape ``root_dir``, loop, or are dangling."""
+    resolved_root = root_dir.resolve()
+    stack: list[Path] = [resolved_root]
+    while stack:
+        current = stack.pop()
+        with os.scandir(current) as it:
+            for entry in it:
+                if entry.name in IGNORED_IMPORT_NAMES:
+                    continue
+                entry_path = Path(entry.path)
+                if entry.is_symlink():
+                    try:
+                        target = entry_path.resolve(strict=True)
+                    except (OSError, RuntimeError) as exc:
+                        raise ImportValidationError(
+                            f"Source directory contains a broken or circular symlink: {entry.name}"
+                        ) from exc
+                    if not target.is_relative_to(resolved_root):
+                        raise ImportValidationError(
+                            f"Source directory contains a symlink escaping the dataset root: {entry.name}"
+                        )
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(entry_path)
+
+
 def prepare_local_dataset_import(
     source_path: str,
     mode: LocalImportMode = "link",
@@ -342,13 +386,44 @@ def prepare_local_dataset_import(
     if not raw_source:
         raise ImportValidationError("Source path is required.")
 
+    storage_backend = get_storage_backend()
+    if mode == "link" and not storage_backend.supports_local_link:
+        raise ImportValidationError(
+            "Local 'link' mode is not supported when ROVON_STORAGE_BACKEND=s3; use 'copy' mode instead."
+        )
+
+    allowed_roots = get_allowed_local_import_roots()
+    if storage_backend.backend_name == "s3" and not allowed_roots:
+        raise ImportValidationError(
+            "Local folder import is disabled in S3 mode unless ROVON_LOCAL_IMPORT_ALLOWED_ROOTS is configured."
+        )
+
     candidate_source = Path(raw_source).expanduser()
+    resolved_source = candidate_source.resolve(strict=False)
+    if allowed_roots is not None:
+        if not any(
+            resolved_source != root and resolved_source.is_relative_to(root)
+            for root in allowed_roots
+        ):
+            # Return a uniform error before checking existence to prevent path enumeration.
+            raise ImportValidationError(
+                "Source path is outside the allowed local import directories."
+            )
+
     if not candidate_source.exists():
         raise ImportValidationError(f"Source directory does not exist: {raw_source}")
     if not candidate_source.is_dir():
         raise ImportValidationError(f"Source path must be a directory: {raw_source}")
 
     resolved_source = candidate_source.resolve()
+    if allowed_roots is not None and not any(
+        resolved_source != root and resolved_source.is_relative_to(root)
+        for root in allowed_roots
+    ):
+        raise ImportValidationError(
+            "Source path is outside the allowed local import directories."
+        )
+
     target_datasets_dir = (datasets_dir or get_datasets_dir()).resolve()
     target_datasets_dir.mkdir(parents=True, exist_ok=True)
 
@@ -401,11 +476,6 @@ def prepare_local_dataset_import(
     destination = check_destination_available(target_datasets_dir, final_id, team_id=team_id)
 
     check_cancelled(cancel_event)
-    storage_backend = get_storage_backend()
-    if mode == "link" and not storage_backend.supports_local_link:
-        raise ImportValidationError(
-            "Local 'link' mode is not supported when ROVON_STORAGE_BACKEND=s3; use 'copy' mode instead."
-        )
     storage_bytes: int | None = None
     storage_key: str | None = None
     task_lookup: dict[int, str] | None = None
@@ -431,6 +501,11 @@ def prepare_local_dataset_import(
                     cancel_event=cancel_event,
                 )
             else:
+                _validate_no_escaping_symlinks(resolved_source)
+
+                def _ignore_meta(_directory: str, names: list[str]) -> set[str]:
+                    return {name for name in names if name in IGNORED_IMPORT_NAMES}
+
                 def _cancellable_copy2(src: str, dst: str) -> str:
                     check_cancelled(cancel_event)
                     return shutil.copy2(src, dst)
@@ -438,7 +513,8 @@ def prepare_local_dataset_import(
                 shutil.copytree(
                     resolved_source,
                     staged_copy,
-                    symlinks=False,
+                    symlinks=True,
+                    ignore=_ignore_meta,
                     copy_function=_cancellable_copy2,
                 )
             check_cancelled(cancel_event)

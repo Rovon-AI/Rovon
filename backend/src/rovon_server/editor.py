@@ -19,6 +19,8 @@ from .editor_common import (
     EditConflictError,
     EditNotFoundError,
     EditValidationError,
+    _acquire_actor_history_lock,
+    _acquire_dataset_edit_lock,
     _get_curated_episode_for_update,
     _insert_episode_after,
     _lock_dataset_episodes,
@@ -87,7 +89,7 @@ def trim_episode(
     actor = normalize_actor_id(actor_id)
     resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
-        ce = _get_curated_episode_for_update(db, episode_id)
+        ce = _get_curated_episode_for_update(db, episode_id, actor_id=actor)
         auto_merged = resolve_optimistic_concurrency(ce, expected_version, "clips")
         before_row = _serialize_curated_row(ce)
 
@@ -101,11 +103,15 @@ def trim_episode(
                 ) from exc
             raise
 
+        next_subtasks = slice_subtasks(ce.subtasks, start_frame, end_frame + 1)
+        subtasks_changed = next_subtasks != list(ce.subtasks or [])
         ce.clips = new_clips
         ce.frame_count = compute_total_frames(new_clips)
-        ce.subtasks = slice_subtasks(ce.subtasks, start_frame, end_frame + 1)
+        ce.subtasks = next_subtasks
         ce.version = int(ce.version) + 1
         ce.clips_updated_version = int(ce.version)
+        if subtasks_changed:
+            ce.subtasks_updated_version = int(ce.version)
         ce.updated_by = resolved_editor_id
         ce.updated_at = datetime.now(UTC)
         db.flush()
@@ -155,7 +161,7 @@ def reset_episode_trim(
     actor = normalize_actor_id(actor_id)
     resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
-        ce = _get_curated_episode_for_update(db, episode_id)
+        ce = _get_curated_episode_for_update(db, episode_id, actor_id=actor)
         auto_merged = resolve_optimistic_concurrency(ce, expected_version, "clips")
         before_row = _serialize_curated_row(ce)
 
@@ -179,12 +185,15 @@ def reset_episode_trim(
             )
 
         new_total = compute_total_frames(reset_clips)
+        subtasks_cleared = int(ce.frame_count) != new_total and bool(ce.subtasks)
         if int(ce.frame_count) != new_total:
             ce.subtasks = []
         ce.clips = reset_clips
         ce.frame_count = new_total
         ce.version = int(ce.version) + 1
         ce.clips_updated_version = int(ce.version)
+        if subtasks_cleared:
+            ce.subtasks_updated_version = int(ce.version)
         ce.updated_by = resolved_editor_id
         ce.updated_at = datetime.now(UTC)
         db.flush()
@@ -239,7 +248,7 @@ def update_episode_task(
     actor = normalize_actor_id(actor_id)
     resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
-        ce = _get_curated_episode_for_update(db, episode_id)
+        ce = _get_curated_episode_for_update(db, episode_id, actor_id=actor)
         auto_merged = resolve_optimistic_concurrency(ce, expected_version, "task")
         before_row = _serialize_curated_row(ce)
 
@@ -296,7 +305,7 @@ def update_episode_subtasks(
     actor = normalize_actor_id(actor_id)
     resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
-        ce = _get_curated_episode_for_update(db, episode_id)
+        ce = _get_curated_episode_for_update(db, episode_id, actor_id=actor)
         auto_merged = resolve_optimistic_concurrency(ce, expected_version, "subtasks")
         before_row = _serialize_curated_row(ce)
 
@@ -364,7 +373,7 @@ def split_episode(
     actor = normalize_actor_id(actor_id)
     resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
-        ce = _get_curated_episode_for_update(db, episode_id)
+        ce = _get_curated_episode_for_update(db, episode_id, actor_id=actor)
         resolve_optimistic_concurrency(ce, expected_version, "structure")
         total_frames = compute_total_frames(ce.clips)
         if split_at_frame < 1 or split_at_frame >= total_frames:
@@ -447,7 +456,7 @@ def set_curated_episode_deleted(
     actor = normalize_actor_id(actor_id)
     resolved_editor_id = _resolve_editor_user_id(actor, editor_user_id)
     with session_scope(session) as db:
-        ce = _get_curated_episode_for_update(db, episode_id)
+        ce = _get_curated_episode_for_update(db, episode_id, actor_id=actor)
         resolve_optimistic_concurrency(ce, expected_version, "deleted")
         before_row = _serialize_curated_row(ce)
 
@@ -521,6 +530,8 @@ def _bulk_set_episodes_deleted(
         if db.get(Dataset, dataset_id) is None:
             raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
 
+        _acquire_dataset_edit_lock(db, dataset_id)
+        _acquire_actor_history_lock(db, dataset_id, actor)
         rows_by_id = _lock_dataset_episodes(db, dataset_id, unique_uuids)
         ordered_targets = [rows_by_id[ep_uuid] for ep_uuid in unique_uuids]
         for target in ordered_targets:

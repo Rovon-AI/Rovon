@@ -36,6 +36,7 @@ from .import_validation import (
 from .importer import CONVERTED_SUBDIR_NAME, StagedDatasetImport, index_staged_dataset_import
 from .lerobot_v21_converter import convert_v21_to_v3
 from .models import HfImportJobStatus, ImportDatasetResult
+from .realtime import dataset_event_hub, emit_job_cancel_in_tx
 from .scanner_metadata import load_task_lookup
 from .storage_backend import StorageKeyError, get_storage_backend
 from .tx_hooks import defer_after_commit
@@ -89,6 +90,14 @@ class HfImportJobManager:
         self._jobs: dict[str, _HfImportJobRecord] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._executor: ThreadPoolExecutor | None = None
+        if persist_to_db:
+            dataset_event_hub.register_job_cancel_listener("hf_import", self._handle_remote_cancel)
+
+    def _handle_remote_cancel(self, job_id: str) -> None:
+        with self._lock:
+            ev = self._cancel_events.get(job_id)
+            if ev is not None:
+                ev.set()
 
     def _get_executor(self) -> ThreadPoolExecutor:
         if self._executor is None:
@@ -353,7 +362,11 @@ class HfImportJobManager:
             if storage_backend.backend_name == "s3":
                 task_lookup = load_task_lookup(promote_dir)
                 uploaded_s3_key = f"{team_id}/{final_id}"
-                storage_bytes = storage_backend.upload_directory(promote_dir, uploaded_s3_key)
+                storage_bytes = storage_backend.upload_directory(
+                    promote_dir,
+                    uploaded_s3_key,
+                    cancel_event=cancel_event,
+                )
             else:
                 atomic_promote_from_staging(promote_dir, destination, final_id)
                 promoted_destination = destination
@@ -575,12 +588,16 @@ class HfImportJobManager:
             now = datetime.now(UTC)
 
             def _cancel(db: Session) -> HfImportJobStatus | None:
-                row = db.get(HfImportJob, job_id)
+                row = db.scalar(
+                    select(HfImportJob).where(HfImportJob.id == job_id).with_for_update()
+                )
                 if row is None:
                     return None
                 owner = str(row.created_by) if row.created_by else None
                 if not self._is_accessible(owner, requester_user_id, allow_team_admin):
                     return None
+                if row.status in ("completed", "failed", "cancelled"):
+                    return self._row_to_status(row)
                 row.cancel_requested = True
                 if row.status == "queued":
                     row.status = "cancelled"
@@ -588,6 +605,7 @@ class HfImportJobManager:
                     row.finished_at = now
                     row.expires_at = now + timedelta(seconds=HF_IMPORT_JOB_TTL_SECONDS)
                 row.updated_at = now
+                emit_job_cancel_in_tx(db, job_kind="hf_import", job_id=job_id)
                 db.flush()
                 return self._row_to_status(row)
 

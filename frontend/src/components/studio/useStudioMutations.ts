@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import {
   bulkDeleteEpisodes,
   bulkRestoreEpisodes,
@@ -93,6 +93,10 @@ export function useStudioMutations({
   applyBulkEpisodeDeletionState,
   handleEditFailure,
 }: UseStudioMutationsParams) {
+  // Synchronous ref prevents double-clicks / rapid key repeats from firing overlapping
+  // mutations with the same expected_version before React commits isMutatingEpisode=true.
+  const isMutatingRef = useRef(false);
+
   const requireKnownEpisodeVersion = useCallback(
     (episodeId: string): number | null => {
       const version = getKnownEpisodeVersion(episodeId);
@@ -130,10 +134,11 @@ export function useStudioMutations({
   );
   const handleTrimEpisode = useCallback(
     async (episodeId: string, startFrame: number, endFrame: number) => {
-      if (isMutatingEpisode) return;
+      if (isMutatingRef.current || isMutatingEpisode) return;
       const expectedVersion = requireKnownEpisodeVersion(episodeId);
       if (expectedVersion === null) return;
       const frameBeforeEdit = playbackStore.getLiveFrame();
+      isMutatingRef.current = true;
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
@@ -158,6 +163,7 @@ export function useStudioMutations({
           [episodeId],
         );
       } finally {
+        isMutatingRef.current = false;
         setIsMutatingEpisode(false);
       }
     },
@@ -191,10 +197,11 @@ export function useStudioMutations({
 
   const handleResetTrim = useCallback(
     async (episodeId: string) => {
-      if (isMutatingEpisode) return;
+      if (isMutatingRef.current || isMutatingEpisode) return;
       const expectedVersion = requireKnownEpisodeVersion(episodeId);
       if (expectedVersion === null) return;
       const frameBeforeEdit = playbackStore.getLiveFrame();
+      isMutatingRef.current = true;
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
@@ -213,6 +220,7 @@ export function useStudioMutations({
           [episodeId],
         );
       } finally {
+        isMutatingRef.current = false;
         setIsMutatingEpisode(false);
       }
     },
@@ -237,10 +245,11 @@ export function useStudioMutations({
 
   const handleUpdateTask = useCallback(
     async (episodeId: string, taskText: string) => {
-      if (isMutatingEpisode) return;
+      if (isMutatingRef.current || isMutatingEpisode) return;
       const expectedVersion = requireKnownEpisodeVersion(episodeId);
       if (expectedVersion === null) return;
       const frameBeforeEdit = playbackStore.getLiveFrame();
+      isMutatingRef.current = true;
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
@@ -260,6 +269,7 @@ export function useStudioMutations({
           [episodeId],
         );
       } finally {
+        isMutatingRef.current = false;
         setIsMutatingEpisode(false);
       }
     },
@@ -277,9 +287,10 @@ export function useStudioMutations({
 
   const handleUpdateSubtasks = useCallback(
     async (episodeId: string, subtasks: SubtaskItem[]) => {
-      if (isMutatingEpisode) return;
+      if (isMutatingRef.current || isMutatingEpisode) return;
       const expectedVersion = requireKnownEpisodeVersion(episodeId);
       if (expectedVersion === null) return;
+      isMutatingRef.current = true;
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
@@ -302,6 +313,7 @@ export function useStudioMutations({
           [episodeId],
         );
       } finally {
+        isMutatingRef.current = false;
         setIsMutatingEpisode(false);
       }
     },
@@ -319,10 +331,11 @@ export function useStudioMutations({
 
   const handleSplitEpisode = useCallback(
     async (episodeId: string, splitAtFrame: number) => {
-      if (isMutatingEpisode) return;
+      if (isMutatingRef.current || isMutatingEpisode) return;
       const expectedVersion = requireKnownEpisodeVersion(episodeId);
       if (expectedVersion === null) return;
       playbackStore.pause();
+      isMutatingRef.current = true;
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
@@ -342,6 +355,7 @@ export function useStudioMutations({
           [episodeId],
         );
       } finally {
+        isMutatingRef.current = false;
         setIsMutatingEpisode(false);
       }
     },
@@ -367,10 +381,11 @@ export function useStudioMutations({
 
   const handleReorderClips = useCallback(
     async (episodeId: string, clipIndices: number[]) => {
-      if (isMutatingEpisode) return;
+      if (isMutatingRef.current || isMutatingEpisode) return;
       const expectedVersion = requireKnownEpisodeVersion(episodeId);
       if (expectedVersion === null) return;
       const frameBeforeEdit = playbackStore.getLiveFrame();
+      isMutatingRef.current = true;
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
@@ -394,6 +409,7 @@ export function useStudioMutations({
           [episodeId],
         );
       } finally {
+        isMutatingRef.current = false;
         setIsMutatingEpisode(false);
       }
     },
@@ -411,10 +427,11 @@ export function useStudioMutations({
 
   const handleUnmergeClip = useCallback(
     async (episodeId: string, clipIndex: number) => {
-      if (isMutatingEpisode) return;
+      if (isMutatingRef.current || isMutatingEpisode) return;
       const expectedVersion = requireKnownEpisodeVersion(episodeId);
       if (expectedVersion === null) return;
       playbackStore.pause();
+      isMutatingRef.current = true;
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
@@ -434,6 +451,7 @@ export function useStudioMutations({
           [episodeId],
         );
       } finally {
+        isMutatingRef.current = false;
         setIsMutatingEpisode(false);
       }
     },
@@ -450,12 +468,13 @@ export function useStudioMutations({
   );
 
   const handleMergeSelected = useCallback(async () => {
-    if (!selectedDatasetId || selectedMergeIds.length < 2 || isMutatingEpisode) return;
+    if (!selectedDatasetId || selectedMergeIds.length < 2 || isMutatingRef.current || isMutatingEpisode) return;
     const plan = resolveBulkSelectionPlan(allEpisodes, selectedMergeIds);
     if (!plan || plan.mode !== "delete" || plan.activeIds.length < 2) return;
     const selection = collectOrderedSelection(plan.activeIds, 2);
     if (!selection) return;
     playbackStore.pause();
+    isMutatingRef.current = true;
     setIsMutatingEpisode(true);
     setErrorMessage("");
     try {
@@ -474,6 +493,7 @@ export function useStudioMutations({
         selection.orderedIds,
       );
     } finally {
+      isMutatingRef.current = false;
       setIsMutatingEpisode(false);
     }
   }, [
@@ -491,7 +511,7 @@ export function useStudioMutations({
   ]);
 
   const handleBulkDeleteSelected = useCallback(async () => {
-    if (!selectedDatasetId || selectedMergeIds.length < 1 || isMutatingEpisode) return;
+    if (!selectedDatasetId || selectedMergeIds.length < 1 || isMutatingRef.current || isMutatingEpisode) return;
     const plan = resolveBulkSelectionPlan(allEpisodes, selectedMergeIds);
     if (!plan || plan.mode !== "delete" || plan.targetIds.length < 1) return;
     const selection = collectOrderedSelection(plan.targetIds, 1);
@@ -499,6 +519,7 @@ export function useStudioMutations({
     if (selection.orderedIds.includes(selectedEpisodeId)) {
       playbackStore.pause();
     }
+    isMutatingRef.current = true;
     setIsMutatingEpisode(true);
     setErrorMessage("");
     try {
@@ -520,6 +541,7 @@ export function useStudioMutations({
         selection.orderedIds,
       );
     } finally {
+      isMutatingRef.current = false;
       setIsMutatingEpisode(false);
     }
   }, [
@@ -538,11 +560,12 @@ export function useStudioMutations({
   ]);
 
   const handleBulkRestoreSelected = useCallback(async () => {
-    if (!selectedDatasetId || selectedMergeIds.length < 1 || isMutatingEpisode) return;
+    if (!selectedDatasetId || selectedMergeIds.length < 1 || isMutatingRef.current || isMutatingEpisode) return;
     const plan = resolveBulkSelectionPlan(allEpisodes, selectedMergeIds);
     if (!plan || plan.mode !== "restore" || plan.targetIds.length < 1) return;
     const selection = collectOrderedSelection(plan.targetIds, 1);
     if (!selection) return;
+    isMutatingRef.current = true;
     setSelectedMergeIds([]);
     setIsMutatingEpisode(true);
     setErrorMessage("");
@@ -564,6 +587,7 @@ export function useStudioMutations({
         selection.orderedIds,
       );
     } finally {
+      isMutatingRef.current = false;
       setIsMutatingEpisode(false);
     }
   }, [
@@ -580,8 +604,9 @@ export function useStudioMutations({
   ]);
 
   const handleUndo = useCallback(async () => {
-    if (!selectedDatasetId || !historyState?.can_undo || isMutatingEpisode) return;
+    if (!selectedDatasetId || !historyState?.can_undo || isMutatingRef.current || isMutatingEpisode) return;
     playbackStore.pause();
+    isMutatingRef.current = true;
     setSelectedMergeIds([]);
     setIsMutatingEpisode(true);
     setErrorMessage("");
@@ -596,6 +621,7 @@ export function useStudioMutations({
         [],
       );
     } finally {
+      isMutatingRef.current = false;
       setIsMutatingEpisode(false);
     }
   }, [
@@ -612,8 +638,9 @@ export function useStudioMutations({
   ]);
 
   const handleRedo = useCallback(async () => {
-    if (!selectedDatasetId || !historyState?.can_redo || isMutatingEpisode) return;
+    if (!selectedDatasetId || !historyState?.can_redo || isMutatingRef.current || isMutatingEpisode) return;
     playbackStore.pause();
+    isMutatingRef.current = true;
     setSelectedMergeIds([]);
     setIsMutatingEpisode(true);
     setErrorMessage("");
@@ -628,6 +655,7 @@ export function useStudioMutations({
         [],
       );
     } finally {
+      isMutatingRef.current = false;
       setIsMutatingEpisode(false);
     }
   }, [
@@ -645,9 +673,10 @@ export function useStudioMutations({
 
   const handleDeleteEpisode = useCallback(
     async (episodeId: string) => {
-      if (isMutatingEpisode) return;
+      if (isMutatingRef.current || isMutatingEpisode) return;
       const expectedVersion = requireKnownEpisodeVersion(episodeId);
       if (expectedVersion === null) return;
+      isMutatingRef.current = true;
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
@@ -666,6 +695,7 @@ export function useStudioMutations({
           [episodeId],
         );
       } finally {
+        isMutatingRef.current = false;
         setIsMutatingEpisode(false);
       }
     },
@@ -682,9 +712,10 @@ export function useStudioMutations({
 
   const handleRestoreEpisode = useCallback(
     async (episodeId: string) => {
-      if (isMutatingEpisode) return;
+      if (isMutatingRef.current || isMutatingEpisode) return;
       const expectedVersion = requireKnownEpisodeVersion(episodeId);
       if (expectedVersion === null) return;
+      isMutatingRef.current = true;
       setIsMutatingEpisode(true);
       setErrorMessage("");
       try {
@@ -703,6 +734,7 @@ export function useStudioMutations({
           [episodeId],
         );
       } finally {
+        isMutatingRef.current = false;
         setIsMutatingEpisode(false);
       }
     },

@@ -170,3 +170,109 @@ def split_subtasks(
         fresh_id_for_split_boundary=True,
     )
     return first, second
+
+
+def _append_shifted_segments(
+    dest: list[dict[str, Any]],
+    seen_ids: set[str],
+    segments: Sequence[dict[str, Any]],
+    offset: int,
+) -> None:
+    for entry in segments:
+        start_f = int(entry["start_frame"]) + offset
+        end_f = int(entry["end_frame"]) + offset
+        if end_f <= start_f:
+            continue
+        raw_id = str(entry["id"])
+        sub_id = raw_id if raw_id not in seen_ids else str(uuid.uuid4())
+        seen_ids.add(sub_id)
+        dest.append(
+            {
+                "id": sub_id,
+                "start_frame": start_f,
+                "end_frame": end_f,
+                "label": str(entry.get("label", "")),
+            }
+        )
+
+
+def merge_episode_subtasks(
+    episodes: Sequence[tuple[int, Sequence[dict[str, Any]] | None]],
+) -> list[dict[str, Any]]:
+    """Concatenate subtasks across merged episodes while preserving contiguous coverage."""
+    if not any(bool(subs) for _, subs in episodes):
+        return []
+    merged: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    offset = 0
+    for ep_len, subs in episodes:
+        length = max(0, int(ep_len))
+        if subs:
+            _append_shifted_segments(merged, seen_ids, subs, offset)
+        elif length > 0:
+            filler_id = str(uuid.uuid4())
+            seen_ids.add(filler_id)
+            merged.append(
+                {
+                    "id": filler_id,
+                    "start_frame": offset,
+                    "end_frame": offset + length,
+                    "label": "",
+                }
+            )
+        offset += length
+    return merged
+
+
+def _clip_bounds(clip_lengths: Sequence[int]) -> list[tuple[int, int]]:
+    bounds: list[tuple[int, int]] = []
+    cursor = 0
+    for raw_len in clip_lengths:
+        length = max(0, int(raw_len))
+        bounds.append((cursor, cursor + length))
+        cursor += length
+    return bounds
+
+
+def unmerge_episode_subtasks(
+    subtasks: Sequence[dict[str, Any]] | None,
+    clip_lengths: Sequence[int],
+    extract_index: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Extract subtasks belonging to ``clip_lengths[extract_index]`` and stitch the remainder."""
+    if not subtasks:
+        return [], []
+    bounds = _clip_bounds(clip_lengths)
+    ext_start, ext_end = bounds[extract_index]
+    extracted = slice_subtasks(subtasks, ext_start, ext_end, fresh_id_for_split_boundary=True)
+
+    remaining: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    offset = 0
+    for idx, (c_start, c_end) in enumerate(bounds):
+        if idx == extract_index:
+            continue
+        piece = slice_subtasks(subtasks, c_start, c_end, fresh_id_for_split_boundary=True)
+        _append_shifted_segments(remaining, seen_ids, piece, offset)
+        offset += c_end - c_start
+    return remaining, extracted
+
+
+def reorder_episode_subtasks(
+    subtasks: Sequence[dict[str, Any]] | None,
+    clip_lengths: Sequence[int],
+    new_order: Sequence[int],
+) -> list[dict[str, Any]]:
+    """Remap subtasks to match a clip permutation given by ``new_order``."""
+    if not subtasks:
+        return []
+    bounds = _clip_bounds(clip_lengths)
+    reordered: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    offset = 0
+    for orig_idx in new_order:
+        c_start, c_end = bounds[orig_idx]
+        piece = slice_subtasks(subtasks, c_start, c_end, fresh_id_for_split_boundary=True)
+        _append_shifted_segments(reordered, seen_ids, piece, offset)
+        offset += c_end - c_start
+    return reordered

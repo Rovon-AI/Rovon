@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
@@ -244,7 +245,13 @@ class S3StorageBackend:
         )
         return size
 
-    def upload_directory(self, local_dir: Path, prefix: str) -> int:
+    def upload_directory(
+        self,
+        local_dir: Path,
+        prefix: str,
+        *,
+        cancel_event: threading.Event | None = None,
+    ) -> int:
         """Upload all regular files in ``local_dir`` to ``prefix``; roll back prefix on error."""
         safe_prefix = validate_deletable_prefix(prefix, root_prefix=self._profile.prefix)
         if not local_dir.is_dir():
@@ -254,9 +261,15 @@ class S3StorageBackend:
         total_bytes = 0
         stack: list[Path] = [local_dir]
         while stack:
+            if cancel_event is not None and cancel_event.is_set():
+                from .import_validation import ImportCancelledError
+
+                raise ImportCancelledError("Dataset import cancelled during S3 upload.")
             current = stack.pop()
             with os.scandir(current) as it:
                 for entry in it:
+                    if entry.name in (".git", "__MACOSX", ".DS_Store"):
+                        continue
                     if entry.is_symlink():
                         continue
                     entry_path = Path(entry.path)
@@ -271,14 +284,25 @@ class S3StorageBackend:
         if not files_to_upload:
             return 0
 
+        def _upload_one(file_path: Path, rel_key: str) -> int:
+            if cancel_event is not None and cancel_event.is_set():
+                from .import_validation import ImportCancelledError
+
+                raise ImportCancelledError("Dataset import cancelled during S3 upload.")
+            return self.upload_file(file_path, rel_key)
+
         try:
             with ThreadPoolExecutor(max_workers=UPLOAD_MAX_WORKERS) as executor:
                 futures = [
-                    executor.submit(self.upload_file, file_path, rel_key)
+                    executor.submit(_upload_one, file_path, rel_key)
                     for file_path, rel_key, _ in files_to_upload
                 ]
                 for future in as_completed(futures):
                     future.result()
+                    if cancel_event is not None and cancel_event.is_set():
+                        from .import_validation import ImportCancelledError
+
+                        raise ImportCancelledError("Dataset import cancelled during S3 upload.")
         except BaseException:
             # Never leave a half-uploaded dataset visible under the target prefix.
             try:
@@ -434,10 +458,9 @@ class S3StorageBackend:
         download_filename: str | None = None,
     ) -> MediaAccessTarget:
         normalized = normalize_relative_key(key)
-        if not self.exists(normalized):
-            raise FileNotFoundError(f"Media object not found: {normalized}")
-
         if self._profile.media_delivery_mode == "presigned":
+            if not self.exists(normalized):
+                raise FileNotFoundError(f"Media object not found: {normalized}")
             url = self.generate_presigned_get_url(
                 normalized,
                 content_type=content_type,
@@ -450,6 +473,8 @@ class S3StorageBackend:
                 content_type=content_type,
             )
 
+        # In proxy mode, open_range_stream() calls get_object directly (404 on missing key),
+        # avoiding a redundant head_object round-trip on every Range request.
         return MediaAccessTarget(
             mode="proxy",
             key=normalized,

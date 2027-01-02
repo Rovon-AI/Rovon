@@ -458,6 +458,7 @@ class S3MediaAndImportIntegrationTests(PostgreSQLTransactionTestCase):
 
             # DB indexing failure rolls back uploaded S3 prefix.
             with (
+                patch.dict(os.environ, {"ROVON_LOCAL_IMPORT_ALLOWED_ROOTS": str(tmp)}, clear=False),
                 patch("rovon_server.importer.get_storage_backend", return_value=s3_be),
                 patch("rovon_server.importer.validate_episodes_and_media", return_value=[]),
             ):

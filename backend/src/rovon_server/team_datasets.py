@@ -9,18 +9,28 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from .authorization import AuthorizedDatasetContext, authorize_team_access, parse_team_uuid
-from .database import CuratedEpisode, Dataset, ExportJob, Team, get_cache_dir, get_datasets_dir
+from .database import (
+    CuratedEpisode,
+    Dataset,
+    EpisodePresence,
+    ExportJob,
+    Team,
+    TeamMember,
+    get_cache_dir,
+    get_datasets_dir,
+)
 from .export_artifacts import delete_export_artifact
 from .models import CameraInfo, DatasetSummary, DeleteDatasetResponse
-from .realtime import emit_access_change_in_tx
+from .realtime import emit_access_change_in_tx, emit_presence_event_in_tx
 from .storage_backend import StorageKeyError, get_storage_backend
 from .team_activity import record_team_audit_log
 from .team_common import TeamConflictError, TeamValidationError
 from .telemetry_blocks import get_telemetry_cache_namespace
+from .tx_hooks import defer_on_rollback
 from .video_sprites import get_sprite_cache_namespace
 
 
@@ -169,11 +179,35 @@ def move_dataset_to_team(
         dataset_id=auth_ctx.dataset.id,
         reason="dataset_moved",
     )
+    # Remove presence rows of users from the source team who do not belong to the destination team
+    # so their identity metadata never leaks across teams after a move.
+    target_member_ids = select(TeamMember.user_id).where(TeamMember.team_id == target_ctx.team.id)
+    pruned = db.execute(
+        delete(EpisodePresence).where(
+            EpisodePresence.dataset_id == auth_ctx.dataset.id,
+            ~EpisodePresence.user_id.in_(target_member_ids),
+        )
+    )
+    if int(pruned.rowcount or 0) > 0:
+        emit_presence_event_in_tx(
+            db,
+            dataset_id=auth_ctx.dataset.id,
+            reason="presence_left",
+        )
     db.flush()
 
     if src_entry is not None and dest_entry is not None and src_entry != dest_entry:
         dest_entry.parent.mkdir(parents=True, exist_ok=True)
         os.replace(src_entry, dest_entry)
+
+        def _undo_local_move(moved_to: Path = dest_entry, moved_from: Path = src_entry) -> None:
+            if (moved_to.exists() or moved_to.is_symlink()) and not (
+                moved_from.exists() or moved_from.is_symlink()
+            ):
+                moved_from.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(moved_to, moved_from)
+
+        defer_on_rollback(db, _undo_local_move)
 
     return _dataset_to_summary(auth_ctx.dataset, target_ctx.team, db)
 

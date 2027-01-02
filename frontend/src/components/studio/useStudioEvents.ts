@@ -24,6 +24,9 @@ interface UseStudioEventsParams {
   loadTeamWorkspace: (teamId?: string, datasetId?: string) => Promise<void>;
   silentlySyncDatasetWindow: (datasetId: string, preferredEpisodeId?: string) => Promise<void>;
   setAllEpisodes: React.Dispatch<React.SetStateAction<EpisodeSummary[]>>;
+  setActiveEpisodeCount?: React.Dispatch<React.SetStateAction<number>>;
+  setDeletedEpisodeCount?: React.Dispatch<React.SetStateAction<number>>;
+  setTotalMatchingCount?: React.Dispatch<React.SetStateAction<number>>;
   setEpisodeDetail: React.Dispatch<React.SetStateAction<EpisodeDetail | null>>;
   setCommittedMediaDetail: React.Dispatch<React.SetStateAction<EpisodeDetail | null>>;
   setRemoteUpdatedNotice: React.Dispatch<React.SetStateAction<boolean>>;
@@ -51,6 +54,9 @@ export function useStudioEvents({
   loadTeamWorkspace,
   silentlySyncDatasetWindow,
   setAllEpisodes,
+  setActiveEpisodeCount,
+  setDeletedEpisodeCount,
+  setTotalMatchingCount,
   setEpisodeDetail,
   setCommittedMediaDetail,
   setRemoteUpdatedNotice,
@@ -63,6 +69,12 @@ export function useStudioEvents({
   silentlySyncDatasetWindowRef.current = silentlySyncDatasetWindow;
   const setAllEpisodesRef = useRef(setAllEpisodes);
   setAllEpisodesRef.current = setAllEpisodes;
+  const setActiveEpisodeCountRef = useRef(setActiveEpisodeCount);
+  setActiveEpisodeCountRef.current = setActiveEpisodeCount;
+  const setDeletedEpisodeCountRef = useRef(setDeletedEpisodeCount);
+  setDeletedEpisodeCountRef.current = setDeletedEpisodeCount;
+  const setTotalMatchingCountRef = useRef(setTotalMatchingCount);
+  setTotalMatchingCountRef.current = setTotalMatchingCount;
   const setEpisodeDetailRef = useRef(setEpisodeDetail);
   setEpisodeDetailRef.current = setEpisodeDetail;
   const setCommittedMediaDetailRef = useRef(setCommittedMediaDetail);
@@ -170,8 +182,12 @@ export function useStudioEvents({
       }
 
       const currentSelectedId = selectedEpisodeIdRef.current;
+      // Treat dataset-wide or truncated (>7.5 KB) sync events as affecting the selected episode
+      // so in-place resets and large bulk updates always refresh EpisodeDetail for collaborators.
       const affectsSelected = Boolean(
-        currentSelectedId && parsed.affected_episode_ids.includes(currentSelectedId),
+        currentSelectedId &&
+          (parsed.affected_episode_ids.includes(currentSelectedId) ||
+            (parsed.requires_window_sync && parsed.affected_episode_ids.length === 0)),
       );
       const keepLocalDrafts = hasLocalEditIntentRef.current && canEditRef.current;
 
@@ -189,6 +205,17 @@ export function useStudioEvents({
             try {
               const fresh = await fetchEpisodeDetail(epId, undefined, { includePreview: false });
               episodeDetailCacheRef.current.set(fresh.id, fresh);
+              const existingSummary = allEpisodesRef.current.find((ep) => ep.id === fresh.id);
+              const wasDeleted = existingSummary?.is_deleted;
+              const nowDeleted = Boolean(fresh.is_deleted);
+              if (wasDeleted !== undefined && wasDeleted !== nowDeleted) {
+                const delta = nowDeleted ? 1 : -1;
+                setActiveEpisodeCountRef.current?.((prev) => Math.max(0, prev - delta));
+                setDeletedEpisodeCountRef.current?.((prev) => Math.max(0, prev + delta));
+                if (parsed.op_type === "delete" || parsed.op_type === "restore" || parsed.op_type === "bulk_delete" || parsed.op_type === "bulk_restore") {
+                  setTotalMatchingCountRef.current?.((prev) => Math.max(0, prev));
+                }
+              }
               setAllEpisodesRef.current((prev) =>
                 prev.map((ep) => (ep.id === fresh.id ? detailToEpisodeSummary(fresh) : ep)),
               );

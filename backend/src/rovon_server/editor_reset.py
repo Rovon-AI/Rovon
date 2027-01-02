@@ -16,6 +16,9 @@ from .editor_common import (
     EditConflictError,
     EditNotFoundError,
     EditValidationError,
+    _acquire_actor_history_lock,
+    _acquire_dataset_edit_lock,
+    _acquire_dataset_reset_lock,
     _lock_dataset_episodes,
     _normalize_clips,
     _resolve_editor_user_id,
@@ -445,6 +448,8 @@ def reset_episodes(
         if db.get(Dataset, dataset_id) is None:
             raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
 
+        _acquire_dataset_edit_lock(db, dataset_id)
+        _acquire_actor_history_lock(db, dataset_id, actor)
         sources_by_id = {str(ep.id): ep for ep in _load_dataset_sources(db, dataset_id)}
 
         if not options.reset_structure:
@@ -750,6 +755,7 @@ def reset_dataset(
         if db.get(Dataset, dataset_id) is None:
             raise EditNotFoundError(f"Dataset '{dataset_id}' not found")
 
+        _acquire_dataset_reset_lock(db, dataset_id)
         source_rows = _load_dataset_sources(db, dataset_id)
         sources_by_id = {str(ep.id): ep for ep in source_rows}
         curated_rows = _load_curated_rows(db, dataset_id, for_update=True)

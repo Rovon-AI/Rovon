@@ -39,10 +39,10 @@ export function StorageVolumeCard({ summary }: { summary: StorageSummaryResponse
           />
           <div>
             <h3 className="text-base font-bold text-neutral-950 dark:text-neutral-100">
-              {st.volumeTitle}
+              {summary.storage_backend === "s3" ? st.volumeTitleS3 : st.volumeTitle}
             </h3>
             <p className="mt-0.5 font-mono text-xs text-neutral-600 dark:text-neutral-400">
-              {st.volumeLogicalPathHint}
+              {summary.storage_backend === "s3" ? st.volumeHintS3 : st.volumeLogicalPathHint}
             </p>
           </div>
         </div>
@@ -132,6 +132,33 @@ export function StorageVolumeCard({ summary }: { summary: StorageSummaryResponse
             })}
           </div>
         </div>
+
+        {summary.storage_backend === "s3" && (
+          <>
+            <div>
+              <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                {st.exportArtifacts}
+              </div>
+              <div className="mt-1 font-mono text-lg font-bold text-neutral-950 tabular-nums dark:text-neutral-100">
+                {formatByteSize(summary.export_artifact_bytes ?? 0)}
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                {st.objectCache}
+              </div>
+              <div className="mt-1 font-mono text-lg font-bold text-neutral-950 tabular-nums dark:text-neutral-100">
+                {formatByteSize(summary.object_cache_bytes ?? 0)}
+              </div>
+              <div className="mt-0.5 font-mono text-xs text-neutral-500 tabular-nums dark:text-neutral-400">
+                {formatMessage(st.fileCountMeta, {
+                  count: summary.object_cache_files ?? 0,
+                })}
+              </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

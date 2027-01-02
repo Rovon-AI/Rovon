@@ -40,6 +40,7 @@ export function StorageClearDialog({
   const getTargetLabel = (target: CacheClearTarget): string => {
     if (target === "sprites") return st.targetSpritesLabel;
     if (target === "telemetry") return st.targetTelemetryLabel;
+    if (target === "objects") return st.targetObjectsLabel;
     return st.targetAllLabel;
   };
 
@@ -59,13 +60,15 @@ export function StorageClearDialog({
             </DialogTitle>
           </div>
           <DialogDescription className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
-            {pendingClear?.teamId !== null && dialogPreview?.teamName
-              ? formatMessage(st.clearDialogScopeTeam, {
-                  teamName: dialogPreview.teamName,
-                })
-              : formatMessage(st.clearDialogScopeAll, {
-                  count: dialogPreview?.teamCount ?? 0,
-                })}
+            {pendingClear?.target === "objects"
+              ? st.clearDialogScopeObjects
+              : pendingClear?.teamId !== null && dialogPreview?.teamName
+                ? formatMessage(st.clearDialogScopeTeam, {
+                    teamName: dialogPreview.teamName,
+                  })
+                : formatMessage(st.clearDialogScopeAll, {
+                    count: dialogPreview?.teamCount ?? 0,
+                  })}
           </DialogDescription>
         </DialogHeader>
 

@@ -78,6 +78,7 @@ export interface CurationStudioProps {
   initialDatasetId: string;
   initialEpisodeId?: string;
   authSession: AuthSession;
+  supportsLocalScan?: boolean;
   isLoggingOut: boolean;
   logoutError?: string;
   onLogout: () => void;
@@ -87,6 +88,7 @@ export function CurationStudio({
   initialDatasetId,
   initialEpisodeId,
   authSession,
+  supportsLocalScan = true,
   isLoggingOut,
   logoutError,
   onLogout,
@@ -398,6 +400,8 @@ export function CurationStudio({
   });
 
   const canEditCurrentEpisode = canEdit;
+  const draftDirtyRef = useRef<boolean>(false);
+  const subtaskDraggingRef = useRef<boolean>(false);
   const hasLocalEditIntentRef = useRef<boolean>(false);
   const canEditRef = useRef<boolean>(canEdit);
   canEditRef.current = canEdit;
@@ -406,10 +410,18 @@ export function CurationStudio({
   refreshPresenceRef.current = presence.refreshPresence;
 
   const handleDirtyStateChange = useCallback((state: EditDraftDirtyState) => {
-    hasLocalEditIntentRef.current = state.isDirty;
+    draftDirtyRef.current = state.isDirty;
+    hasLocalEditIntentRef.current = draftDirtyRef.current || subtaskDraggingRef.current;
+  }, []);
+
+  const handleSubtaskDraggingChange = useCallback((dragging: boolean) => {
+    subtaskDraggingRef.current = dragging;
+    hasLocalEditIntentRef.current = draftDirtyRef.current || subtaskDraggingRef.current;
   }, []);
 
   useEffect(() => {
+    draftDirtyRef.current = false;
+    subtaskDraggingRef.current = false;
     hasLocalEditIntentRef.current = false;
     setRemoteUpdatedNotice(false);
     setAutoMergedNotice(false);
@@ -437,6 +449,9 @@ export function CurationStudio({
     loadTeamWorkspace,
     silentlySyncDatasetWindow,
     setAllEpisodes,
+    setActiveEpisodeCount,
+    setDeletedEpisodeCount,
+    setTotalMatchingCount,
     setEpisodeDetail,
     setCommittedMediaDetail,
     setRemoteUpdatedNotice,
@@ -949,6 +964,7 @@ export function CurationStudio({
         selfScopedActorId={presence.selfScopedActorId}
         sseConnectionState={sseConnectionState}
         authSession={authSession}
+        supportsLocalScan={supportsLocalScan}
         isLoggingOut={isLoggingOut}
         logoutError={logoutError}
         onRescan={handleRescan}
@@ -1044,6 +1060,7 @@ export function CurationStudio({
             onSplit={mutations.handleSplitAtLiveFrame}
             onResetTrim={mutations.handleResetTrimCurrent}
             onUpdateSubtasks={handleUpdateSubtasksCurrent}
+            onSubtaskDraggingChange={handleSubtaskDraggingChange}
           />
         </main>
 

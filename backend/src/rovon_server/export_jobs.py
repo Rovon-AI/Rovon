@@ -29,6 +29,7 @@ from .exporter import export_dataset_directory, export_dataset_zip, validate_exp
 from .hf_client import build_dataset_card_markdown, push_dataset_directory_to_hf
 from .hf_crypto import sanitize_hf_error
 from .models import ExportJobStatus
+from .realtime import dataset_event_hub, emit_job_cancel_in_tx
 from .tx_hooks import defer_after_commit
 
 logger = logging.getLogger(__name__)
@@ -140,6 +141,14 @@ class ExportJobManager:
         self._jobs: dict[str, _ExportJobRecord] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._executor: ThreadPoolExecutor | None = None
+        if persist_to_db:
+            dataset_event_hub.register_job_cancel_listener("export", self._handle_remote_cancel)
+
+    def _handle_remote_cancel(self, job_id: str) -> None:
+        with self._lock:
+            ev = self._cancel_events.get(job_id)
+            if ev is not None:
+                ev.set()
 
     @property
     def worker_id(self) -> str:
@@ -637,7 +646,7 @@ class ExportJobManager:
 
             if self._persist_to_db:
                 now = datetime.now(UTC)
-                self._update_db_row(
+                cancel_req = self._update_db_row(
                     job_id,
                     status="completed",
                     stage="completed",
@@ -649,6 +658,12 @@ class ExportJobManager:
                     finished_at=now,
                     expires_at=now + timedelta(seconds=EXPORT_JOB_TTL_SECONDS),
                 )
+                if cancel_req:
+                    self._update_db_row(
+                        job_id,
+                        status="cancelled",
+                        stage="cancelled",
+                    )
             else:
                 with self._lock:
                     rec_done = self._jobs.get(job_id)
@@ -1059,12 +1074,16 @@ class ExportJobManager:
             now = datetime.now(UTC)
 
             def _cancel(db: Session) -> ExportJobStatus | None:
-                row = db.get(ExportJob, job_id)
+                row = db.scalar(
+                    select(ExportJob).where(ExportJob.id == job_id).with_for_update()
+                )
                 if row is None or row.dataset_id != dataset_id:
                     return None
                 owner = str(row.created_by) if row.created_by else None
                 if not self._is_accessible_id(owner, requester_user_id, allow_team_admin):
                     return None
+                if row.status in ("completed", "failed", "cancelled"):
+                    return self._row_to_status(row)
                 row.cancel_requested = True
                 if row.status == "queued":
                     row.status = "cancelled"
@@ -1072,6 +1091,7 @@ class ExportJobManager:
                     row.finished_at = now
                     row.expires_at = now + timedelta(seconds=EXPORT_JOB_TTL_SECONDS)
                 row.updated_at = now
+                emit_job_cancel_in_tx(db, job_kind="export", job_id=job_id)
                 db.flush()
                 return self._row_to_status(row)
 

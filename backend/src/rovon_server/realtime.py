@@ -7,7 +7,7 @@ import json
 import logging
 import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -111,6 +111,24 @@ def emit_access_change_in_tx(
     return payload
 
 
+def emit_job_cancel_in_tx(
+    db: Session,
+    *,
+    job_kind: str,
+    job_id: str,
+) -> dict[str, Any]:
+    """Broadcast a cross-node job cancellation signal over PostgreSQL ``NOTIFY``."""
+    payload: dict[str, Any] = {
+        "type": "job_cancel_requested",
+        "job_kind": job_kind,
+        "job_id": job_id,
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+    serialized = json.dumps(payload, separators=(",", ":"))
+    db.execute(select(func.pg_notify(DATASET_EVENTS_CHANNEL, serialized)))
+    return payload
+
+
 @dataclass(frozen=True)
 class _SubscriberMeta:
     """Metadata used to target access-change re-verification signals to SSE subscribers."""
@@ -137,6 +155,18 @@ class DatasetEventHub:
         self._stop_event = threading.Event()
         self._listener_thread: threading.Thread | None = None
         self._database_url: str | None = None
+        self._job_cancel_listeners: dict[str, list[Callable[[str], None]]] = {}
+
+    def register_job_cancel_listener(
+        self,
+        job_kind: str,
+        callback: Callable[[str], None],
+    ) -> None:
+        """Register an in-process listener invoked when PG ``NOTIFY`` cancels a job."""
+        with self._lock:
+            listeners = self._job_cancel_listeners.setdefault(job_kind, [])
+            if callback not in listeners:
+                listeners.append(callback)
 
     def register(
         self,
@@ -233,7 +263,21 @@ class DatasetEventHub:
         return False
 
     def publish_local(self, event: dict[str, Any]) -> None:
-        """Fan out a parsed mutation or access-change event to matching active SSE subscribers."""
+        """Fan out a parsed mutation, access-change, or job-cancel event locally."""
+        if event.get("type") == "job_cancel_requested":
+            job_kind = str(event.get("job_kind") or "")
+            job_id = str(event.get("job_id") or "")
+            if not job_kind or not job_id:
+                return
+            with self._lock:
+                listeners = list(self._job_cancel_listeners.get(job_kind, ()))
+            for cb in listeners:
+                try:
+                    cb(job_id)
+                except Exception:
+                    logger.warning("Job cancel listener failed for %s/%s", job_kind, job_id, exc_info=True)
+            return
+
         if event.get("type") == "access_changed":
             with self._lock:
                 targets = [
@@ -265,12 +309,32 @@ class DatasetEventHub:
 
     def _listen_loop(self) -> None:
         backoff_s = PG_LISTEN_RECONNECT_MIN_S
+        needs_resync = False
         while not self._stop_event.is_set():
             try:
                 conninfo = get_psycopg_conninfo(self._database_url)
                 with psycopg.connect(conninfo, autocommit=True) as conn:
                     conn.execute(f"LISTEN {DATASET_EVENTS_CHANNEL}")
                     backoff_s = PG_LISTEN_RECONNECT_MIN_S
+                    if needs_resync:
+                        needs_resync = False
+                        with self._lock:
+                            active_datasets = list(self._subscribers.keys())
+                        now_iso = datetime.now(UTC).isoformat()
+                        for ds_id in active_datasets:
+                            self.publish_local(
+                                {
+                                    "type": "dataset_mutated",
+                                    "dataset_id": ds_id,
+                                    "actor_id": "system",
+                                    "op_type": "resync",
+                                    "action_label": "Reconnect Resync",
+                                    "affected_episode_ids": [],
+                                    "requires_window_sync": True,
+                                    "changed_fields": [],
+                                    "timestamp": now_iso,
+                                }
+                            )
                     while not self._stop_event.is_set():
                         for notify in conn.notifies(timeout=PG_LISTEN_TIMEOUT_S):
                             if self._stop_event.is_set():
@@ -287,6 +351,7 @@ class DatasetEventHub:
             except Exception as exc:
                 if self._stop_event.is_set():
                     break
+                needs_resync = True
                 logger.warning("PostgreSQL LISTEN loop error (%s); retrying in %.1fs", exc, backoff_s)
                 if self._stop_event.wait(backoff_s):
                     break

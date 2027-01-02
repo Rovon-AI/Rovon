@@ -217,7 +217,7 @@ Rovon は公開された **LeRobot v3.0+** 構造でインポート検証を行�
 
 **互換性に関する注意**:
 - **動画コーデック**: ブラウザ再生には汎用 MP4 コーデック（例: H.264 / `avc1`）を推奨します。ブラウザが非対応のコーデックでは再生できない場合があります。
-- **LeRobot v2.x**: 非対応です。
+- **LeRobot v2.x**: LeRobot **v2.1** はインポート時（`copy` / ZIP / Hugging Face）に自動で v3.0 へロスレス変換されます（v2.0 以前は非対応）。
 - **Hugging Face Hub**: LeRobot v3.0+ の直接インポート・エクスポート（直接 Push / Pull Request 作成）に対応しています。
 
 ---
@@ -429,7 +429,22 @@ bash scripts/run_fullstack_e2e.sh
 | `ROVON_DEV_SESSION_TTL_HOURS` | `24` | 開発モードセッションの有効期限（時間、`1`〜`168`） |
 | `ROVON_SECRET_KEY` | 自動生成 `<data_dir>/.rovon_secret_key` | PostgreSQL に保存するユーザー別 Hugging Face トークン（`user_id` AAD）および再コピー用チーム招待トークン（`team_id`/`invite_id` AAD）を HKDF-SHA256＋AES-256-GCM で暗号化するためのマスター鍵 |
 | `HF_TOKEN` | 未設定 | ユーザーが Settings > 外部連携に個人トークンを未登録の場合にフォールバック利用するサーバー共通の Hugging Face アクセストークン |
-| `ROVON_COOKIE_SECURE` | `auto` | セッション Cookie の `Secure` 属性制御（`auto` は HTTPS / `X-Forwarded-Proto` に追従） |
+| `ROVON_COOKIE_SECURE` | `auto` | セッション Cookie の `Secure` 属性制御（`auto` は HTTPS / 信頼プロキシ経由の `X-Forwarded-Proto` に追従） |
+| `ROVON_TRUSTED_PROXIES` | `""` | `X-Forwarded-{For,Proto,Host}` を信頼するリバースプロキシ IP/CIDR（カンマ区切り、未設定時はすべて無視） |
+| `ROVON_LOCAL_IMPORT_ALLOWED_ROOTS` | `""` | `POST /api/datasets/import-local` の許可ディレクトリ一覧（`s3` モードでは未設定時は無効） |
+| `ROVON_STORAGE_BACKEND` | `local` | ストレージバックエンド：`local`（既定）または `s3`（S3 / R2 / GCS (`custom`) / MinIO / SeaweedFS、`--extra s3` 必要） |
+| `ROVON_S3_PROVIDER` | `s3` | プロバイダプリセット：`s3`, `r2`, `minio`, `seaweedfs`, `custom` |
+| `ROVON_S3_BUCKET` | *（`s3` 時必須）* | 対象バケット名 |
+| `ROVON_S3_PREFIX` | `""` | 任意のキープレフィックス（前後 `/` は正規化） |
+| `ROVON_S3_ENDPOINT_URL` | *（`r2`/`minio`/`seaweedfs` 時必須）* | バックエンド内部通信用 S3 API エンドポイント |
+| `ROVON_S3_PUBLIC_ENDPOINT_URL` | `ROVON_S3_ENDPOINT_URL` と同じ | ブラウザ向け Presigned URL 署名専用エンドポイント（Docker 内 SeaweedFS/MinIO 等） |
+| `ROVON_S3_REGION` | `auto`（`r2`）, `us-east-1`（`minio`/`seaweedfs`） | 署名リージョン（`AWS_DEFAULT_REGION` へフォールバック） |
+| `ROVON_S3_ACCESS_KEY_ID` / `ROVON_S3_SECRET_ACCESS_KEY` / `ROVON_S3_SESSION_TOKEN` | *（IAM / 環境既定）* | S3 認証情報（IAM ロール利用時は省略可） |
+| `ROVON_S3_ADDRESSING_STYLE` | `virtual`（`s3`）, `path`（その他） | アドレッシング方式（`virtual`, `path`, `auto`） |
+| `ROVON_S3_REQUEST_CHECKSUM_CALCULATION` / `ROVON_S3_RESPONSE_CHECKSUM_VALIDATION` | `when_required`（`r2`/`seaweedfs`） | 任意の botocore チェックサム設定（GCS XML API 利用時は両方 `when_required`） |
+| `ROVON_MEDIA_DELIVERY_MODE` | `presigned` | S3 動画/エクスポート配信：`presigned`（`302` リダイレクト）または `proxy`（Range `206` 中継） |
+| `ROVON_S3_PRESIGN_TTL_SECONDS` | `900` | Presigned URL の有効秒数（`60`–`86400`） |
+| `ROVON_OBJECT_CACHE_MAX_BYTES` | `5368709120`（5 GiB） | 各サーバーの `ROVON_CACHE_DIR/objects/` LRU ディスクキャッシュ上限（`0` で永続キャッシュ無効） |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | `true` 時のみ新規ユーザーを共有 `Default` チームへ `viewer` で自動参加 |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | `Default` チームのオーナー未設定時に `owner` を付与するユーザー名 |
 | `ROVON_ALLOW_INVITE_LINKS` | `true` | 低権限のチーム招待リンク（`/invites#<token>`）を有効化。`false` にするとサーバー全体で Username 指定追加のみに制限 |

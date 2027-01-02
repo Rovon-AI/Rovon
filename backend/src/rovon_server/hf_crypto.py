@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import os
 import re
 import secrets
@@ -27,6 +28,8 @@ HKDF_INFO = b"rovon:hf-token-encryption:v1"
 
 _HF_TOKEN_PATTERN = re.compile(r"hf_[A-Za-z0-9]{10,}")
 _KEY_LOCK = threading.Lock()
+_WARNED_LOCAL_KEY = False
+logger = logging.getLogger(__name__)
 
 
 class HfTokenDecryptError(RuntimeError):
@@ -42,6 +45,16 @@ def _load_or_create_master_key() -> bytes:
     env_key = os.getenv("ROVON_SECRET_KEY", "").strip()
     if env_key:
         return hashlib.sha256(env_key.encode("utf-8")).digest()
+
+    global _WARNED_LOCAL_KEY
+    if not _WARNED_LOCAL_KEY:
+        _WARNED_LOCAL_KEY = True
+        logger.warning(
+            "ROVON_SECRET_KEY is not set; falling back to local key file %s. "
+            "Set a shared ROVON_SECRET_KEY in multi-server or containerized deployments "
+            "so encrypted Hugging Face tokens and invite links remain decryptable.",
+            _secret_key_file_path(),
+        )
 
     key_path = _secret_key_file_path()
     with _KEY_LOCK:

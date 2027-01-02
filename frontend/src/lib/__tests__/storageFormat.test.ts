@@ -125,5 +125,25 @@ describe("storageFormat", () => {
       teamCount: 0,
       teamName: null,
     });
+
+    const s3Summary: StorageSummaryResponse = {
+      ...SAMPLE_SUMMARY,
+      storage_backend: "s3",
+      object_cache_bytes: 99999,
+      object_cache_files: 7,
+      can_clear_object_cache: true,
+    };
+    expect(getClearTargetPreview(s3Summary, "objects", null)).toEqual({
+      bytes: 99999,
+      files: 7,
+      teamCount: 0,
+      teamName: null,
+    });
+    expect(getClearTargetPreview(s3Summary, "objects", "team-personal")).toEqual({
+      bytes: 0,
+      files: 0,
+      teamCount: 0,
+      teamName: "Personal",
+    });
   });
 });

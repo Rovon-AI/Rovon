@@ -56,8 +56,8 @@
 - `POST /api/teams/{team_id}/transfer-ownership`
 
 ### ストレージ・キャッシュ (`storage_router.py`)
-- `GET /api/storage/summary` — チーム別データセット＆キャッシュ使用量（`Cache-Control: private, no-store`）
-- `POST /api/storage/cache/clear` — プレビューキャッシュ削除（対象チームの `can_edit` 必須）
+- `GET /api/storage/summary` — チーム別データセット・エクスポート ZIP・当ノードのプレビュー／オブジェクトキャッシュ使用量（`Cache-Control: private, no-store`）
+- `POST /api/storage/cache/clear` — リクエストを処理した単一 App サーバーのローカルキャッシュ削除（`all`/`sprites`/`telemetry` は対象チームの `can_edit`、共有 `target="objects"` は `team_id` 未指定かつ Default チームの `can_edit` 必須）
 
 ### ソフトプレゼンス (`presence_router.py`)
 - `GET /api/datasets/{dataset_id}/presence`, `PUT /api/datasets/{dataset_id}/presence`, `DELETE /api/datasets/{dataset_id}/presence`

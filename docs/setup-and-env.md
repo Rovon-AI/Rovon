@@ -99,7 +99,9 @@ All environment variables referenced in `.env.example`, Backend, and Frontend:
 | `ROVON_ALLOW_REGISTRATION` | `true` | `auth.py` | Allow self-service user registration on the login page |
 | `ROVON_SESSION_TTL_HOURS` | `168` | `auth.py` | Password session lifetime in hours (`1`–`720`) |
 | `ROVON_DEV_SESSION_TTL_HOURS` | `24` | `auth.py` | Dev Mode session lifetime in hours (`1`–`168`) |
-| `ROVON_COOKIE_SECURE` | `auto` | `auth.py` | Cookie `Secure` flag (`auto` uses `true` on HTTPS / `X-Forwarded-Proto: https`) |
+| `ROVON_COOKIE_SECURE` | `auto` | `auth_security.py` | Cookie `Secure` flag (`auto` uses `true` on HTTPS, or `X-Forwarded-Proto: https` when peer is in `ROVON_TRUSTED_PROXIES`) |
+| `ROVON_TRUSTED_PROXIES` | `""` | `auth_security.py`, `rate_limit.py` | Comma-separated proxy IPs/CIDRs trusted for `X-Forwarded-{For,Proto,Host}`; when unset, forwarded headers are ignored |
+| `ROVON_LOCAL_IMPORT_ALLOWED_ROOTS` | `""` | `importer.py` | Optional colon/comma-separated allowlist for `POST /api/datasets/import-local`; in `s3` mode, local folder import is disabled unless set |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | `teams.py`, `database.py` | When `true`, new users automatically join the shared `Default` team as `viewer` |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | `teams.py`, `database.py` | Designates the specified username (case-insensitive) as `Default` team `owner` when none is set |
 | `ROVON_ALLOW_INVITE_LINKS` | `true` | `auth_security.py`, `team_invitations.py` | Enables shareable team invite links (`/invites#<token>`). Set `false` to enforce username-only mode server-wide |
@@ -130,7 +132,9 @@ pip install "rovon[s3]"
 | `ROVON_S3_SECRET_ACCESS_KEY` | *(IAM / env default)* | `storage_s3_profiles.py` | S3 secret access key |
 | `ROVON_S3_SESSION_TOKEN` | `""` | `storage_s3_profiles.py` | Optional temporary session token |
 | `ROVON_S3_ADDRESSING_STYLE` | `virtual` (`s3`), `path` (others) | `storage_s3_profiles.py` | `virtual`, `path`, or `auto` |
-| `ROVON_MEDIA_DELIVERY_MODE` | `presigned` | `storage_s3_profiles.py`, `media_router.py` | `presigned` (`302` redirect to signed URL) or `proxy` (Range `206` streaming through FastAPI) |
+| `ROVON_S3_REQUEST_CHECKSUM_CALCULATION` | `when_required` (`r2`/`seaweedfs`) | `storage_s3_profiles.py` | Botocore request checksum setting (set to `when_required` for GCS XML API via `custom`) |
+| `ROVON_S3_RESPONSE_CHECKSUM_VALIDATION` | `when_required` (`r2`/`seaweedfs`) | `storage_s3_profiles.py` | Botocore response checksum setting (set to `when_required` for GCS XML API via `custom`) |
+| `ROVON_MEDIA_DELIVERY_MODE` | `presigned` | `storage_s3_profiles.py`, `media_router.py`, `dataset_router.py` | `presigned` (`302` redirect to signed URL) or `proxy` (Range `206` streaming through FastAPI) |
 | `ROVON_S3_PRESIGN_TTL_SECONDS` | `900` | `storage_s3_profiles.py` | Presigned URL expiry in seconds (`60`–`86400`) |
 | `ROVON_OBJECT_CACHE_MAX_BYTES` | `5368709120` (5 GiB) | `storage_s3_profiles.py`, `storage_object_cache.py` | Per-server LRU disk cache limit under `ROVON_CACHE_DIR/objects/` (`0` disables persistent object caching) |
 
@@ -147,10 +151,11 @@ Because `local` and `s3` share the exact same relative key layout (`<team_id>/<d
 
 ### Operational Notes
 
-- **CORS for split-origin `presigned` delivery**: When `VITE_API_URL` is set (`crossOrigin="use-credentials"`), bucket CORS **cannot** use `AllowedOrigins: ["*"]`. Explicitly allow your frontend origin with `Access-Control-Allow-Credentials: true`, permit the `Range` request header, and expose `Content-Range`, `Accept-Ranges`, `Content-Length`, and `ETag` (or use `ROVON_MEDIA_DELIVERY_MODE=proxy`).
+- **Presigned URLs & CORS**: Rovon omits `crossOrigin` on `<video>` (since video frames are never read into `<canvas>`) and triggers export ZIP downloads via native browser navigation rather than credentialed `fetch()`, so `presigned` 302 redirects work cleanly with AWS S3, Cloudflare R2, GCS, MinIO, and SeaweedFS without requiring `Access-Control-Allow-Credentials: true` on buckets. If you prefer keeping all traffic behind your API origin (or behind private S3 networks), set `ROVON_MEDIA_DELIVERY_MODE=proxy`.
+- **Google Cloud Storage (GCS)**: Use `ROVON_S3_PROVIDER=custom`, `ROVON_S3_ENDPOINT_URL=https://storage.googleapis.com`, `ROVON_S3_REGION=auto`, HMAC keys, and set both `ROVON_S3_REQUEST_CHECKSUM_CALCULATION=when_required` and `ROVON_S3_RESPONSE_CHECKSUM_VALIDATION=when_required`.
 - **Storage summary accounting**: `datasets.storage_bytes` reflects measured/imported file bytes only and may differ from cloud bucket billing (incomplete multipart uploads, versioning) or local server caches (`ROVON_CACHE_DIR`). Temporary export ZIPs under `<prefix>/_exports/` are tracked separately in `export_jobs.artifact_size`.
 - **Lifecycle rule for `_exports/`**: Configure a bucket lifecycle expiration rule (e.g., 1–3 days) on `<prefix>/_exports/` as a safety net alongside Rovon's TTL cleanup.
-- **Cache clear scope**: `POST /api/storage/cache/clear` clears only the local preview cache on the **single App server instance** that handles the request.
+- **Cache clear scope**: `POST /api/storage/cache/clear` clears only the local preview/object cache on the **single App server instance** that handles the request. Clearing the shared `objects/` cache requires explicit `target="objects"` (Default-team owner/admin/editor); `target="all"` clears only sprite and telemetry caches.
 
 ## 6. Team Invite Links & Blacklist Migration
 

@@ -217,7 +217,7 @@ Rovon validates imported datasets against the public **LeRobot v3.0+** layout:
 
 **Compatibility notes**:
 - **Video codecs**: Use browser-playable MP4 encodings (e.g., H.264 / `avc1`) for smooth in-browser playback. Other codecs may fail to decode in some browsers even when server-side export works.
-- **LeRobot v2.x**: Not supported.
+- **LeRobot v2.x**: LeRobot **v2.1** datasets are automatically converted losslessly to v3.0 during import (`copy`/ZIP/Hugging Face); v2.0 and older are not supported.
 - **Hugging Face Hub**: Supported for LeRobot v3.0+ import and export (direct push or Pull Request).
 
 ---
@@ -429,7 +429,22 @@ bash scripts/run_fullstack_e2e.sh
 | `ROVON_DEV_SESSION_TTL_HOURS` | `24` | Dev Mode session lifetime in hours (`1`–`168`) |
 | `ROVON_SECRET_KEY` | Auto-generated `<data_dir>/.rovon_secret_key` | Master secret used with per-record random salt + HKDF-SHA256 + AES-256-GCM to encrypt per-user Hugging Face tokens (`user_id` AAD) and reusable team invite tokens (`team_id`/`invite_id` AAD) in PostgreSQL |
 | `HF_TOKEN` | unset | Optional server-wide fallback Hugging Face access token for Hub import/export when a user has not configured a personal token in Settings > Integrations |
-| `ROVON_COOKIE_SECURE` | `auto` | Sets cookie `Secure` flag (`auto` uses `true` on HTTPS / `X-Forwarded-Proto: https`, `false` on plain HTTP) |
+| `ROVON_COOKIE_SECURE` | `auto` | Sets cookie `Secure` flag (`auto` uses `true` on HTTPS / trusted `X-Forwarded-Proto: https`, `false` on plain HTTP) |
+| `ROVON_TRUSTED_PROXIES` | `""` | Comma-separated reverse proxy IPs/CIDRs trusted for `X-Forwarded-{For,Proto,Host}` (ignored when unset) |
+| `ROVON_LOCAL_IMPORT_ALLOWED_ROOTS` | `""` | Optional allowlist of directories for `POST /api/datasets/import-local` (in `s3` mode, local import is disabled unless set) |
+| `ROVON_STORAGE_BACKEND` | `local` | Storage backend: `local` (filesystem) or `s3` (S3, R2, GCS via `custom`, MinIO, SeaweedFS) — requires `uv sync --extra s3` |
+| `ROVON_S3_PROVIDER` | `s3` | S3 preset: `s3`, `r2`, `minio`, `seaweedfs`, or `custom` |
+| `ROVON_S3_BUCKET` | *(required for `s3`)* | Target bucket name when `ROVON_STORAGE_BACKEND=s3` |
+| `ROVON_S3_PREFIX` | `""` | Optional key prefix inside the bucket (leading/trailing `/` normalized) |
+| `ROVON_S3_ENDPOINT_URL` | *(required for `r2`/`minio`/`seaweedfs`)* | Internal S3 API endpoint used by the backend |
+| `ROVON_S3_PUBLIC_ENDPOINT_URL` | Same as `ROVON_S3_ENDPOINT_URL` | Public endpoint solely for signing browser-facing Presigned URLs (e.g. Docker SeaweedFS/MinIO) |
+| `ROVON_S3_REGION` | `auto` (`r2`), `us-east-1` (`minio`/`seaweedfs`) | Signing region (falls back to `AWS_DEFAULT_REGION`) |
+| `ROVON_S3_ACCESS_KEY_ID` / `ROVON_S3_SECRET_ACCESS_KEY` / `ROVON_S3_SESSION_TOKEN` | *(IAM / env default)* | S3 credentials (optional when using IAM roles) |
+| `ROVON_S3_ADDRESSING_STYLE` | `virtual` (`s3`), `path` (others) | S3 addressing style (`virtual`, `path`, or `auto`) |
+| `ROVON_S3_REQUEST_CHECKSUM_CALCULATION` / `ROVON_S3_RESPONSE_CHECKSUM_VALIDATION` | `when_required` (`r2`/`seaweedfs`) | Optional botocore checksum settings (set both to `when_required` for GCS XML API) |
+| `ROVON_MEDIA_DELIVERY_MODE` | `presigned` | S3 video/export delivery: `presigned` (`302` redirect) or `proxy` (Range `206` streaming through FastAPI) |
+| `ROVON_S3_PRESIGN_TTL_SECONDS` | `900` | Presigned URL expiry in seconds (`60`–`86400`) |
+| `ROVON_OBJECT_CACHE_MAX_BYTES` | `5368709120` (5 GiB) | Per-server LRU local object cache limit under `ROVON_CACHE_DIR/objects/` (`0` disables persistent caching) |
 | `ROVON_DEFAULT_TEAM_AUTO_JOIN` | `false` | When `true`, automatically adds new users to the shared `Default` team with the read-only `viewer` role |
 | `ROVON_INITIAL_OWNER_USERNAME` | `""` | Explicitly assigns the specified username (case-insensitive) as `owner` of the shared `Default` team when no owner is set |
 | `ROVON_ALLOW_INVITE_LINKS` | `true` | Enables shareable low-privilege team invite links (`/invites#<token>`). Set `false` to enforce username-only membership addition server-wide |

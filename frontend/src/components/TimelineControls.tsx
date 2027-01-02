@@ -50,6 +50,7 @@ interface TimelineControlsProps {
   onSplit: () => void;
   onResetTrim: () => void;
   onUpdateSubtasks?: (next: SubtaskItem[]) => void;
+  onSubtaskDraggingChange?: (dragging: boolean) => void;
 }
 
 function formatFrameLabel(frameIndex: number, totalFrames: number): string {
@@ -83,6 +84,7 @@ export const TimelineControls = memo(function TimelineControls({
   onSplit,
   onResetTrim,
   onUpdateSubtasks,
+  onSubtaskDraggingChange,
 }: TimelineControlsProps) {
   const status = useSyncExternalStore(
     playbackStore.subscribeStatus,
@@ -297,6 +299,7 @@ export const TimelineControls = memo(function TimelineControls({
               disabled={disabled || isMutating}
               canEdit={canEdit}
               onCommitSubtasks={handleCommitSubtasks}
+              onDraggingChange={onSubtaskDraggingChange}
             />
           </div>
         )}

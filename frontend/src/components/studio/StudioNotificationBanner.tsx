@@ -20,6 +20,15 @@ interface StudioNotificationBannerProps {
   onDismissHfExport?: () => void;
 }
 
+function isSafeHttpsUrl(raw: string | null | undefined): raw is string {
+  if (!raw) return false;
+  try {
+    return new URL(raw).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export function StudioNotificationBanner({
   errorMessage,
   remoteUpdatedNotice,
@@ -129,7 +138,7 @@ export function StudioNotificationBanner({
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-3">
-              {hfExportCompleted.hf_repo_url && (
+              {isSafeHttpsUrl(hfExportCompleted.hf_repo_url) && (
                 <a
                   href={hfExportCompleted.hf_repo_url}
                   target="_blank"
@@ -140,7 +149,7 @@ export function StudioNotificationBanner({
                   <ExternalLink className="h-3 w-3" />
                 </a>
               )}
-              {hfExportCompleted.hf_pr_url && (
+              {isSafeHttpsUrl(hfExportCompleted.hf_pr_url) && (
                 <a
                   href={hfExportCompleted.hf_pr_url}
                   target="_blank"
@@ -151,7 +160,7 @@ export function StudioNotificationBanner({
                   <ExternalLink className="h-3 w-3" />
                 </a>
               )}
-              {hfExportCompleted.hf_commit_url && !hfExportCompleted.hf_pr_url && (
+              {isSafeHttpsUrl(hfExportCompleted.hf_commit_url) && !isSafeHttpsUrl(hfExportCompleted.hf_pr_url) && (
                 <a
                   href={hfExportCompleted.hf_commit_url}
                   target="_blank"

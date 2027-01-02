@@ -18,6 +18,7 @@ export interface SubtaskLaneProps {
   disabled: boolean;
   canEdit: boolean;
   onCommitSubtasks: (next: SubtaskItem[]) => void;
+  onDraggingChange?: (dragging: boolean) => void;
 }
 
 interface DragState {
@@ -49,6 +50,7 @@ export const SubtaskLane = memo(function SubtaskLane({
   disabled,
   canEdit,
   onCommitSubtasks,
+  onDraggingChange,
 }: SubtaskLaneProps) {
   const { messages } = useLocale();
   const tl = messages.studio.timeline;
@@ -103,8 +105,9 @@ export const SubtaskLane = memo(function SubtaskLane({
       };
       dragStateRef.current = nextDrag;
       setDragState(nextDrag);
+      onDraggingChange?.(true);
     },
-    [canEdit, disabled, segments],
+    [canEdit, disabled, onDraggingChange, segments],
   );
 
   const handleBoundaryPointerMove = useCallback(
@@ -136,6 +139,7 @@ export const SubtaskLane = memo(function SubtaskLane({
       }
       dragStateRef.current = null;
       setDragState(null);
+      onDraggingChange?.(false);
 
       const originalFrame = segments[active.boundaryIndex]?.start_frame;
       const finalFrame = active.previewSegments[active.boundaryIndex]?.start_frame;
@@ -143,7 +147,7 @@ export const SubtaskLane = memo(function SubtaskLane({
         onCommitSubtasks(active.previewSegments);
       }
     },
-    [onCommitSubtasks, segments],
+    [onCommitSubtasks, onDraggingChange, segments],
   );
 
   const handleBoundaryKeyDown = useCallback(

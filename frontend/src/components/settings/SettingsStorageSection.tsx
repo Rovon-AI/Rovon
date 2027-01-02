@@ -125,6 +125,13 @@ export function SettingsStorageSection() {
       setPendingClear(null);
       if (result.deleted_files === 0) {
         setStatusMessage(st.clearSuccessZero);
+      } else if (result.target === "objects") {
+        setStatusMessage(
+          formatMessage(st.clearSuccessObjects, {
+            bytes: formatByteSize(result.deleted_bytes),
+            files: result.deleted_files,
+          }),
+        );
       } else {
         setStatusMessage(
           formatMessage(st.clearSuccess, {
@@ -174,12 +181,27 @@ export function SettingsStorageSection() {
           bytes: summary.clearable_telemetry_cache_bytes,
           files: summary.clearable_telemetry_cache_files,
         },
+        ...(summary.storage_backend === "s3" && summary.can_clear_object_cache
+          ? [
+              {
+                id: "objects" as const,
+                label: st.targetObjectsLabel,
+                desc: st.targetObjectsDesc,
+                bytes: summary.object_cache_bytes ?? 0,
+                files: summary.object_cache_files ?? 0,
+              },
+            ]
+          : []),
       ]
     : [];
 
   const bulkPreview = summary
     ? getClearTargetPreview(summary, selectedTarget, null)
     : { bytes: 0, files: 0, teamCount: 0, teamName: null };
+  const canExecuteSelectedTarget =
+    selectedTarget === "objects"
+      ? Boolean(summary?.can_clear_object_cache)
+      : (summary?.clearable_team_count ?? 0) > 0;
 
   return (
     <div className="space-y-6">
@@ -288,7 +310,7 @@ export function SettingsStorageSection() {
                 size="sm"
                 disabled={
                   isClearing ||
-                  summary.clearable_team_count === 0 ||
+                  !canExecuteSelectedTarget ||
                   bulkPreview.files === 0
                 }
                 onClick={() => openClearDialog(selectedTarget, null)}
@@ -302,7 +324,7 @@ export function SettingsStorageSection() {
               </Button>
             </div>
 
-            {summary.clearable_team_count === 0 ? (
+            {summary.clearable_team_count === 0 && !summary.can_clear_object_cache ? (
               <div className="rounded border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
                 {st.noEditableTeamsNotice}
               </div>
@@ -310,7 +332,9 @@ export function SettingsStorageSection() {
               <div
                 role="radiogroup"
                 aria-label={st.clearCacheTitle}
-                className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+                className={`grid grid-cols-1 gap-3 ${
+                  targetOptions.length >= 4 ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"
+                }`}
               >
                 {targetOptions.map((opt) => {
                   const isSelected = selectedTarget === opt.id;
