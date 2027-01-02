@@ -868,14 +868,19 @@ export interface AppMessages {
     description: string;
     tabZip: string;
     tabLocal: string;
+    tabHdf5: string;
     cancelButton: string;
     importingButton: string;
     submitZipButton: string;
     submitLocalButton: string;
+    submitHdf5Button: string;
     invalidZipError: string;
     zipRequiredError: string;
     zipImportError: string;
     hfImportError: string;
+    hdf5RequiredError: string;
+    hdf5InvalidExtError: string;
+    hdf5ImportError: string;
     localPathRequiredError: string;
     localImportError: string;
     datasetIdLabel: string;
@@ -891,6 +896,39 @@ export interface AppMessages {
       copyNotice: string;
       datasetIdPlaceholder: string;
       validating: string;
+    };
+    hdf5: {
+      modeUpload: string;
+      modeLocal: string;
+      dropzoneTitle: string;
+      dropzoneHint: string;
+      largeUploadGuide: string;
+      orderPreviewTitle: string;
+      orderPreviewHint: string;
+      moveUpAria: string;
+      moveDownAria: string;
+      removeAria: string;
+      localPathLabel: string;
+      localPathPlaceholder: string;
+      localPathNotice: string;
+      datasetIdPlaceholder: string;
+      fpsLabel: string;
+      fpsHint: string;
+      robotTypeLabel: string;
+      robotTypePlaceholder: string;
+      defaultTaskLabel: string;
+      defaultTaskPlaceholder: string;
+      swapBgrLabel: string;
+      swapBgrHint: string;
+      uploading: string;
+      stages: {
+        queued: string;
+        validating: string;
+        converting_episodes: string;
+        uploading_storage: string;
+        indexing: string;
+        completed: string;
+      };
     };
   };
   huggingface: {
@@ -957,6 +995,7 @@ export interface AppMessages {
     exportStages: {
       queued: string;
       writing_parquet: string;
+      writing_hdf5: string;
       encoding_videos: string;
       writing_metadata: string;
       writing_card: string;
@@ -965,6 +1004,17 @@ export interface AppMessages {
       packaging_zip: string;
       completed: string;
     };
+    exportFormatLabel: string;
+    exportFormatLeRobot: string;
+    exportFormatHdf5: string;
+    exportHdf5ImageLabel: string;
+    exportHdf5JpegTitle: string;
+    exportHdf5JpegBadge: string;
+    exportHdf5JpegHint: string;
+    exportHdf5RawTitle: string;
+    exportHdf5RawHint: string;
+    exportEstimateLabel: string;
+    exportEstimateCalculating: string;
     hfBadgeTooltip: string;
     invalidRepoIdError: string;
     exportTokenRequiredError: string;

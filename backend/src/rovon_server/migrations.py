@@ -351,3 +351,16 @@ def ensure_schema_migrations(engine: Engine) -> None:
                 )
             if "avatar_version" not in user_columns:
                 conn.execute(text("ALTER TABLE users ADD COLUMN avatar_version TEXT"))
+
+        if inspector.has_table("export_jobs"):
+            export_job_columns = {col["name"] for col in inspector.get_columns("export_jobs")}
+            if "export_format" not in export_job_columns:
+                conn.execute(
+                    text(
+                        "ALTER TABLE export_jobs ADD COLUMN export_format TEXT NOT NULL DEFAULT 'lerobot_v3'"
+                    )
+                )
+            if "hdf5_compression" not in export_job_columns:
+                conn.execute(text("ALTER TABLE export_jobs ADD COLUMN hdf5_compression TEXT"))
+            if "jpeg_quality" not in export_job_columns:
+                conn.execute(text("ALTER TABLE export_jobs ADD COLUMN jpeg_quality INTEGER"))

@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  AlertTriangle,
   Download,
   GitPullRequest,
   Globe,
@@ -19,6 +20,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -34,12 +36,28 @@ import {
   ApiError,
   exportDatasetToHf,
   exportDatasetZip,
+  fetchExportEstimate,
   fetchHfTokenStatus,
   isAbortError,
 } from "@/lib/api";
 import { isValidHfRepoId, normalizeHfRepoId } from "@/lib/huggingface";
 import { formatMessage, useLocale } from "@/lib/i18n";
-import type { ExportJobStatus, HfExportRepoMode, HuggingFaceTokenStatus } from "@/types/rovon";
+import type {
+  ExportEstimateResponse,
+  ExportFormat,
+  ExportJobStatus,
+  Hdf5ImageCompression,
+  HfExportRepoMode,
+  HuggingFaceTokenStatus,
+} from "@/types/rovon";
+
+function formatEstimateBytes(bytes: number): string {
+  const gib = 1024 ** 3;
+  const mib = 1024 ** 2;
+  if (bytes >= gib) return `${(bytes / gib).toFixed(2)} GiB`;
+  if (bytes >= mib) return `${(bytes / mib).toFixed(1)} MiB`;
+  return `${bytes} B`;
+}
 
 type ExportTab = "zip" | "hf";
 
@@ -75,6 +93,10 @@ export function ExportDatasetModal({
   const h = messages.huggingface;
 
   const [activeTab, setActiveTab] = useState<ExportTab>("zip");
+  const [exportFormat, setExportFormat] = useState<ExportFormat>("lerobot_v3");
+  const [hdf5Compression, setHdf5Compression] = useState<Hdf5ImageCompression>("jpeg");
+  const [estimate, setEstimate] = useState<ExportEstimateResponse | null>(null);
+  const [isLoadingEstimate, setIsLoadingEstimate] = useState<boolean>(false);
   const [episodesPerShard, setEpisodesPerShard] = useState<string>("");
   const [repoMode, setRepoMode] = useState<HfExportRepoMode>("existing");
   const [repoIdInput, setRepoIdInput] = useState<string>("");
@@ -109,6 +131,9 @@ export function ExportDatasetModal({
     setEpisodesPerShard("");
     setErrorMessage("");
     setJobStatus(null);
+    setEstimate(null);
+    setExportFormat("lerobot_v3");
+    setHdf5Compression("jpeg");
     let cancelled = false;
     setIsLoadingTokenStatus(true);
     void fetchHfTokenStatus()
@@ -125,6 +150,40 @@ export function ExportDatasetModal({
       cancelled = true;
     };
   }, [open, defaultHfRepoId]);
+
+  useEffect(() => {
+    if (!open || activeTab !== "zip" || activeEpisodeCount === 0) {
+      return;
+    }
+    const controller = new AbortController();
+    setIsLoadingEstimate(true);
+    const timer = globalThis.setTimeout(() => {
+      void fetchExportEstimate(datasetId, {
+        exportFormat,
+        hdf5Compression,
+        signal: controller.signal,
+      })
+        .then((res) => {
+          if (!controller.signal.aborted) {
+            setEstimate(res);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setEstimate(null);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setIsLoadingEstimate(false);
+          }
+        });
+    }, 120);
+    return () => {
+      globalThis.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, activeTab, datasetId, activeEpisodeCount, exportFormat, hdf5Compression]);
 
   const handleCancelOrClose = useCallback(() => {
     // Why: Closing or cancelling mid-export aborts polling and requests backend job cancellation.
@@ -151,10 +210,20 @@ export function ExportDatasetModal({
   const stageLabel = (() => {
     if (!jobStatus) return "";
     const key = jobStatus.stage as keyof typeof h.exportStages;
-    return h.exportStages[key] ?? jobStatus.stage;
+    const raw = h.exportStages[key] ?? jobStatus.stage;
+    return formatMessage(raw, {
+      done: jobStatus.processed_episodes,
+      total: jobStatus.total_episodes,
+    });
   })();
 
+  const isZipBlockedByLimit =
+    activeTab === "zip" && Boolean(estimate?.exceeds_limit || estimate?.exceeds_available_disk);
+
   const handleSubmitZip = async () => {
+    if (isZipBlockedByLimit) {
+      return;
+    }
     const parsedShard = episodesPerShard.trim() ? Number.parseInt(episodesPerShard.trim(), 10) : undefined;
     const validShard = parsedShard && Number.isFinite(parsedShard) && parsedShard > 0 ? parsedShard : undefined;
 
@@ -166,7 +235,9 @@ export function ExportDatasetModal({
     onExportStateChange?.(true, 0);
     try {
       await exportDatasetZip(datasetId, {
-        episodesPerShard: validShard,
+        episodesPerShard: exportFormat === "lerobot_v3" ? validShard : undefined,
+        exportFormat,
+        hdf5Compression: exportFormat === "hdf5" ? hdf5Compression : undefined,
         signal: controller.signal,
         onProgress: (job) => {
           setJobStatus(job);
@@ -323,25 +394,147 @@ export function ExportDatasetModal({
                 <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300">
                   {formatMessage(h.exportZipSummary, { count: activeEpisodeCount })}
                 </div>
+
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="rovon-export-zip-shard"
-                    className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
-                  >
-                    {h.exportZipShardLabel}
-                  </label>
-                  <Input
-                    id="rovon-export-zip-shard"
-                    type="number"
-                    min={1}
-                    max={10000}
-                    value={episodesPerShard}
-                    disabled={isRunning}
-                    onChange={(event) => setEpisodesPerShard(event.target.value)}
-                    placeholder={h.exportZipShardPlaceholder}
-                    className="h-8 border-slate-200 bg-slate-50 font-mono text-xs dark:border-neutral-700 dark:bg-neutral-950"
-                  />
+                  <span className="block text-xs font-medium text-slate-700 dark:text-neutral-300">
+                    {h.exportFormatLabel}
+                  </span>
+                  <div className="grid grid-cols-2 rounded-md border border-slate-200 bg-slate-100 p-0.5 dark:border-neutral-700 dark:bg-neutral-950">
+                    <button
+                      type="button"
+                      disabled={isRunning}
+                      onClick={() => {
+                        setErrorMessage("");
+                        setExportFormat("lerobot_v3");
+                      }}
+                      className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                        exportFormat === "lerobot_v3"
+                          ? "bg-white text-slate-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50"
+                          : "text-slate-600 hover:text-slate-900 dark:text-neutral-400 dark:hover:text-neutral-200"
+                      }`}
+                    >
+                      {h.exportFormatLeRobot}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isRunning}
+                      onClick={() => {
+                        setErrorMessage("");
+                        setExportFormat("hdf5");
+                      }}
+                      className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                        exportFormat === "hdf5"
+                          ? "bg-white text-slate-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50"
+                          : "text-slate-600 hover:text-slate-900 dark:text-neutral-400 dark:hover:text-neutral-200"
+                      }`}
+                    >
+                      {h.exportFormatHdf5}
+                    </button>
+                  </div>
                 </div>
+
+                {exportFormat === "lerobot_v3" ? (
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="rovon-export-zip-shard"
+                      className="block text-xs font-medium text-slate-700 dark:text-neutral-300"
+                    >
+                      {h.exportZipShardLabel}
+                    </label>
+                    <Input
+                      id="rovon-export-zip-shard"
+                      type="number"
+                      min={1}
+                      max={10000}
+                      value={episodesPerShard}
+                      disabled={isRunning}
+                      onChange={(event) => setEpisodesPerShard(event.target.value)}
+                      placeholder={h.exportZipShardPlaceholder}
+                      className="h-8 border-slate-200 bg-slate-50 font-mono text-xs dark:border-neutral-700 dark:bg-neutral-950"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-medium text-slate-700 dark:text-neutral-300">
+                      {h.exportHdf5ImageLabel}
+                    </span>
+                    <div className="grid grid-cols-1 gap-2">
+                      <button
+                        type="button"
+                        disabled={isRunning}
+                        onClick={() => setHdf5Compression("jpeg")}
+                        className={`flex cursor-pointer flex-col gap-0.5 rounded-md border p-2.5 text-left transition-colors ${
+                          hdf5Compression === "jpeg"
+                            ? "border-blue-500 bg-blue-50/70 text-blue-900 dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-100"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300"
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5 text-xs font-semibold">
+                          <span>{h.exportHdf5JpegTitle}</span>
+                          <Badge
+                            variant="secondary"
+                            className="bg-blue-100 px-1.5 py-0 text-[10px] font-medium text-blue-800 dark:bg-blue-900/70 dark:text-blue-200"
+                          >
+                            {h.exportHdf5JpegBadge}
+                          </Badge>
+                        </span>
+                        <span className="text-[11px] text-slate-500 dark:text-neutral-400">
+                          {h.exportHdf5JpegHint}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isRunning}
+                        onClick={() => setHdf5Compression("uncompressed")}
+                        className={`flex cursor-pointer flex-col gap-0.5 rounded-md border p-2.5 text-left transition-colors ${
+                          hdf5Compression === "uncompressed"
+                            ? "border-blue-500 bg-blue-50/70 text-blue-900 dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-100"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300"
+                        }`}
+                      >
+                        <span className="text-xs font-semibold">{h.exportHdf5RawTitle}</span>
+                        <span className="text-[11px] text-slate-500 dark:text-neutral-400">
+                          {h.exportHdf5RawHint}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50/70 px-3 py-1.5 text-[11px] dark:border-neutral-800 dark:bg-neutral-950/60">
+                  <span className="text-slate-600 dark:text-neutral-400">{h.exportEstimateLabel}</span>
+                  <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-neutral-100">
+                    {isLoadingEstimate
+                      ? h.exportEstimateCalculating
+                      : estimate
+                        ? `~${formatEstimateBytes(estimate.estimated_bytes)}`
+                        : "—"}
+                  </span>
+                </div>
+
+                {estimate && (estimate.exceeds_limit || estimate.exceeds_available_disk) && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-2.5 text-[11px] text-rose-700 dark:border-rose-900/80 dark:bg-rose-950/50 dark:text-rose-300"
+                  >
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{estimate.limit_error_message}</span>
+                  </div>
+                )}
+
+                {estimate &&
+                  estimate.exceeds_warning &&
+                  !estimate.exceeds_limit &&
+                  !estimate.exceeds_available_disk && (
+                    <div
+                      role="status"
+                      className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200"
+                    >
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{estimate.warning_message}</span>
+                    </div>
+                  )}
               </div>
             </TabsContent>
 
@@ -620,7 +813,12 @@ export function ExportDatasetModal({
             <Button
               type="submit"
               size="sm"
-              disabled={isRunning || activeEpisodeCount === 0 || (activeTab === "hf" && !hasHfToken)}
+              disabled={
+                isRunning ||
+                activeEpisodeCount === 0 ||
+                isZipBlockedByLimit ||
+                (activeTab === "hf" && !hasHfToken)
+              }
               className="bg-blue-600 text-xs text-white hover:bg-blue-700 dark:hover:bg-blue-500"
             >
               {isRunning ? (

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ DEFAULT_DATA_PATH = "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet"
 DEFAULT_VIDEO_PATH = "videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4"
 INFO_REL_PATH = Path("meta") / "info.json"
 TASKS_REL_PATH = Path("meta") / "tasks.parquet"
+SUBTASKS_REL_PATH = Path("meta") / "subtasks.parquet"
 EPISODES_REL_DIR = Path("meta") / "episodes"
 EPISODE_UPSERT_BATCH_SIZE = 1000
 
@@ -96,6 +98,43 @@ def load_task_lookup(dataset_root: Path) -> dict[int, str]:
     if "task_index" not in tasks_df.columns:
         return {}
     return {int(row["task_index"]): str(task_text) for task_text, row in tasks_df.iterrows()}
+
+
+def load_subtasks_lookup(dataset_root: Path) -> dict[int, list[dict[str, Any]]]:
+    """Load optional ``meta/subtasks.parquet`` mapping ``episode_index`` -> subtask list."""
+    subtasks_path = dataset_root / SUBTASKS_REL_PATH
+    if not subtasks_path.is_file():
+        return {}
+    try:
+        table = pq.read_table(subtasks_path)
+    except Exception:
+        return {}
+    required = {"episode_index", "start_frame", "end_frame", "label"}
+    if not required.issubset(set(table.schema.names)):
+        return {}
+
+    by_episode: dict[int, list[dict[str, Any]]] = {}
+    for row in table.to_pylist():
+        try:
+            ep_idx = int(row["episode_index"])
+            start = int(row["start_frame"])
+            end = int(row["end_frame"])
+            label = str(row.get("label") or "")
+        except (TypeError, ValueError):
+            continue
+        if start < 0 or end <= start:
+            continue
+        by_episode.setdefault(ep_idx, []).append(
+            {
+                "id": str(uuid.uuid4()),
+                "start_frame": start,
+                "end_frame": end,
+                "label": label,
+            }
+        )
+    for items in by_episode.values():
+        items.sort(key=lambda s: (s["start_frame"], s["end_frame"]))
+    return by_episode
 
 
 def load_episode_rows(dataset_root: Path) -> list[dict[str, Any]]:

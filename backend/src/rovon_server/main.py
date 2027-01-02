@@ -13,7 +13,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import __version__
 from .auth_router import auth_router, user_router
 from .database import dispose_engine, init_db, load_env
+from .dataset_import_jobs import dataset_import_job_manager
 from .export_jobs import export_job_manager
+from .hdf5_router import hdf5_router
+from .hdf5_upload_sessions import hdf5_upload_session_manager
 from .hf_import_jobs import hf_import_job_manager
 from .hf_router import hf_dataset_router, hf_user_router
 from .invite_router import invite_router
@@ -76,13 +79,15 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     try:
         stale_exp, cleaned_exp = export_job_manager.sweep_stale_and_expired_jobs()
         stale_hf = hf_import_job_manager.sweep_stale_jobs()
+        stale_imp = dataset_import_job_manager.sweep_stale_jobs()
         swept_invites = sweep_expired_team_invitations()
-        if stale_exp or cleaned_exp or stale_hf or swept_invites:
+        if stale_exp or cleaned_exp or stale_hf or stale_imp or swept_invites:
             logger.info(
-                "Startup job sweep: %d stale export jobs, %d expired export artifacts, %d stale HF import jobs, %d old team invites removed",
+                "Startup job sweep: %d stale export jobs, %d expired export artifacts, %d stale HF import jobs, %d stale HDF5 import jobs, %d old team invites removed",
                 stale_exp,
                 cleaned_exp,
                 stale_hf,
+                stale_imp,
                 swept_invites,
             )
     except Exception:
@@ -92,6 +97,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         dataset_event_hub.stop()
+        hdf5_upload_session_manager.shutdown()
+        dataset_import_job_manager.shutdown()
         hf_import_job_manager.shutdown()
         export_job_manager.shutdown()
         dispose_engine()
@@ -140,6 +147,7 @@ def create_app() -> FastAPI:
     application.include_router(storage_router)
     application.include_router(presence_router)
     application.include_router(hf_dataset_router)
+    application.include_router(hdf5_router)
     application.include_router(router)
 
     @application.middleware("http")

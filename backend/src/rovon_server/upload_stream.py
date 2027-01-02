@@ -216,3 +216,192 @@ async def stream_multipart_zip_to_staging(
         raise ImportValidationError("Uploaded 'file' part is missing or empty.")
 
     return state.original_filename, state.dataset_name, state.team_id
+
+
+@dataclass
+class _StreamingHdf5MultipartState:
+    """Mutable parser state for single/multi-file ``.hdf5`` direct multipart uploads."""
+
+    charset: str
+    target_dir: Path
+    max_total_bytes: int
+    partial_header_name: bytearray = field(default_factory=bytearray)
+    partial_header_value: bytearray = field(default_factory=bytearray)
+    header_bytes_seen: int = 0
+    content_disposition: bytes = b""
+    field_name: str = ""
+    is_file_part: bool = False
+    field_buffer: bytearray = field(default_factory=bytearray)
+    file_write_buffer: bytearray = field(default_factory=bytearray)
+    current_file: BinaryIO | None = None
+    current_path: Path | None = None
+    current_file_bytes: int = 0
+    total_bytes_written: int = 0
+    saved_files: list[Path] = field(default_factory=list)
+    fields: dict[str, str] = field(default_factory=dict)
+
+    def reset_part(self) -> None:
+        self.partial_header_name.clear()
+        self.partial_header_value.clear()
+        self.header_bytes_seen = 0
+        self.content_disposition = b""
+        self.field_name = ""
+        self.is_file_part = False
+        self.field_buffer.clear()
+
+    def on_part_begin(self) -> None:
+        self.reset_part()
+
+    def on_header_field(self, data: bytes, start: int, end: int) -> None:
+        self.header_bytes_seen += end - start
+        if self.header_bytes_seen > MAX_HEADER_BYTES:
+            raise ImportValidationError("Multipart header exceeds maximum allowed size.")
+        self.partial_header_name.extend(data[start:end])
+
+    def on_header_value(self, data: bytes, start: int, end: int) -> None:
+        self.header_bytes_seen += end - start
+        if self.header_bytes_seen > MAX_HEADER_BYTES:
+            raise ImportValidationError("Multipart header exceeds maximum allowed size.")
+        self.partial_header_value.extend(data[start:end])
+
+    def on_header_end(self) -> None:
+        if bytes(self.partial_header_name).lower() == b"content-disposition":
+            self.content_disposition = bytes(self.partial_header_value)
+        self.partial_header_name.clear()
+        self.partial_header_value.clear()
+
+    def on_headers_finished(self) -> None:
+        _, options = parse_options_header(self.content_disposition)
+        raw_name = options.get(b"name")
+        if raw_name is None:
+            raise ImportValidationError('Multipart part missing Content-Disposition "name".')
+        self.field_name = _decode_bytes(raw_name, self.charset)
+        if b"filename" in options:
+            if self.field_name not in ("files", "file"):
+                raise ImportValidationError(
+                    f"Unexpected file field '{self.field_name}'; expected 'files' or 'file'."
+                )
+            raw_filename = _decode_bytes(options[b"filename"], self.charset).strip()
+            safe_name = Path(raw_filename).name
+            lower_name = safe_name.lower()
+            if not safe_name or not (lower_name.endswith(".hdf5") or lower_name.endswith(".h5")):
+                raise ImportValidationError(
+                    f"Unsupported HDF5 upload filename '{safe_name}'. Expected .hdf5 or .h5."
+                )
+            idx = len(self.saved_files)
+            dst_path = self.target_dir / f"{idx:06d}_{safe_name}"
+            self.target_dir.mkdir(parents=True, exist_ok=True)
+            self.current_file = dst_path.open("wb")
+            self.current_path = dst_path
+            self.current_file_bytes = 0
+            self.is_file_part = True
+        else:
+            self.is_file_part = False
+
+    def on_part_data(self, data: bytes, start: int, end: int) -> None:
+        span_len = end - start
+        if span_len <= 0:
+            return
+        if self.is_file_part:
+            self.file_write_buffer.extend(data[start:end])
+            return
+        if len(self.field_buffer) + span_len > MAX_FORM_FIELD_BYTES:
+            raise ImportValidationError(
+                f"Multipart text field '{self.field_name}' exceeds {MAX_FORM_FIELD_BYTES} bytes."
+            )
+        self.field_buffer.extend(data[start:end])
+
+    def on_part_end(self) -> None:
+        if self.is_file_part:
+            if self.file_write_buffer and self.current_file is not None:
+                payload = bytes(self.file_write_buffer)
+                self.file_write_buffer.clear()
+                self._check_size_limit(len(payload))
+                self.current_file.write(payload)
+                self.current_file_bytes += len(payload)
+                self.total_bytes_written += len(payload)
+            if self.current_file is not None:
+                self.current_file.close()
+                self.current_file = None
+            if self.current_path is not None:
+                if self.current_file_bytes == 0:
+                    self.current_path.unlink(missing_ok=True)
+                    raise ImportValidationError(f"Uploaded file '{self.current_path.name}' is empty.")
+                self.saved_files.append(self.current_path)
+                self.current_path = None
+        else:
+            self.fields[self.field_name] = _decode_bytes(bytes(self.field_buffer), self.charset)
+        self.reset_part()
+
+    def on_end(self) -> None:
+        pass
+
+    def _check_size_limit(self, incoming_bytes: int) -> None:
+        if self.max_total_bytes > 0 and (self.total_bytes_written + incoming_bytes) > self.max_total_bytes:
+            raise ImportValidationError(
+                f"HDF5 upload exceeds maximum allowed size ({self.max_total_bytes} bytes). "
+                "Use chunked browser upload, local path import, or raise ROVON_MAX_HDF5_UPLOAD_BYTES."
+            )
+
+    async def flush_file_buffer(self, *, force: bool) -> None:
+        if not self.file_write_buffer or self.current_file is None:
+            return
+        if not force and len(self.file_write_buffer) < UPLOAD_WRITE_BUFFER_BYTES:
+            return
+        payload = bytes(self.file_write_buffer)
+        self.file_write_buffer.clear()
+        self._check_size_limit(len(payload))
+        await run_in_threadpool(self.current_file.write, payload)
+        self.current_file_bytes += len(payload)
+        self.total_bytes_written += len(payload)
+
+    def close_open_file(self) -> None:
+        if self.current_file is not None:
+            self.current_file.close()
+            self.current_file = None
+
+
+async def stream_multipart_hdf5_to_staging(
+    request: Request,
+    target_dir: Path,
+    *,
+    max_total_bytes: int = 2 * 1024 * 1024 * 1024,
+) -> tuple[list[Path], dict[str, str]]:
+    """Stream one or more ``.hdf5``/``.h5`` multipart parts directly onto ``target_dir``."""
+    boundary, charset = _parse_multipart_header(request.headers.get("content-type", ""))
+    state = _StreamingHdf5MultipartState(
+        charset=charset,
+        target_dir=target_dir,
+        max_total_bytes=max_total_bytes,
+    )
+    callbacks: dict[str, Any] = {
+        "on_part_begin": state.on_part_begin,
+        "on_header_field": state.on_header_field,
+        "on_header_value": state.on_header_value,
+        "on_header_end": state.on_header_end,
+        "on_headers_finished": state.on_headers_finished,
+        "on_part_data": state.on_part_data,
+        "on_part_end": state.on_part_end,
+        "on_end": state.on_end,
+    }
+    parser = multipart.MultipartParser(boundary, callbacks)
+    try:
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            for offset in range(0, len(chunk), UPLOAD_WRITE_BUFFER_BYTES):
+                subchunk = chunk[offset : offset + UPLOAD_WRITE_BUFFER_BYTES]
+                parser.write(subchunk)
+                await state.flush_file_buffer(force=False)
+        parser.finalize()
+        await state.flush_file_buffer(force=True)
+    except (ClientDisconnect, asyncio.CancelledError) as exc:
+        raise ImportCancelledError("Upload stream cancelled by client.") from exc
+    except FormParserError as exc:
+        raise ImportValidationError(f"Malformed multipart upload body: {exc}") from exc
+    finally:
+        state.close_open_file()
+
+    if not state.saved_files:
+        raise ImportValidationError("No .hdf5 or .h5 files were uploaded.")
+    return state.saved_files, state.fields

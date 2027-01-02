@@ -17,10 +17,10 @@ Rovon は **PostgreSQL 専用**（SQLAlchemy 2.0 ＋ `psycopg` v3）であり、
 
 ---
 
-## 2. テーブル構成（全 16 テーブル）
+## 2. テーブル構成（全 17 テーブル）
 
 > [!NOTE]
-> 以下のコアテーブルに加え、`user_huggingface_tokens`・`team_invitations`・`team_bans`・`team_audit_logs`・`export_jobs`・`hf_import_jobs`（および `datasets.storage_bytes`、`datasets.hf_repo_id`、`datasets.hf_revision`、`curated_episodes.subtasks`、`curated_episodes.subtasks_updated_version`、`teams.allow_invite_links`）が定義されています。全カラム定義は `backend/src/rovon_server/database.py` を参照してください。
+> 以下のコアテーブルに加え、`user_huggingface_tokens`・`team_invitations`・`team_bans`・`team_audit_logs`・`export_jobs`（`export_format`, `hdf5_compression`, `jpeg_quality` 列を含む）・`hf_import_jobs`・`dataset_import_jobs`（および `datasets.storage_bytes`、`datasets.hf_repo_id`、`datasets.hf_revision`、`curated_episodes.subtasks`、`curated_episodes.subtasks_updated_version`、`teams.allow_invite_links`）が定義されています。全カラム定義は `backend/src/rovon_server/database.py` を参照してください。
 
 ### データセット・キュレーション
 

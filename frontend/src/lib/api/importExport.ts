@@ -1,6 +1,13 @@
 import { IS_DEMO_MODE } from "@/demo/isDemoMode";
 import type {
+  DatasetImportJobStatus,
+  ExportEstimateResponse,
+  ExportFormat,
   ExportJobStatus,
+  Hdf5ImageCompression,
+  Hdf5ImportOptions,
+  Hdf5LocalImportRequest,
+  Hdf5UploadSessionResponse,
   ImportDatasetResult,
   ImportUploadProgress,
   LocalImportRequest,
@@ -43,7 +50,9 @@ export function importDatasetZip(
   options?: {
     datasetName?: string;
     teamId?: string;
+    asyncHdf5?: boolean;
     onProgress?: (progress: ImportUploadProgress) => void;
+    onAsyncJobProgress?: (job: DatasetImportJobStatus) => void;
   },
 ): UploadTaskHandle<ImportDatasetResult> {
   if (IS_DEMO_MODE) {
@@ -59,6 +68,8 @@ export function importDatasetZip(
     };
   }
   const xhr = new XMLHttpRequest();
+  const pollAbort = new AbortController();
+  let aborted = false;
   const formData = new FormData();
   formData.append("file", file);
   const trimmedName = options?.datasetName?.trim();
@@ -74,8 +85,15 @@ export function importDatasetZip(
     let lastProgressAt = 0;
     let lastReportedPercent = -1;
 
-    const teamQuery = trimmedTeamId ? `?team_id=${encodeURIComponent(trimmedTeamId)}` : "";
-    xhr.open("POST", `${API_BASE_URL}/api/datasets/import${teamQuery}`, true);
+    const query = new URLSearchParams();
+    if (trimmedTeamId) {
+      query.set("team_id", trimmedTeamId);
+    }
+    if (options?.asyncHdf5) {
+      query.set("async_hdf5", "true");
+    }
+    const qs = query.toString();
+    xhr.open("POST", `${API_BASE_URL}/api/datasets/import${qs ? `?${qs}` : ""}`, true);
     xhr.withCredentials = true;
 
     xhr.upload.onprogress = (event: ProgressEvent<EventTarget>) => {
@@ -110,7 +128,24 @@ export function importDatasetZip(
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
-          resolve(JSON.parse(xhr.responseText) as ImportDatasetResult);
+          const parsed = JSON.parse(xhr.responseText) as
+            | ImportDatasetResult
+            | { async_job?: DatasetImportJobStatus };
+          if (
+            xhr.status === 202 &&
+            "async_job" in parsed &&
+            parsed.async_job &&
+            typeof parsed.async_job.job_id === "string"
+          ) {
+            const initialJob = parsed.async_job;
+            options?.onAsyncJobProgress?.(initialJob);
+            void pollDatasetImportJob(initialJob, {
+              signal: pollAbort.signal,
+              onProgress: options?.onAsyncJobProgress,
+            }).then(resolve, reject);
+            return;
+          }
+          resolve(parsed as ImportDatasetResult);
         } catch {
           reject(new Error("Invalid JSON response from import endpoint."));
         }
@@ -136,7 +171,10 @@ export function importDatasetZip(
   return {
     promise,
     abort: () => {
+      if (aborted) return;
+      aborted = true;
       xhr.abort();
+      pollAbort.abort();
     },
   };
 }
@@ -163,18 +201,55 @@ export async function importLocalDataset(
   });
 }
 
+export async function fetchExportEstimate(
+  datasetId: string,
+  options: {
+    exportFormat: ExportFormat;
+    hdf5Compression?: Hdf5ImageCompression;
+    signal?: AbortSignal;
+  },
+): Promise<ExportEstimateResponse> {
+  const query = new URLSearchParams({
+    export_format: options.exportFormat,
+  });
+  if (options.exportFormat === "hdf5" && options.hdf5Compression) {
+    query.set("hdf5_compression", options.hdf5Compression);
+  }
+  return requestJson<ExportEstimateResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/export/estimate?${query.toString()}`,
+    { signal: options.signal },
+  );
+}
+
 export async function startExportJob(
   datasetId: string,
-  episodesPerShard?: number,
+  optionsOrShard?:
+    | number
+    | {
+        episodesPerShard?: number;
+        exportFormat?: ExportFormat;
+        hdf5Compression?: Hdf5ImageCompression;
+      },
   signal?: AbortSignal,
 ): Promise<ExportJobStatus> {
+  const body: Record<string, unknown> = {};
+  if (typeof optionsOrShard === "number") {
+    body.episodes_per_shard = optionsOrShard;
+  } else if (optionsOrShard) {
+    if (optionsOrShard.episodesPerShard !== undefined) {
+      body.episodes_per_shard = optionsOrShard.episodesPerShard;
+    }
+    if (optionsOrShard.exportFormat !== undefined) {
+      body.export_format = optionsOrShard.exportFormat;
+    }
+    if (optionsOrShard.hdf5Compression !== undefined) {
+      body.hdf5_compression = optionsOrShard.hdf5Compression;
+    }
+  }
   return requestJson<ExportJobStatus>(
     `/api/datasets/${encodeURIComponent(datasetId)}/export/jobs`,
     {
-      ...jsonRequestInit(
-        "POST",
-        episodesPerShard !== undefined ? { episodes_per_shard: episodesPerShard } : {},
-      ),
+      ...jsonRequestInit("POST", body),
       signal,
     },
   );
@@ -252,11 +327,21 @@ export async function exportDatasetZip(
   datasetId: string,
   options?: {
     episodesPerShard?: number;
+    exportFormat?: ExportFormat;
+    hdf5Compression?: Hdf5ImageCompression;
     signal?: AbortSignal;
     onProgress?: (job: ExportJobStatus) => void;
   },
 ): Promise<void> {
-  let job = await startExportJob(datasetId, options?.episodesPerShard, options?.signal);
+  const startPayload =
+    options?.exportFormat || options?.hdf5Compression
+      ? {
+          episodesPerShard: options.episodesPerShard,
+          exportFormat: options.exportFormat,
+          hdf5Compression: options.hdf5Compression,
+        }
+      : options?.episodesPerShard;
+  let job = await startExportJob(datasetId, startPayload, options?.signal);
   options?.onProgress?.(job);
 
   if (options?.signal?.aborted) {
@@ -287,4 +372,227 @@ export async function exportDatasetZip(
     throw new Error("Export completed without a download URL.");
   }
   await downloadExportJobZip(datasetId, job.download_url, options?.signal);
+}
+
+const IMPORT_JOB_POLL_INTERVAL_MS = 500;
+
+export async function fetchDatasetImportJobStatus(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<DatasetImportJobStatus> {
+  return requestJson<DatasetImportJobStatus>(
+    `/api/datasets/import/jobs/${encodeURIComponent(jobId)}`,
+    { signal },
+  );
+}
+
+export async function cancelDatasetImportJob(
+  jobId: string,
+): Promise<DatasetImportJobStatus> {
+  return requestJson<DatasetImportJobStatus>(
+    `/api/datasets/import/jobs/${encodeURIComponent(jobId)}/cancel`,
+    { method: "POST" },
+  );
+}
+
+async function pollDatasetImportJob(
+  initialJob: DatasetImportJobStatus,
+  options?: {
+    signal?: AbortSignal;
+    onProgress?: (job: DatasetImportJobStatus) => void;
+  },
+): Promise<ImportDatasetResult> {
+  let job = initialJob;
+  if (options?.signal?.aborted) {
+    void cancelDatasetImportJob(job.job_id).catch(() => {});
+    throw new DOMException("Import cancelled.", "AbortError");
+  }
+  while (job.status === "queued" || job.status === "running") {
+    try {
+      await sleepWithAbort(IMPORT_JOB_POLL_INTERVAL_MS, options?.signal);
+      job = await fetchDatasetImportJobStatus(job.job_id, options?.signal);
+    } catch (err) {
+      if (options?.signal?.aborted) {
+        void cancelDatasetImportJob(job.job_id).catch(() => {});
+      }
+      throw err;
+    }
+    options?.onProgress?.(job);
+  }
+  if (job.status === "cancelled") {
+    throw new DOMException("Import cancelled.", "AbortError");
+  }
+  if (job.status === "failed") {
+    throw new Error(job.error || "Failed to import HDF5 dataset.");
+  }
+  if (!job.result) {
+    throw new Error("HDF5 import completed without result metadata.");
+  }
+  return job.result;
+}
+
+export async function createHdf5UploadSession(
+  files: File[],
+  options?: Hdf5ImportOptions & { datasetName?: string; teamId?: string },
+  signal?: AbortSignal,
+): Promise<Hdf5UploadSessionResponse> {
+  return requestJson<Hdf5UploadSessionResponse>("/api/datasets/import-hdf5/sessions", {
+    ...jsonRequestInit("POST", {
+      dataset_name: options?.datasetName?.trim() || undefined,
+      team_id: options?.teamId?.trim() || undefined,
+      files: files.map((file) => ({ filename: file.name, size_bytes: file.size })),
+      fps: options?.fps ?? 50,
+      robot_type: options?.robot_type?.trim() || undefined,
+      default_task: options?.default_task?.trim() || undefined,
+      swap_bgr_rgb: Boolean(options?.swap_bgr_rgb),
+    }),
+    signal,
+  });
+}
+
+export async function uploadHdf5SessionChunk(
+  sessionId: string,
+  fileIndex: number,
+  chunkIndex: number,
+  chunk: Blob,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/datasets/import-hdf5/sessions/${encodeURIComponent(sessionId)}/files/${fileIndex}/chunks/${chunkIndex}`,
+    {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: chunk,
+      signal,
+    },
+  );
+  if (!response.ok) {
+    if (response.status === 401) {
+      notifyUnauthorized();
+    }
+    let detail = `Chunk upload failed: ${response.status}`;
+    try {
+      const parsed = (await response.json()) as { detail?: string };
+      if (parsed.detail) {
+        detail = parsed.detail;
+      }
+    } catch {
+      // Ignore non-JSON error body.
+    }
+    throw new ApiError(detail, response.status);
+  }
+}
+
+export async function commitHdf5UploadSession(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<DatasetImportJobStatus> {
+  return requestJson<DatasetImportJobStatus>(
+    `/api/datasets/import-hdf5/sessions/${encodeURIComponent(sessionId)}/commit`,
+    { method: "POST", signal },
+  );
+}
+
+export async function abortHdf5UploadSession(sessionId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(
+    `/api/datasets/import-hdf5/sessions/${encodeURIComponent(sessionId)}`,
+    { method: "DELETE" },
+  ).catch(() => {});
+}
+
+export async function importHdf5Files(
+  orderedFiles: File[],
+  options: Hdf5ImportOptions & {
+    datasetName?: string;
+    teamId?: string;
+    signal?: AbortSignal;
+    onUploadProgress?: (progress: ImportUploadProgress) => void;
+    onJobProgress?: (job: DatasetImportJobStatus) => void;
+  },
+): Promise<ImportDatasetResult> {
+  if (IS_DEMO_MODE) {
+    throw new ApiError(
+      "HDF5 import is disabled in the static browser demo.",
+      403,
+      { code: "demo_mode_disabled" },
+    );
+  }
+  const session = await createHdf5UploadSession(
+    orderedFiles,
+    {
+      datasetName: options.datasetName,
+      teamId: options.teamId,
+      fps: options.fps,
+      robot_type: options.robot_type,
+      default_task: options.default_task,
+      swap_bgr_rgb: options.swap_bgr_rgb,
+    },
+    options.signal,
+  );
+  const totalBytes = orderedFiles.reduce((acc, f) => acc + f.size, 0);
+  let uploadedBytes = 0;
+  let committed = false;
+
+  try {
+    for (let fileIdx = 0; fileIdx < orderedFiles.length; fileIdx += 1) {
+      const file = orderedFiles[fileIdx];
+      let offset = 0;
+      let chunkIdx = 0;
+      while (offset < file.size) {
+        if (options.signal?.aborted) {
+          throw new DOMException("Upload cancelled.", "AbortError");
+        }
+        const nextEnd = Math.min(file.size, offset + session.chunk_size_bytes);
+        const slice = file.slice(offset, nextEnd);
+        await uploadHdf5SessionChunk(session.session_id, fileIdx, chunkIdx, slice, options.signal);
+        uploadedBytes += nextEnd - offset;
+        offset = nextEnd;
+        chunkIdx += 1;
+        const percent =
+          totalBytes > 0
+            ? Math.min(PROGRESS_PERCENT_MAX, Math.round((uploadedBytes / totalBytes) * PROGRESS_PERCENT_MAX))
+            : PROGRESS_PERCENT_MAX;
+        options.onUploadProgress?.({ loaded: uploadedBytes, total: totalBytes, percent });
+      }
+    }
+    const job = await commitHdf5UploadSession(session.session_id, options.signal);
+    committed = true;
+    options.onJobProgress?.(job);
+    return await pollDatasetImportJob(job, {
+      signal: options.signal,
+      onProgress: options.onJobProgress,
+    });
+  } catch (err) {
+    if (!committed) {
+      void abortHdf5UploadSession(session.session_id);
+    }
+    throw err;
+  }
+}
+
+export async function importLocalHdf5Dataset(
+  payload: Hdf5LocalImportRequest,
+  options?: {
+    signal?: AbortSignal;
+    onJobProgress?: (job: DatasetImportJobStatus) => void;
+  },
+): Promise<ImportDatasetResult> {
+  const job = await requestJson<DatasetImportJobStatus>("/api/datasets/import-hdf5/local/jobs", {
+    ...jsonRequestInit("POST", {
+      source_path: payload.source_path.trim(),
+      dataset_name: payload.dataset_name?.trim() || undefined,
+      team_id: payload.team_id?.trim() || undefined,
+      fps: payload.fps ?? 50,
+      robot_type: payload.robot_type?.trim() || undefined,
+      default_task: payload.default_task?.trim() || undefined,
+      swap_bgr_rgb: Boolean(payload.swap_bgr_rgb),
+    }),
+    signal: options?.signal,
+  });
+  options?.onJobProgress?.(job);
+  return pollDatasetImportJob(job, {
+    signal: options?.signal,
+    onProgress: options?.onJobProgress,
+  });
 }

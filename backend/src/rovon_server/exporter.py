@@ -18,6 +18,11 @@ from sqlalchemy.orm import Session
 
 from .database import CuratedEpisode, Dataset, Episode, session_scope
 from .editor import compute_total_frames
+from .export_limits import (
+    ExportSizeLimitExceededError,
+    format_export_limit_message,
+    get_max_export_bytes,
+)
 from .export_parquet import (
     compute_dataset_stats,
     rebuild_data_parquets,
@@ -305,12 +310,24 @@ def _rebuild_videos_for_curated(
     return video_meta, probed_info
 
 
-def _zip_directory(src_dir: Path, zip_path: Path, archive_root_name: str) -> None:
-    """Package rebuilt dataset directory into a clean ZIP archive."""
-    with zipfile.ZipFile(zip_path, "w") as zf:
+def _zip_directory(
+    src_dir: Path,
+    zip_path: Path,
+    archive_root_name: str,
+    *,
+    max_export_bytes: int = 0,
+) -> None:
+    """Package rebuilt dataset directory into a clean ZIP archive with optional byte cap."""
+    cumulative_bytes = 0
+    with zipfile.ZipFile(zip_path, "w", allowZip64=True) as zf:
         for file_path in sorted(src_dir.rglob("*")):
             if not file_path.is_file():
                 continue
+            cumulative_bytes += file_path.stat().st_size
+            if max_export_bytes > 0 and cumulative_bytes > max_export_bytes:
+                raise ExportSizeLimitExceededError(
+                    format_export_limit_message(cumulative_bytes, max_export_bytes)
+                )
             rel = file_path.relative_to(src_dir).as_posix()
             arcname = f"{archive_root_name}/{rel}"
             compress_type = (
@@ -454,6 +471,7 @@ def export_dataset_zip(
     *,
     episodes_per_shard: int | None = None,
     on_progress: ExportProgressCallback | None = None,
+    max_export_bytes: int | None = None,
 ) -> tuple[Path, Path, str]:
     """Rebuild a clean sharded LeRobot v3.0+ dataset from active ``curated_episodes`` and zip it.
 
@@ -461,6 +479,7 @@ def export_dataset_zip(
     cleaning up ``temp_dir`` after streaming ``zip_path``.
     """
     started_at = time.perf_counter()
+    eff_max_bytes = get_max_export_bytes() if max_export_bytes is None else max(0, int(max_export_bytes))
     built = export_dataset_directory(
         dataset_id,
         session=session,
@@ -472,7 +491,12 @@ def export_dataset_zip(
             on_progress("packaging_zip", built.total_episodes, built.total_episodes, built.num_shards)
         zip_filename = f"{built.export_root_name}.zip"
         zip_path = built.temp_dir / zip_filename
-        _zip_directory(built.dataset_dir, zip_path, built.export_root_name)
+        _zip_directory(
+            built.dataset_dir,
+            zip_path,
+            built.export_root_name,
+            max_export_bytes=eff_max_bytes,
+        )
 
         elapsed_s = time.perf_counter() - started_at
         logger.info(

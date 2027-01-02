@@ -1,11 +1,13 @@
 import {
   AlertCircle,
   CloudDownload,
+  FileBox,
   FolderOpen,
   Loader2,
   Upload,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { type Hdf5SourceMode, ImportHdf5Tab } from "@/components/datasets/ImportHdf5Tab";
 import { ImportHuggingFaceTab } from "@/components/datasets/ImportHuggingFaceTab";
 import { ImportLocalTab } from "@/components/datasets/ImportLocalTab";
 import { ImportZipTab } from "@/components/datasets/ImportZipTab";
@@ -23,20 +25,30 @@ import {
   fetchHfTokenStatus,
   importDatasetFromHf,
   importDatasetZip,
+  importHdf5Files,
   importLocalDataset,
+  importLocalHdf5Dataset,
   isAbortError,
   type UploadTaskHandle,
 } from "@/lib/api";
 import { isValidHfRepoId, normalizeHfRepoId } from "@/lib/huggingface";
 import { useLocale } from "@/lib/i18n";
 import type {
+  DatasetImportJobStatus,
   HfImportJobStatus,
   HuggingFaceTokenStatus,
   ImportDatasetResult,
   ImportUploadProgress,
 } from "@/types/rovon";
 
-type ImportTab = "zip" | "local" | "hf";
+type ImportTab = "zip" | "local" | "hf" | "hdf5";
+
+const NATURAL_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+function isHdf5FileCandidate(file: File): boolean {
+  const lower = file.name.toLowerCase();
+  return lower.endsWith(".hdf5") || lower.endsWith(".h5");
+}
 
 const PROGRESS_MAX_PERCENT = 100;
 
@@ -75,6 +87,7 @@ export function ImportDatasetModal({
   const activeUploadRef = useRef<UploadTaskHandle<ImportDatasetResult> | null>(null);
   const localAbortRef = useRef<AbortController | null>(null);
   const hfAbortRef = useRef<AbortController | null>(null);
+  const hdf5AbortRef = useRef<AbortController | null>(null);
 
   const [activeTab, setActiveTab] = useState<ImportTab>("zip");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -87,6 +100,16 @@ export function ImportDatasetModal({
   const [hfTokenOverride, setHfTokenOverride] = useState<string>("");
   const [hfTokenStatus, setHfTokenStatus] = useState<HuggingFaceTokenStatus | null>(null);
   const [hfJobStatus, setHfJobStatus] = useState<HfImportJobStatus | null>(null);
+
+  const [hdf5SourceMode, setHdf5SourceMode] = useState<Hdf5SourceMode>("upload");
+  const [hdf5Files, setHdf5Files] = useState<File[]>([]);
+  const [hdf5LocalPath, setHdf5LocalPath] = useState<string>("");
+  const [hdf5DatasetName, setHdf5DatasetName] = useState<string>("");
+  const [hdf5FpsInput, setHdf5FpsInput] = useState<string>("50");
+  const [hdf5RobotType, setHdf5RobotType] = useState<string>("");
+  const [hdf5DefaultTask, setHdf5DefaultTask] = useState<string>("");
+  const [hdf5SwapBgrRgb, setHdf5SwapBgrRgb] = useState<boolean>(false);
+  const [hdf5JobStatus, setHdf5JobStatus] = useState<DatasetImportJobStatus | null>(null);
 
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [isImporting, setIsImporting] = useState<boolean>(false);
@@ -109,6 +132,11 @@ export function ImportDatasetModal({
       hfAbortRef.current = null;
       controller.abort();
     }
+    if (hdf5AbortRef.current) {
+      const controller = hdf5AbortRef.current;
+      hdf5AbortRef.current = null;
+      controller.abort();
+    }
   }, []);
 
   const resetForm = useCallback(() => {
@@ -123,6 +151,15 @@ export function ImportDatasetModal({
     setHfDatasetName("");
     setHfTokenOverride("");
     setHfJobStatus(null);
+    setHdf5SourceMode("upload");
+    setHdf5Files([]);
+    setHdf5LocalPath("");
+    setHdf5DatasetName("");
+    setHdf5FpsInput("50");
+    setHdf5RobotType("");
+    setHdf5DefaultTask("");
+    setHdf5SwapBgrRgb(false);
+    setHdf5JobStatus(null);
     setUploadProgress(INITIAL_PROGRESS);
     setErrorMessage("");
     setIsImporting(false);
@@ -145,6 +182,41 @@ export function ImportDatasetModal({
       abortActiveRequests();
     };
   }, [abortActiveRequests]);
+
+  const handleAddHdf5Files = useCallback(
+    (incoming: FileList | File[]) => {
+      setErrorMessage("");
+      const list = Array.from(incoming);
+      const valid = list.filter(isHdf5FileCandidate);
+      if (valid.length !== list.length) {
+        setErrorMessage(m.hdf5InvalidExtError);
+      }
+      if (valid.length === 0) {
+        return;
+      }
+      setHdf5Files((prev) => {
+        const merged = [...prev, ...valid];
+        merged.sort((a, b) => NATURAL_COLLATOR.compare(a.name, b.name));
+        return merged;
+      });
+    },
+    [m.hdf5InvalidExtError],
+  );
+
+  const handleMoveHdf5File = useCallback((index: number, direction: -1 | 1) => {
+    setHdf5Files((prev) => {
+      const target = index + direction;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  }, []);
+
+  const handleRemoveHdf5File = useCallback((index: number) => {
+    setHdf5Files((prev) => prev.filter((_, i) => i !== index));
+  }, []);
 
   const handleCancelOrClose = useCallback(() => {
     // Why: Closing or cancelling mid-transfer aborts the active XHR/fetch cleanly and resets state.
@@ -255,8 +327,12 @@ export function ImportDatasetModal({
       const task = importDatasetZip(selectedFile, {
         datasetName: zipDatasetName,
         teamId,
+        asyncHdf5: true,
         onProgress: (nextProgress) => {
           setUploadProgress(nextProgress);
+        },
+        onAsyncJobProgress: (nextJob) => {
+          setHdf5JobStatus(nextJob);
         },
       });
       activeUploadRef.current = task;
@@ -272,6 +348,70 @@ export function ImportDatasetModal({
         if (!isAbortError(err)) {
           setErrorMessage(err instanceof Error ? err.message : m.zipImportError);
           setIsImporting(false);
+          setHdf5JobStatus(null);
+          setUploadProgress(INITIAL_PROGRESS);
+        }
+      }
+      return;
+    }
+
+    if (activeTab === "hdf5") {
+      const parsedFps = Number.parseFloat(hdf5FpsInput);
+      const effectiveFps = Number.isFinite(parsedFps) && parsedFps > 0 ? parsedFps : 50;
+      if (hdf5SourceMode === "upload" && hdf5Files.length === 0) {
+        setErrorMessage(m.hdf5RequiredError);
+        return;
+      }
+      if (hdf5SourceMode === "local" && !hdf5LocalPath.trim()) {
+        setErrorMessage(m.hdf5RequiredError);
+        return;
+      }
+      onImportStart?.();
+      const controller = new AbortController();
+      hdf5AbortRef.current = controller;
+      setIsImporting(true);
+      setErrorMessage("");
+      setHdf5JobStatus(null);
+      setUploadProgress(INITIAL_PROGRESS);
+      try {
+        const result =
+          hdf5SourceMode === "upload"
+            ? await importHdf5Files(hdf5Files, {
+                datasetName: hdf5DatasetName.trim() || undefined,
+                teamId,
+                fps: effectiveFps,
+                robot_type: hdf5RobotType.trim() || undefined,
+                default_task: hdf5DefaultTask.trim() || undefined,
+                swap_bgr_rgb: hdf5SwapBgrRgb,
+                signal: controller.signal,
+                onUploadProgress: setUploadProgress,
+                onJobProgress: setHdf5JobStatus,
+              })
+            : await importLocalHdf5Dataset(
+                {
+                  source_path: hdf5LocalPath.trim(),
+                  dataset_name: hdf5DatasetName.trim() || undefined,
+                  team_id: teamId,
+                  fps: effectiveFps,
+                  robot_type: hdf5RobotType.trim() || undefined,
+                  default_task: hdf5DefaultTask.trim() || undefined,
+                  swap_bgr_rgb: hdf5SwapBgrRgb,
+                },
+                {
+                  signal: controller.signal,
+                  onJobProgress: setHdf5JobStatus,
+                },
+              );
+        hdf5AbortRef.current = null;
+        resetForm();
+        onOpenChange(false);
+        onImported(result);
+      } catch (err) {
+        hdf5AbortRef.current = null;
+        if (!isAbortError(err)) {
+          setErrorMessage(err instanceof Error ? err.message : m.hdf5ImportError);
+          setIsImporting(false);
+          setHdf5JobStatus(null);
           setUploadProgress(INITIAL_PROGRESS);
         }
       }
@@ -388,7 +528,7 @@ export function ImportDatasetModal({
               setActiveTab(nextValue as ImportTab);
             }}
           >
-            <TabsList className="h-9 gap-3 px-1">
+            <TabsList className="h-9 gap-2 px-1">
               <TabsTrigger value="zip" disabled={isImporting}>
                 {m.tabZip}
               </TabsTrigger>
@@ -397,6 +537,9 @@ export function ImportDatasetModal({
               </TabsTrigger>
               <TabsTrigger value="hf" disabled={isImporting}>
                 {hfLabels.importTabLabel}
+              </TabsTrigger>
+              <TabsTrigger value="hdf5" disabled={isImporting}>
+                {m.tabHdf5}
               </TabsTrigger>
             </TabsList>
 
@@ -408,6 +551,7 @@ export function ImportDatasetModal({
                 zipDatasetName={zipDatasetName}
                 uploadProgress={uploadProgress}
                 isPhaseTwoProcessing={isPhaseTwoProcessing}
+                asyncJobStatus={hdf5JobStatus}
                 fileInputRef={fileInputRef}
                 onAcceptZipFile={acceptZipFile}
                 onZipDatasetNameChange={setZipDatasetName}
@@ -445,6 +589,32 @@ export function ImportDatasetModal({
                 onCloseForSettings={handleCancelOrClose}
               />
             </TabsContent>
+
+            <TabsContent value="hdf5">
+              <ImportHdf5Tab
+                isImporting={isImporting}
+                sourceMode={hdf5SourceMode}
+                selectedFiles={hdf5Files}
+                localPath={hdf5LocalPath}
+                datasetName={hdf5DatasetName}
+                fpsInput={hdf5FpsInput}
+                robotType={hdf5RobotType}
+                defaultTask={hdf5DefaultTask}
+                swapBgrRgb={hdf5SwapBgrRgb}
+                uploadProgress={uploadProgress}
+                jobStatus={hdf5JobStatus}
+                onSourceModeChange={setHdf5SourceMode}
+                onAddFiles={handleAddHdf5Files}
+                onMoveFile={handleMoveHdf5File}
+                onRemoveFile={handleRemoveHdf5File}
+                onLocalPathChange={setHdf5LocalPath}
+                onDatasetNameChange={setHdf5DatasetName}
+                onFpsInputChange={setHdf5FpsInput}
+                onRobotTypeChange={setHdf5RobotType}
+                onDefaultTaskChange={setHdf5DefaultTask}
+                onSwapBgrRgbChange={setHdf5SwapBgrRgb}
+              />
+            </TabsContent>
           </Tabs>
 
           {errorMessage && (
@@ -473,7 +643,11 @@ export function ImportDatasetModal({
                   ? !selectedFile
                   : activeTab === "local"
                     ? !localSourcePath.trim()
-                    : !hfRepoId.trim())
+                    : activeTab === "hdf5"
+                      ? hdf5SourceMode === "upload"
+                        ? hdf5Files.length === 0
+                        : !hdf5LocalPath.trim()
+                      : !hfRepoId.trim())
               }
               className="bg-blue-600 text-xs text-white hover:bg-blue-700 dark:hover:bg-blue-500"
             >
@@ -491,6 +665,11 @@ export function ImportDatasetModal({
                 <>
                   <FolderOpen className="h-3.5 w-3.5" />
                   <span>{m.submitLocalButton}</span>
+                </>
+              ) : activeTab === "hdf5" ? (
+                <>
+                  <FileBox className="h-3.5 w-3.5" />
+                  <span>{m.submitHdf5Button}</span>
                 </>
               ) : (
                 <>

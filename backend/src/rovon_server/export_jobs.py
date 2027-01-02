@@ -25,7 +25,15 @@ from .export_artifacts import (
     get_local_export_file_path,
     store_export_zip_artifact,
 )
+from .export_limits import (
+    ExportFormat,
+    ExportSizeLimitExceededError,
+    Hdf5ImageCompression,
+    estimate_export_size,
+)
 from .exporter import export_dataset_directory, export_dataset_zip, validate_exportable_dataset
+from .hdf5_exporter import Hdf5ExportOptions, export_dataset_hdf5_zip
+from .hdf5_schema import DEFAULT_HDF5_JPEG_QUALITY
 from .hf_client import build_dataset_card_markdown, push_dataset_directory_to_hf
 from .hf_crypto import sanitize_hf_error
 from .models import ExportJobStatus
@@ -77,6 +85,8 @@ class _ExportJobRecord:
     updated_at: str
     created_monotonic: float
     created_by_user_id: str | None = None
+    export_format: ExportFormat = "lerobot_v3"
+    hdf5_compression: Hdf5ImageCompression | None = None
     temp_dir: Path | None = None
     zip_path: Path | None = None
     download_filename: str | None = None
@@ -92,6 +102,8 @@ def _compute_stage_progress(stage: str, processed: int, total: int) -> int:
     ratio = min(1.0, max(0.0, processed / float(total))) if total > 0 else 0.0
     if stage == "writing_parquet":
         return 5 + int(ratio * 30)
+    if stage == "writing_hdf5":
+        return 5 + int(ratio * 87)
     if stage == "encoding_videos":
         return 35 + int(ratio * 45)
     if stage == "writing_metadata":
@@ -176,6 +188,8 @@ class ExportJobManager:
             job_id=rec.job_id,
             dataset_id=rec.dataset_id,
             target=rec.target,  # type: ignore[arg-type]
+            export_format=rec.export_format,
+            hdf5_compression=rec.hdf5_compression,
             status=rec.status,  # type: ignore[arg-type]
             stage=rec.stage,
             progress_percent=rec.progress_percent,
@@ -203,6 +217,8 @@ class ExportJobManager:
             job_id=row.id,
             dataset_id=row.dataset_id,
             target=row.target,  # type: ignore[arg-type]
+            export_format=(row.export_format or "lerobot_v3"),  # type: ignore[arg-type]
+            hdf5_compression=row.hdf5_compression,  # type: ignore[arg-type]
             status=row.status,  # type: ignore[arg-type]
             stage=row.stage,
             progress_percent=int(row.progress_percent),
@@ -333,16 +349,26 @@ class ExportJobManager:
             row.updated_at = now
             return bool(row.cancel_requested)
 
-    def _run_job_db(self, job_id: str, dataset_id: str, episodes_per_shard: int | None) -> None:
+    def _run_job_db(
+        self,
+        job_id: str,
+        dataset_id: str,
+        episodes_per_shard: int | None,
+        *,
+        export_format: ExportFormat = "lerobot_v3",
+        hdf5_compression: Hdf5ImageCompression = "jpeg",
+        jpeg_quality: int = DEFAULT_HDF5_JPEG_QUALITY,
+    ) -> None:
         with self._lock:
             cancel_event = self._cancel_events.get(job_id) or threading.Event()
             self._cancel_events[job_id] = cancel_event
 
+        initial_stage = "writing_hdf5" if export_format == "hdf5" else "writing_parquet"
         try:
             if cancel_event.is_set() or self._update_db_row(
                 job_id,
                 status="running",
-                stage="writing_parquet",
+                stage=initial_stage,
                 progress_percent=5,
             ):
                 now = datetime.now(UTC)
@@ -376,11 +402,22 @@ class ExportJobManager:
 
             temp_dir: Path | None = None
             try:
-                temp_dir, zip_path, download_filename = export_dataset_zip(
-                    dataset_id,
-                    episodes_per_shard=episodes_per_shard,
-                    on_progress=_on_progress,
-                )
+                if export_format == "hdf5":
+                    temp_dir, zip_path, download_filename = export_dataset_hdf5_zip(
+                        dataset_id,
+                        options=Hdf5ExportOptions(
+                            compression=hdf5_compression,
+                            jpeg_quality=jpeg_quality,
+                        ),
+                        on_progress=_on_progress,
+                        cancel_event=cancel_event,
+                    )
+                else:
+                    temp_dir, zip_path, download_filename = export_dataset_zip(
+                        dataset_id,
+                        episodes_per_shard=episodes_per_shard,
+                        on_progress=_on_progress,
+                    )
                 if cancel_event.is_set():
                     raise ExportCancelledError("Export job cancelled.")
 
@@ -443,7 +480,17 @@ class ExportJobManager:
             with self._lock:
                 self._cancel_events.pop(job_id, None)
 
-    def _run_job_memory(self, job_id: str, dataset_id: str, episodes_per_shard: int | None) -> None:
+    def _run_job_memory(
+        self,
+        job_id: str,
+        dataset_id: str,
+        episodes_per_shard: int | None,
+        *,
+        export_format: ExportFormat = "lerobot_v3",
+        hdf5_compression: Hdf5ImageCompression = "jpeg",
+        jpeg_quality: int = DEFAULT_HDF5_JPEG_QUALITY,
+    ) -> None:
+        initial_stage = "writing_hdf5" if export_format == "hdf5" else "writing_parquet"
         with self._lock:
             rec = self._jobs.get(job_id)
             if rec is None:
@@ -454,7 +501,7 @@ class ExportJobManager:
                 rec.updated_at = datetime.now(UTC).isoformat()
                 return
             rec.status = "running"
-            rec.stage = "writing_parquet"
+            rec.stage = initial_stage
             rec.progress_percent = 5
             rec.updated_at = datetime.now(UTC).isoformat()
             cancel_event = rec.cancel_event
@@ -474,11 +521,22 @@ class ExportJobManager:
                 rec_inner.updated_at = datetime.now(UTC).isoformat()
 
         try:
-            temp_dir, zip_path, download_filename = export_dataset_zip(
-                dataset_id,
-                episodes_per_shard=episodes_per_shard,
-                on_progress=_on_progress,
-            )
+            if export_format == "hdf5":
+                temp_dir, zip_path, download_filename = export_dataset_hdf5_zip(
+                    dataset_id,
+                    options=Hdf5ExportOptions(
+                        compression=hdf5_compression,
+                        jpeg_quality=jpeg_quality,
+                    ),
+                    on_progress=_on_progress,
+                    cancel_event=cancel_event,
+                )
+            else:
+                temp_dir, zip_path, download_filename = export_dataset_zip(
+                    dataset_id,
+                    episodes_per_shard=episodes_per_shard,
+                    on_progress=_on_progress,
+                )
             with self._lock:
                 rec_done = self._jobs.get(job_id)
                 if rec_done is None or rec_done.cancel_event.is_set():
@@ -729,6 +787,9 @@ class ExportJobManager:
         target: str,
         active_count: int,
         created_by_user_id: str | None,
+        export_format: ExportFormat = "lerobot_v3",
+        hdf5_compression: Hdf5ImageCompression | None = None,
+        jpeg_quality: int | None = None,
         hf_repo_id: str | None = None,
         session: Session | None = None,
     ) -> ExportJobStatus:
@@ -744,6 +805,9 @@ class ExportJobManager:
                 team_id=ds.team_id,
                 created_by=_try_parse_uuid(created_by_user_id),
                 target=target,
+                export_format=export_format,
+                hdf5_compression=hdf5_compression,
+                jpeg_quality=jpeg_quality,
                 status="queued",
                 stage="queued",
                 progress_percent=0,
@@ -770,11 +834,30 @@ class ExportJobManager:
         dataset_id: str,
         *,
         episodes_per_shard: int | None = None,
+        export_format: ExportFormat = "lerobot_v3",
+        hdf5_compression: Hdf5ImageCompression = "jpeg",
+        jpeg_quality: int = DEFAULT_HDF5_JPEG_QUALITY,
         created_by_user_id: str | None = None,
         session: Session | None = None,
     ) -> ExportJobStatus:
-        """Validate dataset exportability synchronously and enqueue a background export job."""
+        """Validate dataset exportability & size limits synchronously and enqueue background export."""
         active_count = validate_exportable_dataset(dataset_id, session=session)
+        estimate = estimate_export_size(
+            dataset_id,
+            export_format=export_format,
+            hdf5_compression=hdf5_compression,
+            jpeg_quality=jpeg_quality,
+            session=session,
+        )
+        if estimate["exceeds_limit"] or estimate["exceeds_available_disk"]:
+            raise ExportSizeLimitExceededError(
+                estimate["limit_error_message"] or "Estimated export size exceeds server limits."
+            )
+
+        effective_compression: Hdf5ImageCompression | None = (
+            hdf5_compression if export_format == "hdf5" else None
+        )
+        effective_quality: int | None = jpeg_quality if export_format == "hdf5" and hdf5_compression == "jpeg" else None
         job_id = uuid.uuid4().hex
 
         if self._persist_to_db:
@@ -785,6 +868,9 @@ class ExportJobManager:
                 target="zip",
                 active_count=active_count,
                 created_by_user_id=created_by_user_id,
+                export_format=export_format,
+                hdf5_compression=effective_compression,
+                jpeg_quality=effective_quality,
                 session=session,
             )
             with self._lock:
@@ -792,7 +878,15 @@ class ExportJobManager:
                 executor = self._get_executor()
 
             def _submit() -> None:
-                executor.submit(self._run_job_db, job_id, dataset_id, episodes_per_shard)
+                executor.submit(
+                    self._run_job_db,
+                    job_id,
+                    dataset_id,
+                    episodes_per_shard,
+                    export_format=export_format,
+                    hdf5_compression=hdf5_compression,
+                    jpeg_quality=jpeg_quality,
+                )
 
             if session is not None:
                 # Defer worker start until commit and discard automatically on rollback.
@@ -806,6 +900,8 @@ class ExportJobManager:
             job_id=job_id,
             dataset_id=dataset_id,
             target="zip",
+            export_format=export_format,
+            hdf5_compression=effective_compression,
             status="queued",
             stage="queued",
             progress_percent=0,
@@ -826,7 +922,15 @@ class ExportJobManager:
         for old_dir in dirs_to_remove:
             shutil.rmtree(old_dir, ignore_errors=True)
 
-        executor.submit(self._run_job_memory, job_id, dataset_id, episodes_per_shard)
+        executor.submit(
+            self._run_job_memory,
+            job_id,
+            dataset_id,
+            episodes_per_shard,
+            export_format=export_format,
+            hdf5_compression=hdf5_compression,
+            jpeg_quality=jpeg_quality,
+        )
         return status_snapshot
 
     def start_hf_job(

@@ -925,6 +925,14 @@ class ExportJob(Base):
         nullable=True,
     )
     target: Mapped[str] = mapped_column(Text, nullable=False)  # "zip" | "huggingface"
+    export_format: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="lerobot_v3",
+        server_default="lerobot_v3",
+    )
+    hdf5_compression: Mapped[str | None] = mapped_column(Text, nullable=True)
+    jpeg_quality: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
     stage: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
     progress_percent: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -994,6 +1002,61 @@ class HfImportJob(Base):
     progress_percent: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     downloaded_files: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_files: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    result_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cancel_requested: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    worker_id: Mapped[str] = mapped_column(Text, nullable=False)
+    heartbeat_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DatasetImportJob(Base):
+    """Persistent async dataset import job (HDF5 files, HDF5 ZIP, local HDF5) shared across servers."""
+
+    __tablename__ = "dataset_import_jobs"
+    __table_args__ = (
+        Index("idx_dataset_import_jobs_team_status", "team_id", "status"),
+        Index("idx_dataset_import_jobs_status_expires", "status", "expires_at"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    team_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("teams.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    source_type: Mapped[str] = mapped_column(Text, nullable=False)  # "hdf5_files" | "hdf5_zip" | "hdf5_local"
+    dataset_name: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
+    stage: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
+    progress_percent: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    processed_episodes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_episodes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     result_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     cancel_requested: Mapped[bool] = mapped_column(
